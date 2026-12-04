@@ -32,5 +32,22 @@
     "electron@45.6.1": true,
     "esbuild@0.28.2": true
   },
-  "productName": "MiniVault"
+  "productName": "MiniVault",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Olsn-Dev/minivault.git"
+  },
+  "homepage": "https://github.com/Olsn-Dev/minivault",
+  "bugs": {
+    "url": "https://github.com/Olsn-Dev/minivault/issues"
+  },
+  "keywords": [
+    "solidworks",
+    "pdm",
+    "vault",
+    "git-lfs",
+    "file-locking",
+    "cad",
+    "electron"
+  ]
 }
