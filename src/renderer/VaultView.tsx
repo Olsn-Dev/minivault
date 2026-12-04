@@ -230,7 +230,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   return (
     <div className="app">
       <div className="topbar">
-        <img src="logo.svg" alt="" />
+        <img src="logo-mono.svg" alt="" />
         <div>
           <div className="title">{vault.owner}/{vault.repo}</div>
           <div className="muted small">{vault.dir}</div>
@@ -250,7 +250,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
         <div className="spacer" />
         <input type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <button onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}>⟳</button>
+        <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}>⟳</button>
       </div>
 
       {offline && (
@@ -312,7 +312,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                     <Fragment key={f.path}>
                       {header && (
                         <tr className="folder">
-                          <td colSpan={5}>📁 {dir || t('vault.rootFolder')}</td>
+                          <td colSpan={5}>/ {dir || t('vault.rootFolder')}</td>
                         </tr>
                       )}
                       <tr
@@ -406,7 +406,7 @@ function HistoryPanel({ path, onClose, lang }: { path: string; onClose(): void; 
     <aside className="side" aria-label={t('history.title')}>
       <header>
         <div className="grow">
-          <b>{t('history.title')}</b>
+          <h3>{t('history.title')}</h3>
           <div className="muted small">{basename(path)}</div>
         </div>
         <button onClick={onClose} aria-label={t('common.close')}>✕</button>
@@ -575,7 +575,7 @@ function Dialogs(props: {
                     else next.delete(f);
                     setFolderSel(next);
                   }} />
-                  📁 {f}
+                  / {f}
                 </label>
               ))}
             </div>

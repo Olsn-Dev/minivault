@@ -124,7 +124,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
             <>
               <div className="row">
                 <input type="search" placeholder={t('picker.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
-                <button title={t('action.refresh')} aria-label={t('action.refresh')} onClick={loadRepos}>⟳</button>
+                <button className="icon" title={t('action.refresh')} aria-label={t('action.refresh')} onClick={loadRepos}>⟳</button>
               </div>
               <div className="list">
                 {repos === null && <div className="empty"><span className="spinner" /></div>}

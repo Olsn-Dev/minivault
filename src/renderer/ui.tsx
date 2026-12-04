@@ -54,7 +54,7 @@ export function LanguagePicker() {
 export function Brand({ subtitle }: { subtitle?: string }) {
   return (
     <div className="brand">
-      <img src="logo.svg" alt="" />
+      <img src="logo-mono.svg" alt="" />
       <div>
         <h1>MiniVault</h1>
         {subtitle && <div className="muted">{subtitle}</div>}

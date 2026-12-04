@@ -5,6 +5,7 @@ All notable changes to MiniVault are listed here.
 ## [Unreleased]
 
 ### Added
+- Brutalist interface: thick black borders, hard shadows, bold condensed headings. Fonts are bundled so the app works offline: Anton and Space Mono (SIL Open Font License).
 - Sign in with GitHub (device flow). The token is stored encrypted with the OS key store.
 - Choose or create a private vault repository, and pick a local folder (with a warning for OneDrive, Dropbox and iCloud folders).
 - Main window: file list grouped by folder, lock status refreshed every 30 seconds, and buttons for every action with clear dialogs.
