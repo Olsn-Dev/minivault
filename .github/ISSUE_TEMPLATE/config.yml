@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 🔐 Säkerhetsproblem
+  - name: 🔐 Security issue
     url: https://github.com/Olsn-Dev/minivault/security/advisories/new
-    about: Rapportera säkerhetsproblem privat, inte som ett publikt ärende.
+    about: Report security issues privately, not as a public issue.

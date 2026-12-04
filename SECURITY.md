@@ -1,17 +1,17 @@
-# Säkerhet
+# Security
 
-## Rapportera ett säkerhetsproblem
+## Reporting a vulnerability
 
-Rapportera säkerhetsproblem **privat** via [GitHub Security Advisories](https://github.com/Olsn-Dev/minivault/security/advisories/new), inte som ett publikt ärende. Du får svar så snart som möjligt.
+Please report security issues **privately** through [GitHub Security Advisories](https://github.com/Olsn-Dev/minivault/security/advisories/new), not as a public issue. You will get a reply as soon as possible.
 
-## Hur MiniVault hanterar inloggning
+## How MiniVault handles sign-in
 
-- Inloggning sker med GitHubs *device flow*. Appen ser aldrig ditt lösenord.
-- Appen innehåller inga hemligheter. Det publika *client id* som finns i koden är inte hemligt.
-- Din token sparas krypterad med operativsystemets nyckelhanterare (Windows DPAPI / macOS Nyckelringen) via Electrons `safeStorage`.
-- Tokenen skickas till Git via miljövariabler och syns därför inte i processlistan. Den skrivs aldrig till loggfiler eller till Gits konfigurationsfiler.
-- Dina CAD-filer skickas bara mellan din dator och ditt privata GitHub-repo.
+- Sign-in uses GitHub's *device flow*. The app never sees your password.
+- The app contains no secrets. The public *client ID* in the code is not secret.
+- Your token is stored encrypted with the operating system's key store (Windows DPAPI / macOS Keychain) through Electron's `safeStorage`.
+- The token is passed to Git through environment variables, so it does not appear in the process list. It is never written to log files or to Git configuration files.
+- Your CAD files only travel between your computer and your private GitHub repository.
 
-## Versioner som stöds
+## Supported versions
 
-Bara den senaste versionen under [Releases](https://github.com/Olsn-Dev/minivault/releases) får säkerhetsrättelser.
+Only the latest version under [Releases](https://github.com/Olsn-Dev/minivault/releases) receives security fixes.

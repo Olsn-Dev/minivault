@@ -1,10 +1,10 @@
-## Vad ändras?
+## What changes?
 
-<!-- Kort beskrivning av ändringen och varför. -->
+<!-- A short description of the change and why. -->
 
-## Kontroll
+## Checklist
 
-- [ ] `npm run typecheck` och `npm test` går igenom
-- [ ] Ändringar som rör filer, lås eller uppladdning har ett test
-- [ ] Ingen ändring kan skriva över lokala ändringar utan att fråga
-- [ ] Texter i gränssnittet är på svenska
+- [ ] `npm run typecheck` and `npm test` pass
+- [ ] Changes to files, locks or uploads are covered by a test
+- [ ] No change can overwrite local changes without asking
+- [ ] New UI text is added in both `src/i18n/en.ts` and `src/i18n/sv.ts`

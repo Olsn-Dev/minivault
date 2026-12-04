@@ -1,15 +1,15 @@
-// Tunn wrapper runt den inbyggda Git (dugite). All Git-körning i appen går härigenom.
+// Thin wrapper around the bundled Git (dugite). Every Git call in the app goes through here.
 //
-// Inloggning skickas som http.extraHeader via miljövariabler (GIT_CONFIG_COUNT/KEY/VALUE),
-// så tokenen syns aldrig i processlistan och inga credential helpers eller
-// lösenordsfönster startas.
+// Credentials are passed as http.extraHeader via environment variables
+// (GIT_CONFIG_COUNT/KEY/VALUE), so the token never shows up in the process list and
+// no credential helpers or password prompts are started.
 
 import { exec } from 'dugite';
 
 export interface GitAuth {
-  /** GitHub-token (eller testtoken). */
+  /** GitHub token (or a test token). */
   token: string;
-  /** URL-prefix som headern gäller för, t.ex. "https://github.com/". */
+  /** URL prefix the header applies to, e.g. "https://github.com/". */
   urlPrefix: string;
 }
 
@@ -21,7 +21,7 @@ export interface GitIdentity {
 export interface GitContext {
   auth?: GitAuth;
   identity?: GitIdentity;
-  /** Appens egen globala gitconfig, så att användarens eventuella ~/.gitconfig inte stör. */
+  /** The app's own global gitconfig, so that a user's ~/.gitconfig cannot interfere. */
   globalConfigPath?: string;
 }
 
@@ -31,7 +31,7 @@ export class GitError extends Error {
   readonly stdout: string;
   readonly args: string[];
   constructor(args: string[], exitCode: number, stdout: string, stderr: string) {
-    super(`git ${args[0]} misslyckades (kod ${exitCode}): ${stderr.trim() || stdout.trim()}`);
+    super(`git ${args[0]} failed (exit ${exitCode}): ${stderr.trim() || stdout.trim()}`);
     this.args = args;
     this.exitCode = exitCode;
     this.stderr = stderr;
@@ -40,7 +40,7 @@ export class GitError extends Error {
 }
 
 export interface RunOptions {
-  /** Kasta inte fel vid exitkod != 0. */
+  /** Do not throw on a non-zero exit code. */
   allowFail?: boolean;
   env?: Record<string, string>;
   encoding?: 'buffer';
@@ -92,7 +92,7 @@ export async function git(args: string[], cwd: string, ctx: GitContext, opts: Ru
   return res;
 }
 
-/** Felmeddelanden som tyder på nätverksproblem snarare än ett logiskt fel. */
+/** Error output that suggests a network problem rather than a logical error. */
 export function looksLikeNetworkError(text: string): boolean {
   return /could not resolve host|failed to connect|connection (refused|reset|timed out)|timed out|network is unreachable|unable to access|EOF|bad gateway|service unavailable|50[0-4]|LFS: Client error|error: failed to push some refs.*\n.*pre-push|batch response|Fatal error: Server error/i.test(
     text,

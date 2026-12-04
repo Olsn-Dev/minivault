@@ -1,5 +1,5 @@
-// Renderar SVG till PNG med Chromium (Electron), så att färgövergångar och typsnitt blir rätt.
-// Användning: npx electron scripts/render-svg.mjs in.svg ut.png bredd höjd
+// Renders an SVG to PNG with Chromium (Electron) so gradients and fonts come out right.
+// Usage: npx electron scripts/render-svg.mjs in.svg out.png width height
 import { app, BrowserWindow } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 

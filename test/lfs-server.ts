@@ -1,5 +1,5 @@
-// Minimal Git LFS-server (batch- och lås-API) för automatiska tester.
-// Beter sig som GitHub i de delar MiniVault använder, och kan simulera nätverksfel.
+// Minimal Git LFS server (batch and locking API) for automated tests.
+// Behaves like GitHub in the parts MiniVault uses, and can simulate network failures.
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -15,11 +15,11 @@ interface Lock {
 export interface LfsTestServer {
   url: string;
   close(): Promise<void>;
-  /** Alla uppladdningar (PUT) svarar 500. */
+  /** Every upload (PUT) responds 500. */
   failUploads: boolean;
-  /** Alla upplåsningar svarar 503. */
+  /** Every unlock responds 503. */
   failUnlock: boolean;
-  /** Alla anrop svarar 503. */
+  /** Every request responds 503. */
   offline: boolean;
   locks: Map<string, Lock>;
   objects: Map<string, Buffer>;
@@ -28,7 +28,7 @@ export interface LfsTestServer {
 const JSON_TYPE = 'application/vnd.git-lfs+json';
 
 export async function startLfsServer(tokens: Record<string, string>): Promise<LfsTestServer> {
-  const locks = new Map<string, Lock>(); // nyckel = path
+  const locks = new Map<string, Lock>(); // key = path
   const objects = new Map<string, Buffer>();
   let nextId = 1;
 
@@ -46,7 +46,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
     const user = authUser(req.headers.authorization, tokens);
     if (!user) {
       res.writeHead(401, { 'Content-Type': JSON_TYPE, 'LFS-Authenticate': 'Basic realm="test"' });
-      return res.end(JSON.stringify({ message: 'Inloggning krävs' }));
+      return res.end(JSON.stringify({ message: 'Authentication required' }));
     }
 
     const url = new URL(req.url ?? '/', 'http://x');
@@ -61,7 +61,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
             if (objects.has(o.oid)) return { oid: o.oid, size: o.size };
             return { oid: o.oid, size: o.size, actions: { upload: { href: `${base}/objects/${o.oid}` } } };
           }
-          if (!objects.has(o.oid)) return { oid: o.oid, size: o.size, error: { code: 404, message: 'Saknas' } };
+          if (!objects.has(o.oid)) return { oid: o.oid, size: o.size, error: { code: 404, message: 'Not found' } };
           return { oid: o.oid, size: o.size, actions: { download: { href: `${base}/objects/${o.oid}` } } };
         });
         return send(200, { transfer: 'basic', objects: out });
@@ -71,15 +71,15 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
       if (objMatch) {
         const oid = objMatch[1];
         if (req.method === 'PUT') {
-          if (state.failUploads) return send(500, { message: 'uppladdning misslyckades (test)' });
-          if (createHash('sha256').update(body).digest('hex') !== oid) return send(422, { message: 'fel hash' });
+          if (state.failUploads) return send(500, { message: 'upload failed (test)' });
+          if (createHash('sha256').update(body).digest('hex') !== oid) return send(422, { message: 'hash mismatch' });
           objects.set(oid, body);
           res.writeHead(200);
           return res.end();
         }
         if (req.method === 'GET') {
           const data = objects.get(oid);
-          if (!data) return send(404, { message: 'Saknas' });
+          if (!data) return send(404, { message: 'Not found' });
           res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
           return res.end(data);
         }
@@ -113,16 +113,16 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
 
       const unlockMatch = p.match(/^\/locks\/([^/]+)\/unlock$/);
       if (unlockMatch && req.method === 'POST') {
-        if (state.failUnlock) return send(503, { message: 'upplåsning misslyckades (test)' });
+        if (state.failUnlock) return send(503, { message: 'unlock failed (test)' });
         const { force } = JSON.parse(body.toString() || '{}');
         const lock = [...locks.values()].find((l) => l.id === unlockMatch[1]);
-        if (!lock) return send(404, { message: 'Låset finns inte' });
-        if (lock.owner.name !== user && !force) return send(403, { message: `Låst av ${lock.owner.name}` });
+        if (!lock) return send(404, { message: 'Lock not found' });
+        if (lock.owner.name !== user && !force) return send(403, { message: `Locked by ${lock.owner.name}` });
         locks.delete(lock.path);
         return send(200, { lock });
       }
 
-      send(404, { message: `okänd väg ${req.method} ${p}` });
+      send(404, { message: `unknown route ${req.method} ${p}` });
     } catch (e) {
       send(500, { message: String(e) });
     }

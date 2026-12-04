@@ -7,7 +7,7 @@
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- Valvdörr med bultar -->
+  <!-- Vault door with bolts -->
   <circle cx="256" cy="256" r="178" fill="none" stroke="#E8F1FB" stroke-width="30"/>
   <g fill="#16365C">
     <circle cx="256" cy="78" r="7"/>
@@ -19,7 +19,7 @@
     <circle cx="78" cy="256" r="7"/>
     <circle cx="130.1" cy="130.1" r="7"/>
   </g>
-  <!-- CAD-detalj (isometrisk kub) -->
+  <!-- CAD part (isometric cube) -->
   <g stroke-linejoin="round">
     <polygon points="256,150 348,203 256,256 164,203" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5"/>
     <polygon points="164,203 256,256 256,362 164,309" fill="#9CC7F0" stroke="#9CC7F0" stroke-width="1.5"/>

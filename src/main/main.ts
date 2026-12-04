@@ -1,34 +1,45 @@
-// Electron-huvudprocess. Steg 1: startar appen och visar att inbyggd Git + Git LFS fungerar.
+// Electron main process.
 import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'node:path';
 
-// Peka dugite på den inbyggda Git-mappen. I den paketerade appen ligger den under resources/git.
+// Point dugite at the bundled Git folder. In the packaged app it lives in resources/git.
 process.env.LOCAL_GIT_DIRECTORY = app.isPackaged
   ? path.join(process.resourcesPath, 'git')
   : path.join(app.getAppPath(), 'node_modules', 'dugite', 'git');
 
 const { git } = await import('../core/git.ts');
+const { loadSettings, saveSettings } = await import('./settings.ts');
+const { isLang } = await import('../i18n/index.ts');
 
-ipcMain.handle('versions', async () => {
+async function versions() {
   const cwd = app.getPath('temp');
   const g = await git(['--version'], cwd, {});
   const l = await git(['lfs', 'version'], cwd, {});
   return { git: g.stdout.trim(), lfs: l.stdout.trim(), app: app.getVersion() };
-});
+}
 
-// `MiniVault --selftest`: kontrollerar att inbyggd Git/LFS går att köra och avslutar (används i CI).
+// `MiniVault --selftest`: checks that the bundled Git/LFS can run, then exits (used in CI).
 if (process.argv.includes('--selftest')) {
   try {
-    const cwd = app.getPath('temp');
-    const g = await git(['--version'], cwd, {});
-    const l = await git(['lfs', 'version'], cwd, {});
-    console.log(`SELFTEST OK\n${g.stdout.trim()}\n${l.stdout.trim()}`);
+    const v = await versions();
+    console.log(`SELFTEST OK\n${v.git}\n${v.lfs}`);
     app.exit(0);
   } catch (e) {
     console.error('SELFTEST FAIL', e);
     app.exit(1);
   }
 }
+
+let settings = loadSettings();
+
+ipcMain.handle('versions', versions);
+ipcMain.handle('settings:get', () => settings);
+ipcMain.handle('settings:setLanguage', (_e, lang: unknown) => {
+  if (!isLang(lang)) throw new Error(`Unknown language: ${String(lang)}`);
+  settings = { ...settings, language: lang };
+  saveSettings(settings);
+  return settings;
+});
 
 function createWindow() {
   const win = new BrowserWindow({

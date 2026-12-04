@@ -1,8 +1,8 @@
-# Bidra till MiniVault
+# Contributing to MiniVault
 
-Kul att du vill hjälpa till! MiniVault ska vara **enkel att använda** och **aldrig tappa någons arbete**. De två målen går före allt annat.
+Thanks for wanting to help! MiniVault should be **simple to use** and **never lose anyone's work**. Those two goals come before everything else.
 
-## Kom igång
+## Getting started
 
 ```bash
 npm install
@@ -11,21 +11,22 @@ npm test
 npm start
 ```
 
-Kräver Node.js 24 eller senare. Git behöver inte vara installerat, eftersom appen och testerna använder den inbyggda Git från `dugite`.
+Requires Node.js 24 or later. Git does not need to be installed, because the app and the tests use the bundled Git from `dugite`.
 
-## Grundregler
+## Ground rules
 
-1. **Ingen dataförlust.** Kod som kan skriva över, radera eller släppa lås ska ha ett test i `test/vault.test.ts`, gärna med två användare och ett simulerat nätverksfel (se `test/lfs-server.ts`).
-2. **Logiken ligger i `src/core/`**, utan Electron-beroenden, så att den går att testa.
-3. **Svenska i gränssnittet.** Enkla ord: *Checka ut*, *Checka in*, *Hämta senaste*. Inga Git-termer som "commit", "push" eller "branch" för användaren.
-4. **Bara gratis verktyg och beroenden** med öppen licens.
+1. **No data loss.** Code that can overwrite, delete or unlock must have a test in `test/vault.test.ts`, ideally with two users and a simulated network failure (see `test/lfs-server.ts`).
+2. **Logic lives in `src/core/`**, without Electron dependencies, so it can be tested.
+3. **Every UI string is translated.** Add new text to both `src/i18n/en.ts` and `src/i18n/sv.ts`. TypeScript and `test/i18n.test.ts` fail if a key or placeholder is missing. Errors from the core are thrown as `VaultError` with a message key, never as hard-coded text.
+4. **Plain words for users.** *Check out*, *Check in*, *Get latest*. No Git terms such as "commit", "push" or "branch" in the interface.
+5. **Free tools and dependencies only**, with an open-source license.
 
-## Ändringar
+## Making a change
 
-- Skapa en gren, gör ändringen och öppna en pull request mot `main`.
-- Testerna körs automatiskt på Windows och macOS.
-- Beskriv vad du har testat för hand, och vad du *inte* kunnat testa (t.ex. med SolidWorks).
+- Create a branch, make the change and open a pull request against `main`.
+- Tests run automatically on Windows and macOS.
+- Describe what you tested by hand, and what you could *not* test (for example with SolidWorks).
 
-## Rapportera fel
+## Reporting bugs
 
-Använd [ärendemallarna](https://github.com/Olsn-Dev/minivault/issues/new/choose). Säkerhetsproblem rapporteras privat, se [SECURITY.md](SECURITY.md).
+Use the [issue templates](https://github.com/Olsn-Dev/minivault/issues/new/choose). Report security issues privately, see [SECURITY.md](SECURITY.md).

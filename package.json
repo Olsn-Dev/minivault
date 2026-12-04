@@ -1,7 +1,7 @@
 {
   "name": "minivault",
   "version": "0.1.0",
-  "description": "Enkel PDM för SolidWorks med GitHub som lagring",
+  "description": "Simple check-out/check-in and version control for SolidWorks, using a private GitHub repo with Git LFS as storage",
   "main": "dist/main.mjs",
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",

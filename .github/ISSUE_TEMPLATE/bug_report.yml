@@ -1,0 +1,56 @@
+name: 🐞 Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Never** paste your GitHub token, passwords or confidential file names here – issues are public.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe what you did and what went wrong.
+      placeholder: "I clicked Check in on bracket.sldprt and got the error …"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MiniVault version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple silicon)
+    validations:
+      required: true
+  - type: dropdown
+    id: dataloss
+    attributes:
+      label: Did you lose files or changes?
+      description: Check the hidden folder .git/minivault/backup in your vault – backup copies are kept there.
+      options:
+        - "No"
+        - "Yes"
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message
+      description: Paste the text from the error dialog, if there was one.
+      render: text

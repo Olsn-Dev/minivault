@@ -18,7 +18,7 @@ win:
 mac:
   target:
     - target: zip
-  # Ingen certifikatsignering: ad hoc-signatur (krävs för att appen alls ska starta på Apple Silicon).
+  # No paid certificate: ad-hoc signature (required for the app to start at all on Apple silicon).
   identity: "-"
   hardenedRuntime: false
   gatekeeperAssess: false

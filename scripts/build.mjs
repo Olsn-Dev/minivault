@@ -1,4 +1,4 @@
-// Bygger main, preload och renderer med esbuild till dist/.
+// Builds main, preload and renderer with esbuild into dist/.
 import { build } from 'esbuild';
 import { cp, mkdir } from 'node:fs/promises';
 

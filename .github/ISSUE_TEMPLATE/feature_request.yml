@@ -1,0 +1,19 @@
+name: 💡 Feature request
+description: An idea for a new feature or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+      placeholder: "When we release a drawing we want to …"
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: How would you like it to work?
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you handle it today?

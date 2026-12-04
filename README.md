@@ -1,239 +1,244 @@
 <p align="center">
-  <img src="assets/banner.png" alt="MiniVault – versionshantering och utcheckning för SolidWorks med GitHub som lagring" width="100%">
+  <img src="assets/banner.png" alt="MiniVault – check-out, check-in and versions for SolidWorks, with GitHub as storage" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml"><img src="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml/badge.svg" alt="Tester"></a>
-  <a href="#färdplan"><img src="https://img.shields.io/badge/status-under%20utveckling-1B4372" alt="Status: under utveckling"></a>
-  <img src="https://img.shields.io/badge/plattform-Windows%20%7C%20macOS-4F95DB" alt="Plattform: Windows och macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licens-MIT-9CC7F0" alt="Licens: MIT"></a>
+  <a href="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml"><img src="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <a href="#roadmap"><img src="https://img.shields.io/badge/status-in%20development-1B4372" alt="Status: in development"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-4F95DB" alt="Platform: Windows and macOS">
+  <img src="https://img.shields.io/badge/language-English%20%7C%20Svenska-4F95DB" alt="Languages: English and Swedish">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-9CC7F0" alt="License: MIT"></a>
 </p>
 
 <p align="center">
-  <b>Checka ut, checka in och släpp revisioner av SolidWorks-filer i ett lag.</b><br>
-  Filerna ligger i ett privat GitHub-repo. Det finns ingen server att sätta upp, och inget att installera utöver appen.
+  <b>Check out, check in and release revisions of SolidWorks files as a team.</b><br>
+  Your files live in a private GitHub repository. There is no server to set up, and nothing to install besides the app.
 </p>
-
-<p align="center"><sub>🇬🇧 <i>MiniVault is a free, serverless alternative to PDM vaults for small SolidWorks teams. It uses a private GitHub repository with Git LFS file locking. The interface is in Swedish.</i></sub></p>
 
 ---
 
 > [!NOTE]
-> **MiniVault är under utveckling.** Kärnan är klar och testas automatiskt på Windows och macOS: utcheckning, incheckning, lås, historik, revisioner och hämtning av valda mappar. Det grafiska gränssnittet byggs nu. Se [färdplanen](#färdplan).
+> **MiniVault is in active development.** The core is done and tested automatically on Windows and macOS: check-out, check-in, locks, history, revisions and selective download. The user interface is being built now. See the [roadmap](#roadmap).
 
-## Innehåll
+## Contents
 
-- [Varför MiniVault?](#varför-minivault)
-- [Funktioner](#funktioner)
-- [Så fungerar det](#så-fungerar-det)
-- [Kom igång](#kom-igång)
-- [Dina filer är säkra](#dina-filer-är-säkra)
-- [Vanliga frågor](#vanliga-frågor)
-- [Kända begränsningar](#kända-begränsningar)
-- [Färdplan](#färdplan)
-- [Utveckling](#utveckling)
+- [Why MiniVault?](#why-minivault)
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Getting started](#getting-started)
+- [Your files are safe](#your-files-are-safe)
+- [FAQ](#faq)
+- [Known limitations](#known-limitations)
+- [Roadmap](#roadmap)
+- [Development](#development)
 
-## Varför MiniVault?
+## Why MiniVault?
 
-Ett litet lag, till exempel ett studentlag, ett projekt eller en liten konstruktionsbyrå, behöver samma sak som en stor organisation: **två personer får inte ändra i samma fil samtidigt**, och man måste kunna gå tillbaka till en äldre version. Riktiga PDM-system kräver ofta en egen server, licenser och någon som sköter dem.
+A small team, such as a student racing team, a project group or a small design office, needs the same thing as a large company: **two people must never edit the same file at the same time**, and you must be able to go back to an older version. Real PDM systems usually need a server, licenses and someone to look after them.
 
-MiniVault gör det enklaste möjliga:
+MiniVault does the simplest thing that works:
 
-- 🔒 **Utcheckning med lås.** Bara en person åt gången kan ändra en fil. Alla andra ser vem som har den.
-- 🕓 **Full historik.** Varje incheckning sparas med kommentar, och du kan hämta vilken äldre version som helst.
-- 🏷️ **Revisioner A, B, C …** Märk den version som gick till tillverkning.
-- ☁️ **GitHub som lagring.** Privat repo, inloggning med GitHub-kontot, ingen egen server.
-- 📦 **Allt ingår.** Git och Git LFS följer med appen. Du behöver aldrig öppna terminalen.
-- 💸 **Gratis.** Öppen källkod, och bara gratisverktyg används.
+- 🔒 **Check-out with locks.** Only one person at a time can change a file, and everyone else can see who has it.
+- 🕓 **Full history.** Every check-in is saved with a comment, and you can get any older version back.
+- 🏷️ **Revisions A, B, C …** Mark the version that went to manufacturing.
+- ☁️ **GitHub as storage.** A private repository, sign-in with your GitHub account, no server of your own.
+- 📦 **Everything included.** Git and Git LFS ship with the app. You never need to open a terminal.
+- 🌍 **English and Swedish.** The app follows your system language, and you can switch at any time.
+- 💸 **Free.** Open source, built only with free tools.
 
-## Funktioner
+## Features
 
-| Funktion | Status |
+| Feature | Status |
 |---|---|
-| Checka ut / checka in (kommentar krävs) / ångra utcheckning | ✅ Kärna klar |
-| Visa status per fil: ledig, utcheckad av mig, utcheckad av annan (med namn) | ✅ Kärna klar |
-| Filer som inte är utcheckade är skrivskyddade | ✅ Kärna klar |
-| Hämta senaste, utan att skriva över lokala ändringar utan att fråga | ✅ Kärna klar |
-| Historik per fil och hämta en äldre version som kopia | ✅ Kärna klar |
-| Släpp revision (A, B, C …) per fil, som Git-taggar | ✅ Kärna klar |
-| Tvinga upplåsning (med varning) | ✅ Kärna klar |
-| Hämta bara valda mappar (sparar bandbredd) | ✅ Kärna klar |
-| Tål nätverksfel: låset släpps först när uppladdningen lyckats | ✅ Kärna klar |
-| Inloggning med GitHub (device flow), token i systemets nyckelhanterare | 🚧 Pågår |
-| Välj eller skapa privat repo och lokal mapp | 🚧 Pågår |
-| Grafiskt gränssnitt på svenska, låsstatus uppdateras var 30:e sekund | 🚧 Pågår |
-| Öppna i SolidWorks (Windows) | 🚧 Pågår |
+| Check out / check in (comment required) / undo check-out | ✅ Core done |
+| Status per file: available, checked out by me, checked out by someone else (with name) | ✅ Core done |
+| Files that are not checked out are read-only | ✅ Core done |
+| Get latest, never overwriting local changes without asking | ✅ Core done |
+| History per file, and save any older version as a copy | ✅ Core done |
+| Release revisions (A, B, C …) per file, stored as Git tags | ✅ Core done |
+| Force unlock (with a clear warning) | ✅ Core done |
+| Download only selected folders (saves bandwidth) | ✅ Core done |
+| Survives network failures: a lock is released only after the upload succeeded | ✅ Core done |
+| English and Swedish interface | ✅ Done |
+| Sign in with GitHub (device flow), token stored in the OS keychain | 🚧 In progress |
+| Choose or create a private repository and a local folder | 🚧 In progress |
+| File list with buttons, lock status refreshed every 30 seconds | 🚧 In progress |
+| Open in SolidWorks (Windows) | 🚧 In progress |
 
-Ignorerar automatiskt SolidWorks temporära `~$`-filer. Låsbara filtyper: `.sldprt`, `.sldasm`, `.slddrw`, `.step`/`.stp` och `.pdf` (stora och små bokstäver).
+SolidWorks temporary `~$` files are ignored automatically. Lockable file types: `.sldprt`, `.sldasm`, `.slddrw`, `.step`/`.stp` and `.pdf` (any letter case).
 
-## Så fungerar det
+## How it works
 
-MiniVault använder [Git LFS](https://git-lfs.com) och dess inbyggda **fillås** mot ett vanligt privat GitHub-repo. Varje användare loggar in med sitt eget GitHub-konto.
+MiniVault uses [Git LFS](https://git-lfs.com) and its built-in **file locking** on an ordinary private GitHub repository. Every user signs in with their own GitHub account.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor A as Anna
-    participant GH as GitHub (privat repo)
+    participant GH as GitHub (private repo)
     actor B as Bertil
-    A->>GH: Checka ut fäste.sldprt (lås)
-    GH-->>B: Visas som "Utcheckad av Anna"
-    B-xGH: Checka ut fäste.sldprt
-    Note over B: Nekas – filen är låst
-    A->>A: Ändrar i SolidWorks
-    A->>GH: Checka in: ladda upp ny version
-    A->>GH: …och först därefter: släpp låset
-    B->>GH: Hämta senaste
-    GH-->>B: Ny version, skrivskyddad tills Bertil checkar ut
+    A->>GH: Check out bracket.sldprt (lock)
+    GH-->>B: Shown as "Checked out by Anna"
+    B-xGH: Check out bracket.sldprt
+    Note over B: Refused – the file is locked
+    A->>A: Edits in SolidWorks
+    A->>GH: Check in: upload the new version
+    A->>GH: …and only then: release the lock
+    B->>GH: Get latest
+    GH-->>B: New version, read-only until Bertil checks it out
 ```
 
 <details>
-<summary><b>Teknik i korthet</b></summary>
+<summary><b>Technology at a glance</b></summary>
 
-| Del | Val |
+| Part | Choice |
 |---|---|
 | App | Electron + TypeScript + React |
-| Git och Git LFS | Inbyggda via [dugite](https://github.com/desktop/dugite), samma som GitHub Desktop använder |
-| Lås | Git LFS-lås (`lockable`) i GitHubs inbyggda låstjänst |
-| Inloggning | GitHub device flow. Tokenen sparas med Electrons `safeStorage` (Windows DPAPI / macOS Nyckelringen) |
-| Revisioner | Annoterade Git-taggar `rev/<fil>/<bokstav>` |
-| Bygge | GitHub Actions → zip-filer under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
+| Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses |
+| Locks | Git LFS locks (`lockable`) using GitHub's built-in lock service |
+| Sign-in | GitHub device flow. The token is stored with Electron's `safeStorage` (Windows DPAPI / macOS Keychain) |
+| Revisions | Annotated Git tags `rev/<file>/<letter>` |
+| Languages | English and Swedish, chosen from the system language |
+| Builds | GitHub Actions → zip files under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
 
-Allt sker på `main`. Användaren ser aldrig grenar eller commits, bara filer, kommentarer och revisioner.
+Everything happens on `main`. Users never see branches or commits, only files, comments and revisions.
 </details>
 
-## Kom igång
+## Getting started
 
-### 1. Ladda ner
+### 1. Download
 
-Hämta zip-filen för ditt system under **[Releases](https://github.com/Olsn-Dev/minivault/releases/latest)**:
+Get the zip for your system under **[Releases](https://github.com/Olsn-Dev/minivault/releases/latest)**:
 
-| System | Fil |
+| System | File |
 |---|---|
 | Windows 10/11 | `MiniVault-x.y.z-win-x64.zip` |
-| Mac med Apple-chip (M1 och senare) | `MiniVault-x.y.z-mac-arm64.zip` |
-| Mac med Intel-processor | `MiniVault-x.y.z-mac-x64.zip` |
+| Mac with Apple silicon (M1 or later) | `MiniVault-x.y.z-mac-arm64.zip` |
 
-### 2. Starta första gången
+Intel Macs are not supported.
 
-Appen är **inte kodsignerad med ett köpt certifikat**, eftersom sådana kostar pengar. Därför varnar Windows och macOS första gången. Det här behöver bara göras en gång.
+### 2. Open it the first time
+
+The app is **not code-signed with a paid certificate**, so Windows and macOS show a warning the first time. You only have to do this once.
 
 <details>
 <summary><b>🪟 Windows</b></summary>
 
-1. Högerklicka på zip-filen → **Egenskaper** → kryssa i **Avblockera** längst ner → **OK**.
-   *(Gör det innan du packar upp, annars kan Windows varna för varje fil.)*
-2. Högerklicka → **Extrahera alla…** till en egen mapp, till exempel `Dokument\MiniVault`.
-3. Dubbelklicka på **MiniVault.exe**.
-4. Om en blå ruta visas, *"Windows skyddade datorn"*: klicka **Mer information** → **Kör ändå**.
+1. Right-click the zip → **Properties** → tick **Unblock** at the bottom → **OK**.
+   *(Do this before extracting, or Windows may warn about every file.)*
+2. Right-click → **Extract All…** to a folder of its own, for example `Documents\MiniVault`.
+3. Double-click **MiniVault.exe**.
+4. If a blue box says *"Windows protected your PC"*: click **More info** → **Run anyway**.
 
-> Lägg **inte** appen eller dina CAD-filer i en OneDrive-mapp. OneDrive och Git krockar.
+> Do **not** put the app or your CAD files in a OneDrive folder. OneDrive and Git do not get along.
 </details>
 
 <details>
 <summary><b>🍎 macOS</b></summary>
 
-1. Dubbelklicka på zip-filen och flytta **MiniVault** till mappen **Program**.
-2. Öppna MiniVault. macOS säger att appen inte kan öppnas → klicka **Klar**.
-3. Öppna **Systeminställningar → Integritet och säkerhet**, scrolla ner och klicka **Öppna ändå** vid MiniVault.
-4. Bekräfta med ditt lösenord eller Touch ID och klicka **Öppna ändå** igen.
+1. Double-click the zip and move **MiniVault** to your **Applications** folder.
+2. Open MiniVault. macOS says it cannot be opened → click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to MiniVault.
+4. Confirm with your password or Touch ID and click **Open Anyway** again.
 
-På Mac finns allt utom **Öppna i SolidWorks**, eftersom SolidWorks bara finns för Windows.
+On Mac everything works except **Open in SolidWorks**, because SolidWorks is Windows-only.
 </details>
 
-### 3. Logga in och välj arkiv
+### 3. Sign in and choose a vault
 
-*Kommer med gränssnittet:* klicka **Logga in med GitHub**, skriv in koden som visas på github.com, och välj sedan lagets arkiv och en lokal mapp.
+*Coming with the interface:* click **Sign in with GitHub**, enter the code shown on github.com, then choose your team's vault and a local folder.
 
-En fullständig guide för den som sätter upp laget kommer här: hur man registrerar appen hos GitHub, skapar det privata repot och bjuder in medlemmar.
+A complete guide for whoever sets up the team will be added here. It will cover registering the app with GitHub, creating the private repository and inviting members.
 
-## Dina filer är säkra
+## Your files are safe
 
-MiniVault är byggd för att **aldrig tappa ett arbete**:
+MiniVault is built to **never lose anyone's work**:
 
-- **Inget skrivs över utan att du godkänt det.** Har du lokala ändringar som en ny version skulle ersätta, stoppar MiniVault och frågar. Godkänner du sparas alltid en säkerhetskopia först.
-- **Låset släpps först när uppladdningen lyckats.** Går nätet ner mitt i en incheckning stannar ändringen kvar hos dig, låset finns kvar och MiniVault försöker igen, även efter omstart.
-- **Ingen tyst "allt är ledigt".** Om servern inte svarar visas ett fel i stället för en lista där allt ser ledigt ut.
-- **Äldre versioner hämtas som kopia** och ersätter inte din arbetsfil.
+- **Nothing is overwritten without your permission.** If you have local changes that a new version would replace, MiniVault stops and asks. If you say yes, a backup copy is always made first.
+- **A lock is released only after the upload succeeded.** If the network drops during a check-in, your change stays with you, the lock stays yours, and MiniVault retries, even after a restart.
+- **No silent "everything is available".** If the server does not respond you see an error, not a list where every file looks free.
+- **Older versions are saved as copies** and never replace your working file.
 
-Allt detta täcks av [automatiska tester](test/vault.test.ts) där två användare arbetar mot samma arkiv, inklusive simulerade nätverksavbrott. Testerna körs på både Windows och macOS vid varje ändring.
+All of this is covered by [automated tests](test/vault.test.ts) in which two users work on the same vault, including simulated network failures. The tests run on both Windows and macOS for every change.
 
-## Vanliga frågor
-
-<details>
-<summary><b>Kostar det något?</b></summary>
-
-MiniVault är gratis. GitHub ger privata repon gratis, men **Git LFS har en gratiskvot för lagring och nedladdning** som räknas på den som äger repot. CAD-filer är stora och varje incheckad version sparas, så ett aktivt lag kan nå kvoten. Du ser förbrukningen under *Settings → Billing* på GitHub. Tips: använd **Hämta bara valda mappar** och börja gärna med ett nytt arkiv inför varje ny säsong eller nytt projekt.
-</details>
+## FAQ
 
 <details>
-<summary><b>Måste alla ha ett GitHub-konto?</b></summary>
+<summary><b>Does it cost anything?</b></summary>
 
-Ja, var och en loggar in med sitt eget (gratis) konto. Det är så MiniVault vet vem som har checkat ut vad. Den som äger arkivet bjuder in de andra.
+MiniVault is free. Private repositories are free on GitHub, but **Git LFS has a free quota for storage and bandwidth**, counted against the owner of the repository. CAD files are large and every checked-in version is kept, so an active team can reach the quota. You can see your usage under *Settings → Billing* on GitHub. Tip: use **download only selected folders**, and consider starting a new vault for each new season or project.
 </details>
 
 <details>
-<summary><b>Kan någon som inte har tillgång till arkivet se våra filer?</b></summary>
+<summary><b>Does everyone need a GitHub account?</b></summary>
 
-Nej. CAD-filerna ligger i ert **privata** repo. Det här repot innehåller bara källkoden till appen.
+Yes. Each person signs in with their own (free) account, which is how MiniVault knows who has checked out what. The owner of the vault invites the others.
 </details>
 
 <details>
-<summary><b>Vad händer om någon glömmer att checka in innan semestern?</b></summary>
+<summary><b>Can people without access see our files?</b></summary>
 
-Den som har behörighet kan **tvinga upplåsning**. MiniVault varnar tydligt, eftersom personen som hade filen utcheckad då inte kan checka in sina ändringar. Ändringarna försvinner inte från den personens dator.
+No. Your CAD files live in your **private** repository. This repository only contains the source code of the app.
 </details>
 
 <details>
-<summary><b>Fungerar det med Inventor, Fusion eller andra CAD-program?</b></summary>
+<summary><b>What if someone forgets to check in before going on vacation?</b></summary>
 
-Låsningen fungerar för alla filer med låsbara filändelser. Version 1 är anpassad för SolidWorks, men listan med filtyper är lätt att utöka.
+Someone with access can **force unlock** the file. MiniVault warns clearly, because the person who had it checked out can then no longer check in their changes. Their changes are not deleted from their computer.
 </details>
 
-## Kända begränsningar
+<details>
+<summary><b>Does it work with Inventor, Fusion or other CAD programs?</b></summary>
 
-- **Byt inte namn på och flytta inte filer** utanför SolidWorks. Sammanställningar refererar till filnamn. Använd *Pack and Go* om du måste.
-- **Stäng filen i SolidWorks** innan du hämtar en ny version av den. Windows låter inte appen ersätta öppna filer, och MiniVault säger till om det.
-- Revisionsbokstaven sparas i MiniVault och på GitHub, men skrivs inte in i SolidWorks-filens egenskaper eller ritningshuvud.
-- MiniVault läser inte referenser mellan sammanställningar och detaljer. Markera själv de filer som hör ihop när du checkar in eller släpper en revision.
+Locking works for any file with a lockable extension. Version 1 is tuned for SolidWorks, but the list of file types is easy to extend.
+</details>
 
-## Färdplan
+## Known limitations
 
-- [x] Kärna: lås, in- och utcheckning, historik, revisioner, selektiv hämtning
-- [x] Integrationstester med två användare, körs på Windows och macOS
-- [x] Paketering med inbyggd Git och LFS, zip-filer via GitHub Actions
-- [ ] Inloggning med GitHub (device flow)
-- [ ] Välj eller skapa arkiv och lokal mapp
-- [ ] Gränssnitt: fillista, knappar, automatisk uppdatering
-- [ ] Historik och revisioner i gränssnittet
-- [ ] Guide för att sätta upp ett lag
-- [ ] Test med riktiga användare och SolidWorks på Windows
+- **Do not rename or move files** outside SolidWorks. Assemblies refer to file names. Use *Pack and Go* if you have to.
+- **Close the file in SolidWorks** before getting a new version of it. Windows does not let the app replace open files, and MiniVault tells you when that happens.
+- The revision letter is stored in MiniVault and on GitHub, but is not written into the SolidWorks file properties or title block.
+- MiniVault does not read references between assemblies and parts. Select the files that belong together yourself when you check in or release a revision.
 
-Har du förslag eller hittat ett fel? [Skapa ett ärende](https://github.com/Olsn-Dev/minivault/issues/new/choose).
+## Roadmap
 
-## Utveckling
+- [x] Core: locks, check-out and check-in, history, revisions, selective download
+- [x] Integration tests with two users, running on Windows and macOS
+- [x] Packaging with bundled Git and LFS, zip files built by GitHub Actions
+- [x] English and Swedish
+- [ ] Sign in with GitHub (device flow)
+- [ ] Choose or create a vault and a local folder
+- [ ] Interface: file list, buttons, automatic refresh
+- [ ] History and revisions in the interface
+- [ ] Setup guide for teams
+- [ ] Testing with real users and SolidWorks on Windows
 
-Kräver [Node.js](https://nodejs.org) 24 eller senare.
+Have an idea or found a bug? [Open an issue](https://github.com/Olsn-Dev/minivault/issues/new/choose).
+
+## Development
+
+Requires [Node.js](https://nodejs.org) 24 or later.
 
 ```bash
 git clone https://github.com/Olsn-Dev/minivault.git
 cd minivault
 npm install
-npm test        # integrationstester (två användare mot en lokal LFS-testserver)
-npm start       # bygg och starta appen
+npm test        # integration tests (two users against a local LFS test server)
+npm start       # build and start the app
 ```
 
 ```
-src/core/     Git- och vault-logik, utan GUI (allt testbart)
-src/main/     Electrons huvudprocess
-src/renderer/ Gränssnittet (React)
-test/         LFS-testserver med lås-API och integrationstester
+src/core/     Git and vault logic, no UI (fully testable)
+src/i18n/     English and Swedish strings
+src/main/     Electron main process
+src/renderer/ User interface (React)
+test/         LFS test server with locking API, and integration tests
 ```
 
-En ny version publiceras genom att pusha en tagg, till exempel `git tag v0.2.0 && git push origin v0.2.0`. GitHub Actions bygger då och lägger ut zip-filerna. Läs [CONTRIBUTING.md](CONTRIBUTING.md) innan du skickar en ändring.
+To publish a new version, push a tag, for example `git tag v0.2.0 && git push origin v0.2.0`. GitHub Actions then builds the zip files and attaches them to a release. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
 
-## Licens och varumärken
+## License and trademarks
 
 [MIT](LICENSE) © 2026 Alexander Olsen
 
-MiniVault är ett fristående projekt och har ingen koppling till Dassault Systèmes, Autodesk eller GitHub. SolidWorks är ett varumärke som tillhör Dassault Systèmes. Autodesk Vault är ett varumärke som tillhör Autodesk, Inc. GitHub är ett varumärke som tillhör GitHub, Inc.
+MiniVault is an independent project and is not affiliated with Dassault Systèmes, Autodesk or GitHub. SOLIDWORKS is a trademark of Dassault Systèmes. Autodesk Vault is a trademark of Autodesk, Inc. GitHub is a trademark of GitHub, Inc.

@@ -1,6 +1,7 @@
-name: Bygg och publicera
+name: Build and release
 
-# Startas genom att pusha en tagg, t.ex.:  git tag v0.1.0 && git push origin v0.1.0
+# Triggered by pushing a version tag, e.g.:  git tag v0.1.0 && git push origin v0.1.0
+# Builds Windows (x64) and macOS (Apple silicon only).
 on:
   push:
     tags: ['v*']
@@ -17,17 +18,9 @@ jobs:
         include:
           - os: windows-latest
             args: --win --x64
-            arch: x64
           - os: macos-latest
             args: --mac --arm64
-            arch: arm64
-          - os: macos-latest
-            args: --mac --x64
-            arch: x64
     runs-on: ${{ matrix.os }}
-    env:
-      # Hämtar Git och Electron för rätt processorarkitektur (även vid korsbygge till Intel-Mac).
-      npm_config_arch: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,25 +29,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - name: Tester
-        if: matrix.arch != 'x64' || runner.os == 'Windows'
+      - name: Tests
         run: npm test
       - run: npm run build
-      - run: npx electron-builder ${{ matrix.args }} --publish never
+      - name: Package
+        run: npx electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Självtest av paketerad app (Windows)
+      - name: Self-test packaged app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $p = Start-Process -FilePath "release/win-unpacked/MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Självtest misslyckades: $($p.ExitCode)" }
-      - name: Självtest av paketerad app (Mac arm64)
-        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+          if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
+      - name: Self-test packaged app (macOS)
+        if: runner.os == 'macOS'
         run: release/mac-arm64/MiniVault.app/Contents/MacOS/MiniVault --selftest
       - uses: actions/upload-artifact@v4
         with:
-          name: minivault-${{ runner.os }}-${{ matrix.arch }}
+          name: minivault-${{ runner.os }}
           path: release/*.zip
           if-no-files-found: error
 
@@ -67,11 +60,11 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - name: Skapa release
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" out/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --title "MiniVault $GITHUB_REF_NAME" \
-            --notes "Ladda ner zip-filen för ditt system. Se README för hur du startar appen första gången."
+            --notes "Download the zip for your system. See the README for how to open the app the first time."

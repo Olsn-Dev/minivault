@@ -1,25 +1,29 @@
-// MiniVault-kärnan: utcheckning, incheckning, lås, historik och revisioner
-// ovanpå Git + Git LFS. Ingen GUI-kod här, så allt kan testas automatiskt.
+// MiniVault core: check-out, check-in, locks, history and revisions on top of
+// Git + Git LFS. No UI code here, so everything can be tested automatically.
 //
-// Säkerhetsregler som koden följer:
-//  * Lokala ändringar skrivs aldrig över utan att anroparen uttryckligen godkänt det
-//    (och då sparas alltid en säkerhetskopia först).
-//  * Ett lås släpps först när uppladdningen (git push inkl. LFS) har lyckats.
-//    Vad som ska låsas upp sparas i en journal i .git/minivault/, så att
-//    en avbruten incheckning kan återupptas även efter omstart.
+// Safety rules this code follows:
+//  * Local changes are never overwritten unless the caller explicitly allows it
+//    (and then a backup copy is always made first).
+//  * A lock is released only after the upload (git push incl. LFS) has succeeded.
+//    What to unlock is stored in a journal in .git/minivault/, so an interrupted
+//    check-in can be resumed, even after a restart.
+//
+// Errors are thrown as VaultError with a message key (see src/i18n) so that the
+// UI can show them in the user's language.
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { git, GitError, looksLikeNetworkError, type GitContext, type RunResult } from './git.ts';
+import { t, type MessageKey, type Params } from '../i18n/index.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
 export const BRANCH = 'main';
 const UPSTREAM = `${REMOTE}/${BRANCH}`;
 
-export type LockState = 'ledig' | 'utcheckad-av-mig' | 'utcheckad-av-annan';
+export type LockState = 'available' | 'locked-by-me' | 'locked-by-other';
 
 export interface LockInfo {
   id: string;
@@ -31,19 +35,19 @@ export interface LockInfo {
 export interface FileEntry {
   path: string;
   lockable: boolean;
-  /** false = ny fil som inte checkats in än. */
+  /** false = new file that has not been checked in yet. */
   tracked: boolean;
-  /** false = filen ligger i en mapp som inte hämtats (selektiv hämtning). */
+  /** false = the file is in a folder that has not been downloaded (selective download). */
   inWorkspace: boolean;
   lockState: LockState;
   lock?: LockInfo;
-  /** Ändrad lokalt jämfört med senast hämtade version (eller ny fil). */
+  /** Changed locally compared with the last downloaded version (or a new file). */
   modified: boolean;
-  /** Det finns en nyare version på servern. */
+  /** There is a newer version on the server. */
   newerOnServer: boolean;
-  /** Incheckad lokalt men inte uppladdad än. */
+  /** Checked in locally but not uploaded yet. */
   pendingUpload: boolean;
-  /** Senast släppta revision, t.ex. "B". */
+  /** Latest released revision, e.g. "B". */
   revision?: string;
 }
 
@@ -56,24 +60,24 @@ export interface VaultStatus {
 }
 
 export interface Journal {
-  /** Filer som ska låsas upp när uppladdningen lyckats. */
+  /** Files to unlock once the upload has succeeded. */
   unlock: string[];
   startedAt: string;
 }
 
 export type GetLatestResult =
   | { ok: true; updated: string[]; backupDir?: string }
-  | { ok: false; reason: 'lokala-ändringar'; conflicts: string[] }
-  | { ok: false; reason: 'filer-öppna'; inUse: string[] };
+  | { ok: false; reason: 'local-changes'; conflicts: string[] }
+  | { ok: false; reason: 'files-in-use'; inUse: string[] };
 
 export type CheckinResult =
-  | { status: 'klar'; commit?: string }
-  | { status: 'väntar'; uploaded: boolean; error: string };
+  | { status: 'done'; commit?: string }
+  | { status: 'pending'; uploaded: boolean; error: VaultError };
 
 export interface CheckoutResult {
   locked: string[];
-  failed: { path: string; owner?: string; message: string }[];
-  /** Om senaste-hämtningen stoppades av lokala ändringar eller öppna filer. */
+  failed: { path: string; owner?: string; error: VaultError }[];
+  /** Set if getting the latest version was stopped by local changes or open files. */
   blocked?: Exclude<GetLatestResult, { ok: true }>;
 }
 
@@ -85,24 +89,33 @@ export interface HistoryEntry {
   revisions: string[];
 }
 
-export class VaultError extends Error {}
+export class VaultError extends Error {
+  readonly key: MessageKey;
+  readonly params: Params;
+  constructor(key: MessageKey, params: Params = {}) {
+    super(t('en', key, params));
+    this.name = 'VaultError';
+    this.key = key;
+    this.params = params;
+  }
+}
 
 export function isLockable(p: string): boolean {
   const ext = path.extname(p).slice(1).toLowerCase();
   return LOCKABLE_EXTENSIONS.includes(ext);
 }
 
-/** Skiftlägesokänsligt glob-mönster, t.ex. *.[sS][lL][dD][pP][rR][tT]. */
+/** Case-insensitive glob, e.g. *.[sS][lL][dD][pP][rR][tT]. */
 function ciGlob(ext: string): string {
   return '*.' + [...ext].map((c) => `[${c.toLowerCase()}${c.toUpperCase()}]`).join('');
 }
 
 export function gitattributesContent(): string {
   const lines = LOCKABLE_EXTENSIONS.map((e) => `${ciGlob(e)} filter=lfs diff=lfs merge=lfs -text lockable`);
-  return `# Skapad av MiniVault. Låsbara CAD-filer lagras i Git LFS.\n${lines.join('\n')}\n`;
+  return `# Created by MiniVault. Lockable CAD files are stored in Git LFS.\n${lines.join('\n')}\n`;
 }
 
-export const GITIGNORE_CONTENT = `# Skapad av MiniVault
+export const GITIGNORE_CONTENT = `# Created by MiniVault
 ~$*
 *.tmp
 .DS_Store
@@ -110,9 +123,9 @@ Thumbs.db
 desktop.ini
 `;
 
-// ---------- Revisionstaggar ----------
+// ---------- Revision tags ----------
 
-/** Revisionsbokstäver enligt vanlig praxis: I, O, Q, S, X och Z hoppas över. */
+/** Revision letters following common drawing practice: I, O, Q, S, X and Z are skipped. */
 const REV_LETTERS = 'ABCDEFGHJKLMNPRTUVWY'.split('');
 
 function revIndex(r: string): number {
@@ -151,7 +164,7 @@ function parseRevisionTag(ref: string): { path: string; letter: string } | null 
   return { path: decodeURIComponent(m[1]), letter: m[2] };
 }
 
-// ---------- Hjälpfunktioner ----------
+// ---------- Helpers ----------
 
 function splitZ(s: string): string[] {
   return s.split('\0').filter((x) => x.length > 0);
@@ -173,9 +186,9 @@ function toPosix(p: string): string {
 // ---------- Vault ----------
 
 export interface VaultOptions extends GitContext {
-  /** GitHub-login för den inloggade användaren (jämförs med låsägare). */
+  /** GitHub login of the signed-in user (compared with lock owners). */
   me: string;
-  /** Endast för tester: explicit LFS-URL (på GitHub räknas den ut automatiskt). */
+  /** Tests only: explicit LFS URL (derived automatically on GitHub). */
   lfsUrl?: string;
 }
 
@@ -190,15 +203,15 @@ export class Vault {
     this.opts = opts;
   }
 
-  // ----- Skapa / klona -----
+  // ----- Create / clone -----
 
   /**
-   * Klonar ett befintligt arkiv. Om fjärrarkivet är tomt initieras det med
-   * .gitattributes och .gitignore. `folders` = hämta bara dessa mappar.
+   * Clones an existing vault. If the remote is empty it is initialized with
+   * .gitattributes and .gitignore. `folders` = download only these folders.
    */
   static async clone(remoteUrl: string, dir: string, opts: VaultOptions, folders?: string[]): Promise<Vault> {
     if ((await exists(dir)) && (await fsp.readdir(dir)).length > 0) {
-      throw new VaultError(`Mappen ${dir} är inte tom.`);
+      throw new VaultError('err.folderNotEmpty', { dir });
     }
     await fsp.mkdir(dir, { recursive: true });
     await git(['clone', '--no-checkout', '--origin', REMOTE, remoteUrl, '.'], dir, opts);
@@ -218,9 +231,9 @@ export class Vault {
     return v;
   }
 
-  /** Öppnar ett redan klonat arkiv. */
+  /** Opens a vault that has already been cloned. */
   static async open(dir: string, opts: VaultOptions): Promise<Vault> {
-    if (!(await exists(path.join(dir, '.git')))) throw new VaultError(`${dir} är inte ett MiniVault-arkiv.`);
+    if (!(await exists(path.join(dir, '.git')))) throw new VaultError('err.notAVault', { dir });
     const v = new Vault(dir, opts);
     await v.configure();
     return v;
@@ -231,12 +244,12 @@ export class Vault {
     await fsp.writeFile(path.join(this.dir, '.gitattributes'), gitattributesContent());
     await fsp.writeFile(path.join(this.dir, '.gitignore'), GITIGNORE_CONTENT);
     await this.g(['add', '.gitattributes', '.gitignore']);
-    await this.g(['commit', '-m', 'Skapa MiniVault-arkiv']);
+    await this.g(['commit', '-m', 'Initialize MiniVault vault']);
     await this.g(['push', '-u', REMOTE, `HEAD:refs/heads/${BRANCH}`]);
     await this.g(['branch', `--set-upstream-to=${UPSTREAM}`]);
   }
 
-  /** Lokala inställningar som gör arkivet säkert att använda. Körs varje gång arkivet öppnas. */
+  /** Local settings that make the vault safe to use. Applied every time it is opened. */
   async configure(): Promise<void> {
     await this.g(['lfs', 'install', '--local', '--force']);
     const settings: [string, string][] = [
@@ -247,16 +260,16 @@ export class Vault {
       ['push.default', 'upstream'],
       ['rebase.autoStash', 'true'],
       ['fetch.prune', 'true'],
-      // Färre omförsök än standard (8) så att ett nätverksfel rapporteras inom rimlig tid.
+      // Fewer retries than the default (8) so that a network error is reported in reasonable time.
       ['lfs.transfer.maxretries', '3'],
     ];
     if (this.opts.lfsUrl) settings.push(['lfs.url', this.opts.lfsUrl]);
     for (const [k, v] of settings) await this.g(['config', '--local', k, v]);
   }
 
-  // ----- Kö: en operation åt gången -----
+  // ----- Queue: one operation at a time -----
 
-  /** Kör operationer i tur och ordning så att t.ex. bakgrundsuppdatering inte krockar med en incheckning. */
+  /** Runs operations in order, so that e.g. background refresh never collides with a check-in. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.queue.then(async () => {
       this.busy = true;
@@ -278,13 +291,13 @@ export class Vault {
     return git(args, this.dir, this.opts, { allowFail });
   }
 
-  // ----- Läs status -----
+  // ----- Status -----
 
   async fetch(): Promise<void> {
     await this.g(['fetch', REMOTE, '--tags', '--force']);
   }
 
-  /** LFS-serverns adress, t.ex. https://github.com/org/repo.git/info/lfs */
+  /** The LFS server address, e.g. https://github.com/org/repo.git/info/lfs */
   async lfsEndpoint(): Promise<string> {
     if (this.opts.lfsUrl) return this.opts.lfsUrl.replace(/\/+$/, '');
     const url = (await this.g(['remote', 'get-url', REMOTE])).stdout.trim().replace(/\/+$/, '');
@@ -292,9 +305,9 @@ export class Vault {
   }
 
   /**
-   * Alla lås på servern. Anropar LFS-API:t direkt i stället för `git lfs locks`,
-   * eftersom det kommandot tyst returnerar en tom lista när servern inte svarar
-   * (då skulle alla filer felaktigt se lediga ut).
+   * All locks on the server. Calls the LFS API directly instead of `git lfs locks`,
+   * because that command silently returns an empty list when the server does not
+   * respond (which would make every file wrongly look available).
    */
   async locks(): Promise<LockInfo[]> {
     const endpoint = await this.lfsEndpoint();
@@ -310,9 +323,9 @@ export class Vault {
       try {
         res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
       } catch (e) {
-        throw new VaultError(`Kunde inte nå servern för att läsa låsstatus: ${(e as Error).message}`);
+        throw new VaultError('err.serverUnreachable', { details: (e as Error).message });
       }
-      if (!res.ok) throw new VaultError(`Kunde inte läsa låsstatus (HTTP ${res.status}).`);
+      if (!res.ok) throw new VaultError('err.locksHttp', { status: res.status });
       const body = (await res.json()) as {
         locks?: { id: string; path: string; owner?: { name: string }; locked_at: string }[];
         next_cursor?: string;
@@ -347,7 +360,7 @@ export class Vault {
     return splitZ((await this.g(['diff', '--name-only', '-z', `${UPSTREAM}...HEAD`])).stdout);
   }
 
-  /** Filer som är ändrade i arbetsmappen (inkl. nya, ej spårade filer). */
+  /** Files changed in the working folder (including new, untracked files). */
   private async dirtyFiles(): Promise<{ modified: Set<string>; untracked: Set<string> }> {
     const r = await this.g(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
     const modified = new Set<string>();
@@ -360,7 +373,7 @@ export class Vault {
       const p = entry.slice(3);
       if (code === '??') untracked.add(p);
       else modified.add(p);
-      if (code[0] === 'R' || code[0] === 'C') i++; // nästa del är ursprungsnamnet
+      if (code[0] === 'R' || code[0] === 'C') i++; // the next part is the original name
     }
     return { modified, untracked };
   }
@@ -412,7 +425,7 @@ export class Vault {
   }
 
   /**
-   * Full status. `remote` = hämta lås och senaste från servern (annars bara lokalt).
+   * Full status. `remote` = fetch locks and latest from the server (otherwise local only).
    */
   status(opts: { remote?: boolean } = {}): Promise<VaultStatus> {
     return this.serial(() => this.statusInner(opts));
@@ -434,7 +447,7 @@ export class Vault {
     const revs = await this.revisions();
     const { ahead, behind } = await this.aheadBehind();
 
-    // Filer som bara finns på servern (nya sedan senaste hämtning) visas också.
+    // Files that only exist on the server (new since the last download) are listed too.
     const onServerOnly: string[] = [];
     if (await this.hasUpstream()) {
       const r = await this.g(['diff', '--name-only', '--diff-filter=A', '-z', `HEAD...${UPSTREAM}`]);
@@ -454,7 +467,7 @@ export class Vault {
         tracked: isTracked,
         inWorkspace,
         lock,
-        lockState: !lock ? 'ledig' : lock.owner === this.opts.me ? 'utcheckad-av-mig' : 'utcheckad-av-annan',
+        lockState: !lock ? 'available' : lock.owner === this.opts.me ? 'locked-by-me' : 'locked-by-other',
         modified: modified.has(p) || untracked.has(p),
         newerOnServer: upstream.has(p),
         pendingUpload: pendingSet.has(p),
@@ -464,16 +477,16 @@ export class Vault {
     for (const t of tracked) add(t.path, true, t.tag !== 'S');
     for (const u of untracked) add(u, false, true);
     for (const s of onServerOnly) add(s, true, false);
-    // Låsta filer som inte finns lokalt alls (t.ex. ny fil som någon annan låst).
+    // Locked files that don't exist locally at all (e.g. a new file someone else locked).
     for (const l of locks) add(l.path, true, false);
 
-    files.sort((a, b) => a.path.localeCompare(b.path, 'sv'));
+    files.sort((a, b) => a.path.localeCompare(b.path));
     return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders() };
   }
 
-  // ----- Skrivskydd -----
+  // ----- Read-only -----
 
-  /** Låsbara filer som inte är utcheckade av mig ska vara skrivskyddade; mina ska vara skrivbara. */
+  /** Lockable files not checked out by me must be read-only; mine must be writable. */
   async enforceReadOnly(locks?: LockInfo[]): Promise<void> {
     const myLocks = new Set((locks ?? (await this.locks())).filter((l) => l.owner === this.opts.me).map((l) => l.path));
     const ls = await this.g(['ls-files', '-z', '-t']);
@@ -487,17 +500,17 @@ export class Vault {
         const shouldWrite = myLocks.has(p);
         if (writable !== shouldWrite) await fsp.chmod(abs, shouldWrite ? st.mode | 0o200 : st.mode & ~0o222);
       } catch {
-        // filen finns inte lokalt
+        // the file does not exist locally
       }
     }
   }
 
-  // ----- Hämta senaste -----
+  // ----- Get latest -----
 
   /**
-   * Hämtar senaste versionen av allt. Stoppar och rapporterar om lokala ändringar
-   * skulle skrivas över, om inte de filerna finns med i `overwrite`
-   * (då sparas en säkerhetskopia först).
+   * Gets the latest version of everything. Stops and reports if local changes would
+   * be overwritten, unless those files are listed in `overwrite` (then a backup
+   * copy is made first).
    */
   getLatest(opts: { overwrite?: string[] } = {}): Promise<GetLatestResult> {
     return this.serial(() => this.getLatestInner(opts));
@@ -515,10 +528,10 @@ export class Vault {
     const conflicts = changed.filter((p) => modified.has(p) || untracked.has(p));
     const allowed = new Set(opts.overwrite ?? []);
     const blocking = conflicts.filter((p) => !allowed.has(p));
-    if (blocking.length > 0) return { ok: false, reason: 'lokala-ändringar', conflicts: blocking };
+    if (blocking.length > 0) return { ok: false, reason: 'local-changes', conflicts: blocking };
 
     const inUse = await this.filesInUse(changed);
-    if (inUse.length > 0) return { ok: false, reason: 'filer-öppna', inUse };
+    if (inUse.length > 0) return { ok: false, reason: 'files-in-use', inUse };
 
     let backupDir: string | undefined;
     if (conflicts.length > 0) {
@@ -530,11 +543,11 @@ export class Vault {
     }
 
     if (ahead > 0) {
-      // Egna incheckningar som väntar på uppladdning: lägg dem ovanpå serverns version.
+      // Own check-ins waiting for upload: replay them on top of the server version.
       const r = await this.g(['rebase', UPSTREAM], true);
       if (r.exitCode !== 0) {
         await this.g(['rebase', '--abort'], true);
-        throw new VaultError(`Kunde inte kombinera dina väntande incheckningar med serverns version:\n${r.stderr}`);
+        throw new VaultError('err.cannotCombine', { details: r.stderr.trim() });
       }
     } else {
       await this.g(['merge', '--ff-only', UPSTREAM]);
@@ -543,19 +556,19 @@ export class Vault {
     return { ok: true, updated: changed, backupDir };
   }
 
-  /** Återställer en fil till HEAD även om den är skrivskyddad. */
+  /** Restores a file to HEAD even if it is read-only. */
   private async forceRestore(p: string): Promise<void> {
     const abs = path.join(this.dir, p);
     try {
       const st = await fsp.stat(abs);
       await fsp.chmod(abs, st.mode | 0o200);
     } catch {
-      /* finns inte */
+      /* does not exist */
     }
     await this.g(['checkout', 'HEAD', '--', p]);
   }
 
-  /** Kopierar filer till .git/minivault/backup/<tid>/ och returnerar mappen. */
+  /** Copies files to .git/minivault/backup/<time>/ and returns that folder. */
   async backup(paths: string[]): Promise<string> {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const dir = path.join(this.dir, '.git', 'minivault', 'backup', stamp);
@@ -570,8 +583,8 @@ export class Vault {
   }
 
   /**
-   * På Windows: filer som är öppna i t.ex. SolidWorks kan inte ersättas.
-   * Testas genom att försöka byta namn fram och tillbaka.
+   * On Windows, files open in e.g. SolidWorks cannot be replaced.
+   * Detected by trying to rename the file back and forth.
    */
   private async filesInUse(paths: string[]): Promise<string[]> {
     if (process.platform !== 'win32') return [];
@@ -591,27 +604,27 @@ export class Vault {
     return busy;
   }
 
-  // ----- Checka ut -----
+  // ----- Check out -----
 
   checkout(paths: string[], opts: { overwrite?: string[] } = {}): Promise<CheckoutResult> {
     return this.serial(async () => {
       const res: CheckoutResult = { locked: [], failed: [] };
       for (const p of paths) {
         if (!isLockable(p)) {
-          res.failed.push({ path: p, message: 'Filtypen kan inte checkas ut.' });
+          res.failed.push({ path: p, error: new VaultError('err.fileTypeNotLockable') });
         }
       }
       const todo = paths.filter(isLockable);
       if (todo.length === 0) return res;
 
-      // 1. Se till att vi har senaste versionen innan vi låser.
+      // 1. Make sure we have the latest version before locking.
       const latest = await this.getLatestInner(opts);
       if (!latest.ok) {
         res.blocked = latest;
         return res;
       }
 
-      // 2. Lås.
+      // 2. Lock.
       for (const p of todo) {
         const r = await this.g(['lfs', 'lock', '--json', p], true);
         if (r.exitCode === 0) {
@@ -620,17 +633,17 @@ export class Vault {
         }
         const owner = (await this.locks().catch(() => [])).find((l) => l.path === p)?.owner;
         if (owner === this.opts.me) {
-          res.locked.push(p); // redan utcheckad av mig
+          res.locked.push(p); // already checked out by me
         } else {
           res.failed.push({
             path: p,
             owner,
-            message: owner ? `Utcheckad av ${owner}.` : `Kunde inte checka ut: ${r.stderr.trim()}`,
+            error: owner ? new VaultError('err.lockedBy', { owner }) : new VaultError('err.checkoutFailed', { details: r.stderr.trim() }),
           });
         }
       }
 
-      // 3. Om någon hann checka in en ny version mellan hämtning och låsning: hämta igen.
+      // 3. If someone checked in a new version between fetching and locking: get latest again.
       if (res.locked.length > 0) {
         await this.fetch();
         const changed = new Set(await this.changedUpstream());
@@ -644,13 +657,13 @@ export class Vault {
     });
   }
 
-  // ----- Checka in -----
+  // ----- Check in -----
 
   checkin(paths: string[], message: string): Promise<CheckinResult> {
     return this.serial(async () => {
-      if (!message.trim()) throw new VaultError('En kommentar krävs vid incheckning.');
+      if (!message.trim()) throw new VaultError('err.commentRequired');
       if (await this.readJournal()) {
-        throw new VaultError('En tidigare incheckning väntar på uppladdning. Försök ladda upp den först.');
+        throw new VaultError('err.pendingUploadExists');
       }
       const locks = await this.locks();
       const lockByPath = new Map(locks.map((l) => [l.path, l]));
@@ -663,20 +676,20 @@ export class Vault {
         const lock = lockByPath.get(p);
         if (isLockable(p) && !isNew) {
           if (!lock || lock.owner !== this.opts.me) {
-            throw new VaultError(
-              lock ? `${p} är utcheckad av ${lock.owner}, inte av dig.` : `${p} är inte utcheckad av dig.`,
-            );
+            throw lock
+              ? new VaultError('err.lockedByOther', { path: p, owner: lock.owner })
+              : new VaultError('err.notCheckedOutByYou', { path: p });
           }
           toUnlock.push(p);
         } else if (isNew && lock && lock.owner !== this.opts.me) {
-          throw new VaultError(`${p} är låst av ${lock.owner}.`);
+          throw new VaultError('err.lockedByOther', { path: p, owner: lock.owner });
         } else if (lock && lock.owner === this.opts.me) {
           toUnlock.push(p);
         }
         if (modified.has(p) || isNew) toCommit.push(p);
       }
 
-      // Journal först: om något avbryts vet vi vad som ska låsas upp senare.
+      // Journal first: if anything is interrupted we know what to unlock later.
       await this.writeJournal({ unlock: toUnlock, startedAt: new Date().toISOString() });
 
       let commit: string | undefined;
@@ -691,11 +704,11 @@ export class Vault {
         }
       }
       const r = await this.pushAndUnlock();
-      return r.status === 'klar' ? { status: 'klar', commit } : r;
+      return r.status === 'done' ? { status: 'done', commit } : r;
     });
   }
 
-  /** Återupptar en avbruten incheckning (uppladdning + upplåsning). */
+  /** Resumes an interrupted check-in (upload + unlock). */
   resumePending(): Promise<CheckinResult> {
     return this.serial(() => this.pushAndUnlock());
   }
@@ -703,7 +716,7 @@ export class Vault {
   private async pushAndUnlock(): Promise<CheckinResult> {
     const journal = await this.readJournal();
 
-    // 1. Ladda upp (LFS-filer först via pre-push, sedan commits). Försök igen om servern gått före.
+    // 1. Upload (LFS files first via pre-push, then commits). Retry if the server moved ahead.
     let uploaded = false;
     for (let attempt = 0; attempt < 4 && !uploaded; attempt++) {
       const { ahead } = await this.aheadBehind().catch(() => ({ ahead: 1 }));
@@ -720,24 +733,24 @@ export class Vault {
       }
       const err = r.stderr;
       if (/non-fast-forward|fetch first|rejected/i.test(err) && !/pre-push|lfs/i.test(err)) {
-        // Någon annan har laddat upp under tiden. Hämta och lägg våra incheckningar ovanpå.
+        // Someone else uploaded meanwhile. Fetch and replay our check-ins on top.
         try {
           await this.fetch();
         } catch (e) {
-          return { status: 'väntar', uploaded: false, error: (e as Error).message };
+          return { status: 'pending', uploaded: false, error: toVaultError(e) };
         }
         const rb = await this.g(['rebase', UPSTREAM], true);
         if (rb.exitCode !== 0) {
           await this.g(['rebase', '--abort'], true);
-          return { status: 'väntar', uploaded: false, error: `Konflikt med serverns version: ${rb.stderr.trim()}` };
+          return { status: 'pending', uploaded: false, error: new VaultError('err.conflictWithServer', { details: rb.stderr.trim() }) };
         }
         continue;
       }
-      return { status: 'väntar', uploaded: false, error: err.trim() || 'Uppladdningen misslyckades.' };
+      return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailed', { details: err.trim() }) };
     }
-    if (!uploaded) return { status: 'väntar', uploaded: false, error: 'Uppladdningen misslyckades efter flera försök.' };
+    if (!uploaded) return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailedRetries') };
 
-    // 2. Först nu: lås upp.
+    // 2. Only now: unlock.
     if (journal) {
       const remaining: string[] = [];
       let lastErr = '';
@@ -749,18 +762,18 @@ export class Vault {
       }
       await this.writeJournal({ ...journal, unlock: remaining });
       if (remaining.length > 0) {
-        return { status: 'väntar', uploaded: true, error: `Uppladdat, men kunde inte släppa låset: ${lastErr}` };
+        return { status: 'pending', uploaded: true, error: new VaultError('err.uploadedButUnlockFailed', { details: lastErr }) };
       }
     }
     await this.enforceReadOnly().catch(() => undefined);
-    return { status: 'klar' };
+    return { status: 'done' };
   }
 
-  // ----- Ångra utcheckning -----
+  // ----- Undo check-out -----
 
   /**
-   * Släpper låset. Om filen är ändrad krävs `discardChanges: true` (ändringarna sparas
-   * då som säkerhetskopia innan filen återställs).
+   * Releases the lock. If the file is modified, `discardChanges: true` is required
+   * (the changes are then saved as a backup copy before the file is restored).
    */
   undoCheckout(
     paths: string[],
@@ -769,7 +782,7 @@ export class Vault {
     return this.serial(async () => {
       const journal = await this.readJournal();
       const pending = paths.filter((p) => journal?.unlock.includes(p));
-      if (pending.length) throw new VaultError(`Väntar på uppladdning: ${pending.join(', ')}`);
+      if (pending.length) throw new VaultError('err.waitingForUpload', { paths: pending.join(', ') });
       const { modified } = await this.dirtyFiles();
       const changed = paths.filter((p) => modified.has(p));
       if (changed.length > 0 && !opts.discardChanges) return { ok: false, modified: changed };
@@ -781,7 +794,7 @@ export class Vault {
       for (const p of paths) {
         const r = await this.g(['lfs', 'unlock', p], true);
         if (r.exitCode !== 0 && !/no matching locks|not locked/i.test(r.stderr)) {
-          throw new VaultError(`Kunde inte släppa låset för ${p}: ${r.stderr.trim()}`);
+          throw new VaultError('err.cannotUnlock', { path: p, details: r.stderr.trim() });
         }
       }
       await this.enforceReadOnly();
@@ -789,33 +802,33 @@ export class Vault {
     });
   }
 
-  // ----- Tvinga upplåsning -----
+  // ----- Force unlock -----
 
   forceUnlock(p: string): Promise<LockInfo> {
     return this.serial(async () => {
       const lock = (await this.locks()).find((l) => l.path === p);
-      if (!lock) throw new VaultError(`${p} är inte utcheckad.`);
+      if (!lock) throw new VaultError('err.notCheckedOut', { path: p });
       await this.g(['lfs', 'unlock', '--force', '--id', lock.id]);
       await this.enforceReadOnly();
       return lock;
     });
   }
 
-  // ----- Lägg till filer -----
+  // ----- Add files -----
 
-  /** Kopierar in filer i arkivet. De checkas in med checkin(). Skriver aldrig över. */
+  /** Copies files into the vault. They are checked in with checkin(). Never overwrites. */
   addFiles(sources: string[], destFolder: string): Promise<string[]> {
     return this.serial(async () => {
       const added: string[] = [];
       const targetDir = path.join(this.dir, destFolder);
       const rel = path.relative(this.dir, targetDir);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new VaultError('Målmappen ligger utanför arkivet.');
+      if (rel.startsWith('..') || path.isAbsolute(rel)) throw new VaultError('err.targetOutsideVault');
       await fsp.mkdir(targetDir, { recursive: true });
       for (const src of sources) {
         const name = path.basename(src);
         if (name.startsWith('~$')) continue;
         const dst = path.join(targetDir, name);
-        if (await exists(dst)) throw new VaultError(`${toPosix(path.relative(this.dir, dst))} finns redan.`);
+        if (await exists(dst)) throw new VaultError('err.fileExists', { path: toPosix(path.relative(this.dir, dst)) });
       }
       for (const src of sources) {
         const name = path.basename(src);
@@ -830,7 +843,7 @@ export class Vault {
     });
   }
 
-  // ----- Historik och äldre versioner -----
+  // ----- History and older versions -----
 
   history(p: string): Promise<HistoryEntry[]> {
     return this.serial(async () => {
@@ -853,14 +866,14 @@ export class Vault {
     });
   }
 
-  /** Sparar en äldre version av filen som en kopia (skriver aldrig över). */
+  /** Saves an older version of the file as a copy (never overwrites). */
   saveVersion(p: string, commit: string, destFile: string): Promise<string> {
     return this.serial(async () => {
-      if (await exists(destFile)) throw new VaultError(`${destFile} finns redan.`);
+      if (await exists(destFile)) throw new VaultError('err.fileExists', { path: destFile });
       const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'minivault-'));
       try {
-        // .gitattributes måste finnas i den tillfälliga arbetsmappen först, annars körs inte LFS-filtret
-        // och man får bara pekarfilen.
+        // .gitattributes must exist in the temporary work tree first, otherwise the LFS
+        // filter does not run and you only get the pointer file.
         const env = { GIT_INDEX_FILE: path.join(tmp, '.index') };
         await git(['--work-tree', tmp, 'checkout', commit, '--', '.gitattributes'], this.dir, this.opts, { env, allowFail: true });
         await git(['--work-tree', tmp, 'checkout', commit, '--', p], this.dir, this.opts, { env });
@@ -875,21 +888,21 @@ export class Vault {
     });
   }
 
-  /** Ersätter arbetsfilen med en äldre version. Kräver att filen är utcheckad av mig. */
+  /** Replaces the working file with an older version. Requires that I have it checked out. */
   restoreVersion(p: string, commit: string): Promise<{ backupDir: string }> {
     return this.serial(async () => {
       const lock = (await this.locks()).find((l) => l.path === p);
-      if (!lock || lock.owner !== this.opts.me) throw new VaultError('Checka ut filen först.');
+      if (!lock || lock.owner !== this.opts.me) throw new VaultError('err.checkOutFirst');
       const backupDir = await this.backup([p]);
       await this.g(['checkout', commit, '--', p]);
-      await this.g(['reset', '-q', '--', p]); // behåll som ändring i arbetsmappen, inte i indexet
+      await this.g(['reset', '-q', '--', p]); // keep as a working-folder change, not staged
       return { backupDir };
     });
   }
 
-  // ----- Revisioner -----
+  // ----- Revisions -----
 
-  /** Släpper nästa revision för varje fil. Filerna måste vara incheckade och uppladdade. */
+  /** Releases the next revision of each file. The files must be checked in and uploaded. */
   release(paths: string[], message: string): Promise<{ path: string; revision: string }[]> {
     return this.serial(async () => {
       await this.fetch();
@@ -899,15 +912,15 @@ export class Vault {
       const revs = await this.revisions();
       const tags: { path: string; revision: string; tag: string; commit: string }[] = [];
       for (const p of paths) {
-        if (untracked.has(p)) throw new VaultError(`${p} är inte incheckad.`);
-        if (modified.has(p)) throw new VaultError(`${p} har ändringar som inte är incheckade.`);
-        if (pending.has(p)) throw new VaultError(`${p} väntar på uppladdning.`);
-        if (upstream.has(p)) throw new VaultError(`Det finns en nyare version av ${p}. Hämta senaste först.`);
+        if (untracked.has(p)) throw new VaultError('err.notCheckedIn', { path: p });
+        if (modified.has(p)) throw new VaultError('err.uncommittedChanges', { path: p });
+        if (pending.has(p)) throw new VaultError('err.waitingForUpload', { paths: p });
+        if (upstream.has(p)) throw new VaultError('err.newerOnServer', { path: p });
         const commit = (await this.g(['log', '-1', '--format=%H', UPSTREAM, '--', p])).stdout.trim();
-        if (!commit) throw new VaultError(`${p} finns inte på servern.`);
+        if (!commit) throw new VaultError('err.notOnServer', { path: p });
         const existing = revs.get(p) ?? [];
         if (existing.some((x) => x.commit === commit)) {
-          throw new VaultError(`Den här versionen av ${p} är redan släppt som ${existing.find((x) => x.commit === commit)!.letter}.`);
+          throw new VaultError('err.alreadyReleased', { path: p, revision: existing.find((x) => x.commit === commit)!.letter });
         }
         const letter = nextRevision(existing.map((x) => x.letter));
         tags.push({ path: p, revision: letter, tag: revisionTag(p, letter), commit });
@@ -919,37 +932,41 @@ export class Vault {
       const r = await this.g(['push', '--atomic', REMOTE, ...tags.map((t) => `refs/tags/${t.tag}`)], true);
       if (r.exitCode !== 0) {
         for (const t of tags) await this.g(['tag', '-d', t.tag], true);
-        throw new VaultError(`Kunde inte släppa revision: ${r.stderr.trim()}`);
+        throw new VaultError('err.releaseFailed', { details: r.stderr.trim() });
       }
       return tags.map(({ path, revision }) => ({ path, revision }));
     });
   }
 
-  // ----- Selektiv hämtning -----
+  // ----- Selective download -----
 
-  /** null = hämta allt. Annars bara dessa mappar (filer i roten hämtas alltid). */
+  /** null = download everything. Otherwise only these folders (root files are always included). */
   setFolders(folders: string[] | null): Promise<void> {
     return this.serial(async () => {
       if (folders === null || folders.length === 0) {
         await this.g(['sparse-checkout', 'disable']);
       } else {
-        // Vägra ta bort mappar med lokala ändringar.
+        // Refuse to remove folders that contain local changes.
         const { modified, untracked } = await this.dirtyFiles();
         const keep = folders.map((f) => f.replace(/\/+$/, '') + '/');
         const lost = [...modified, ...untracked].filter((p) => p.includes('/') && !keep.some((k) => p.startsWith(k)));
-        if (lost.length) throw new VaultError(`Dessa filer har lokala ändringar och skulle försvinna: ${lost.join(', ')}`);
+        if (lost.length) throw new VaultError('err.foldersHaveChanges', { paths: lost.join(', ') });
         await this.g(['sparse-checkout', 'set', '--cone', '--', ...folders]);
       }
       await this.enforceReadOnly();
     });
   }
 
-  /** Alla mappar i arkivet (för att välja vad som ska hämtas). */
+  /** All folders in the vault (for choosing what to download). */
   async allFolders(): Promise<string[]> {
     const ref = (await this.hasUpstream()) ? UPSTREAM : 'HEAD';
     const r = await this.g(['ls-tree', '-r', '-d', '--name-only', '-z', ref]);
     return splitZ(r.stdout);
   }
+}
+
+function toVaultError(e: unknown): VaultError {
+  return e instanceof VaultError ? e : new VaultError('err.uploadFailed', { details: (e as Error).message });
 }
 
 function UPSTREAM_OR_HEAD(hasUpstream: boolean): string {
@@ -961,7 +978,7 @@ function latestLetter(letters: string[]): string {
 }
 
 async function rmrf(p: string): Promise<void> {
-  // Skrivskyddade filer på Windows kräver att skrivskyddet tas bort först.
+  // Read-only files on Windows must be made writable before they can be deleted.
   try {
     await fsp.rm(p, { recursive: true, force: true });
   } catch {

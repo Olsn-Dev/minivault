@@ -1,5 +1,5 @@
-// Integrationstester: två (eller tre) användare mot en lokal LFS-server med lås.
-// Kör: npm test
+// Integration tests: two (or three) users against a local LFS server with locking.
+// Run: npm test
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,7 @@ import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { git } from '../src/core/git.ts';
 import { Vault, VaultError, nextRevision, revisionTag } from '../src/core/vault.ts';
+import type { MessageKey } from '../src/i18n/index.ts';
 import { startLfsServer, type LfsTestServer } from './lfs-server.ts';
 
 let server: LfsTestServer;
@@ -30,24 +31,34 @@ function opts(user: 'anna' | 'bertil' | 'cecilia') {
   };
 }
 
-const P = 'Detaljer/fäste bak.sldprt';
-const Q = 'Detaljer/axel.SLDPRT';
-const R = 'Ritningar/fäste bak.slddrw';
+// Non-ASCII names and spaces on purpose: real CAD file names often have them.
+const P = 'Parts/rear bracket ÅÄÖ.sldprt';
+const Q = 'Parts/shaft.SLDPRT';
+const R = 'Drawings/rear bracket ÅÄÖ.slddrw';
 
 const file = (v: Vault, p: string) => path.join(v.dir, p);
 const read = (v: Vault, p: string) => fsp.readFile(file(v, p));
 const isWritable = (v: Vault, p: string) => (fs.statSync(file(v, p)).mode & 0o200) !== 0;
 
-/** Skriver till en fil även om den är skrivskyddad (simulerar SolidWorks-sparning). */
+/** Writes to a file even if it is read-only (simulates saving from SolidWorks). */
 async function edit(v: Vault, p: string, data: Buffer) {
   await fsp.chmod(file(v, p), 0o644);
   await fsp.writeFile(file(v, p), data);
 }
 
+/** Asserts that a promise rejects with a VaultError with the given message key. */
+async function rejectsWith(promise: Promise<unknown>, key: MessageKey) {
+  await assert.rejects(promise, (e: unknown) => {
+    assert.ok(e instanceof VaultError, `expected VaultError, got ${e}`);
+    assert.equal(e.key, key);
+    return true;
+  });
+}
+
 async function stateOf(v: Vault, p: string) {
   const s = await v.status();
   const f = s.files.find((x) => x.path === p);
-  assert.ok(f, `${p} saknas i fillistan`);
+  assert.ok(f, `${p} missing from the file list`);
   return f;
 }
 
@@ -58,24 +69,27 @@ before(async () => {
   await git(['init', '--bare', '-b', 'main', bare], root, {});
   for (const u of ['anna', 'bertil', 'cecilia']) await fsp.writeFile(path.join(root, `${u}.gitconfig`), '');
 
-  // Anna skapar arkivet (tomt fjärrarkiv -> initieras).
+  // Anna creates the vault (empty remote -> initialized).
   anna = await Vault.clone(bare, path.join(root, 'anna'), opts('anna'));
   assert.ok(fs.existsSync(file(anna, '.gitattributes')));
 
-  // Anna lägger till tre filer och checkar in.
+  // Anna adds three files and checks them in.
   const src = path.join(root, 'src');
   await fsp.mkdir(src);
-  await fsp.writeFile(path.join(src, 'fäste bak.sldprt'), randomBytes(300_000));
-  await fsp.writeFile(path.join(src, 'axel.SLDPRT'), randomBytes(100_000));
-  await fsp.writeFile(path.join(src, 'fäste bak.slddrw'), randomBytes(50_000));
-  await fsp.writeFile(path.join(src, '~$fäste bak.sldprt'), 'temp');
+  await fsp.writeFile(path.join(src, path.basename(P)), randomBytes(300_000));
+  await fsp.writeFile(path.join(src, path.basename(Q)), randomBytes(100_000));
+  await fsp.writeFile(path.join(src, path.basename(R)), randomBytes(50_000));
+  await fsp.writeFile(path.join(src, '~$temp.sldprt'), 'temp');
   const added = [
-    ...(await anna.addFiles([path.join(src, 'fäste bak.sldprt'), path.join(src, 'axel.SLDPRT'), path.join(src, '~$fäste bak.sldprt')], 'Detaljer')),
-    ...(await anna.addFiles([path.join(src, 'fäste bak.slddrw')], 'Ritningar')),
+    ...(await anna.addFiles(
+      [path.join(src, path.basename(P)), path.join(src, path.basename(Q)), path.join(src, '~$temp.sldprt')],
+      'Parts',
+    )),
+    ...(await anna.addFiles([path.join(src, path.basename(R))], 'Drawings')),
   ];
   assert.deepEqual(added.sort(), [Q, P, R].sort());
-  const r = await anna.checkin(added, 'Första versionen');
-  assert.equal(r.status, 'klar');
+  const r = await anna.checkin(added, 'First version');
+  assert.equal(r.status, 'done');
 
   bertil = await Vault.clone(bare, path.join(root, 'bertil'), opts('bertil'));
 });
@@ -85,94 +99,93 @@ after(async () => {
   await fsp.rm(root, { recursive: true, force: true }).catch(() => undefined);
 });
 
-test('filer lagras i LFS och är skrivskyddade när de inte är utcheckade', async () => {
-  assert.ok(server.objects.size >= 3, 'LFS-objekt ska ha laddats upp');
+test('files are stored in LFS and read-only when not checked out', async () => {
+  assert.ok(server.objects.size >= 3, 'LFS objects should have been uploaded');
   assert.deepEqual(await read(bertil, P), await read(anna, P));
   assert.equal(isWritable(bertil, P), false);
   assert.equal(isWritable(anna, P), false);
   const f = await stateOf(bertil, P);
-  assert.equal(f.lockState, 'ledig');
+  assert.equal(f.lockState, 'available');
   assert.equal(f.lockable, true);
-  // Versaler i filändelsen ska också vara låsbara via LFS.
+  // Upper-case extensions must be lockable through LFS too.
   assert.equal((await stateOf(bertil, Q)).lockable, true);
   const attr = await git(['check-attr', 'lockable', 'filter', '--', Q], bertil.dir, {});
   assert.match(attr.stdout, /lockable: set/);
   assert.match(attr.stdout, /filter: lfs/);
 });
 
-test('~$-filer ignoreras', async () => {
-  await fsp.writeFile(file(anna, 'Detaljer/~$axel.SLDPRT'), 'temp');
+test('~$ temp files are ignored', async () => {
+  await fsp.writeFile(file(anna, 'Parts/~$shaft.SLDPRT'), 'temp');
   const s = await anna.status({ remote: false });
   assert.equal(s.files.some((f) => f.path.includes('~$')), false);
 });
 
-test('utcheckning låser för andra och visar vem', async () => {
+test('check-out locks the file for others and shows who has it', async () => {
   const r = await anna.checkout([P]);
   assert.deepEqual(r.locked, [P]);
   assert.equal(isWritable(anna, P), true);
 
   const f = await stateOf(bertil, P);
-  assert.equal(f.lockState, 'utcheckad-av-annan');
+  assert.equal(f.lockState, 'locked-by-other');
   assert.equal(f.lock?.owner, 'anna');
-  assert.equal((await stateOf(anna, P)).lockState, 'utcheckad-av-mig');
+  assert.equal((await stateOf(anna, P)).lockState, 'locked-by-me');
 
   const rb = await bertil.checkout([P]);
   assert.deepEqual(rb.locked, []);
   assert.equal(rb.failed[0].owner, 'anna');
+  assert.equal(rb.failed[0].error.key, 'err.lockedBy');
   assert.equal(isWritable(bertil, P), false);
 });
 
-test('incheckning kräver kommentar och laddar upp innan låset släpps', async () => {
+test('check-in requires a comment and uploads before releasing the lock', async () => {
   const v2 = randomBytes(310_000);
   await fsp.writeFile(file(anna, P), v2);
-  await assert.rejects(anna.checkin([P], '   '), VaultError);
-  assert.equal((await stateOf(anna, P)).lockState, 'utcheckad-av-mig');
+  await rejectsWith(anna.checkin([P], '   '), 'err.commentRequired');
+  assert.equal((await stateOf(anna, P)).lockState, 'locked-by-me');
 
-  const r = await anna.checkin([P], 'Hål flyttat 2 mm');
-  assert.equal(r.status, 'klar');
+  const r = await anna.checkin([P], 'Moved hole 2 mm');
+  assert.equal(r.status, 'done');
   assert.equal(server.locks.size, 0);
   assert.equal(isWritable(anna, P), false);
 
   const fb = await stateOf(bertil, P);
   assert.equal(fb.newerOnServer, true);
-  assert.equal(fb.lockState, 'ledig');
+  assert.equal(fb.lockState, 'available');
   const g = await bertil.getLatest();
   assert.equal(g.ok, true);
   assert.deepEqual(await read(bertil, P), v2);
   assert.equal(isWritable(bertil, P), false);
 });
 
-test('andra kan inte checka in en fil de inte har utcheckad', async () => {
+test('others cannot check in a file they have not checked out', async () => {
   await edit(bertil, P, randomBytes(10));
-  await assert.rejects(bertil.checkin([P], 'fusk'), /inte utcheckad av dig/);
-  // Återställ Bertils fil (ångra hans otillåtna ändring) för följande tester.
-  const u = await bertil.getLatest();
-  assert.equal(u.ok, true);
+  await rejectsWith(bertil.checkin([P], 'sneaky'), 'err.notCheckedOutByYou');
+  // Undo Bertil's unauthorized change for the following tests.
+  assert.equal((await bertil.getLatest()).ok, true);
   await git(['checkout', 'HEAD', '--', P], bertil.dir, {});
 });
 
-test('hämta senaste skriver aldrig över lokala ändringar utan lov', async () => {
-  // Bertil har ändrat filen lokalt (utan att checka ut). Anna checkar in en ny version.
+test('get latest never overwrites local changes without permission', async () => {
+  // Bertil changed the file locally (without checking it out). Anna checks in a new version.
   const local = randomBytes(1234);
   await edit(bertil, Q, local);
   await anna.checkout([Q]);
   const v2 = randomBytes(100_001);
   await fsp.writeFile(file(anna, Q), v2);
-  assert.equal((await anna.checkin([Q], 'Ny axel')).status, 'klar');
+  assert.equal((await anna.checkin([Q], 'New shaft')).status, 'done');
 
   const g = await bertil.getLatest();
-  assert.equal(g.ok, false);
-  assert.ok(!g.ok && g.reason === 'lokala-ändringar' && g.conflicts.includes(Q));
-  assert.deepEqual(await read(bertil, Q), local, 'lokala ändringen ska vara orörd');
+  assert.ok(!g.ok && g.reason === 'local-changes' && g.conflicts.includes(Q));
+  assert.deepEqual(await read(bertil, Q), local, 'the local change must be untouched');
 
-  // Användaren godkänner överskrivning: säkerhetskopia skapas.
+  // The user allows overwriting: a backup is made.
   const g2 = await bertil.getLatest({ overwrite: [Q] });
   assert.ok(g2.ok && g2.backupDir);
   assert.deepEqual(await read(bertil, Q), v2);
   assert.deepEqual(await fsp.readFile(path.join(g2.backupDir!, Q)), local);
 });
 
-test('nätverksfel vid uppladdning: låset behålls och inget går förlorat', async () => {
+test('network error during upload: the lock is kept and nothing is lost', async () => {
   await anna.checkout([P]);
   const v3 = randomBytes(320_000);
   await fsp.writeFile(file(anna, P), v3);
@@ -180,49 +193,48 @@ test('nätverksfel vid uppladdning: låset behålls och inget går förlorat', a
   server.failUploads = true;
   const r = await anna.checkin([P], 'Version 3');
   server.failUploads = false;
-  assert.equal(r.status, 'väntar');
-  assert.ok(r.status === 'väntar' && !r.uploaded);
+  assert.ok(r.status === 'pending' && !r.uploaded);
 
-  // Låset finns kvar, filen finns kvar lokalt, inget har nått servern.
+  // The lock remains, the file remains locally, nothing has reached the server.
   assert.equal(server.locks.get(P)?.owner.name, 'anna');
   assert.deepEqual(await read(anna, P), v3);
   const fa = await stateOf(anna, P);
   assert.equal(fa.pendingUpload, true);
-  assert.equal(fa.lockState, 'utcheckad-av-mig');
+  assert.equal(fa.lockState, 'locked-by-me');
   assert.ok((await anna.readJournal())?.unlock.includes(P));
-  assert.equal((await stateOf(bertil, P)).lockState, 'utcheckad-av-annan');
+  assert.equal((await stateOf(bertil, P)).lockState, 'locked-by-other');
 
-  // En ny incheckning nekas tills den väntande är klar.
-  await assert.rejects(anna.checkin([P], 'igen'), /väntar på uppladdning/);
+  // A new check-in is refused until the pending one is done.
+  await rejectsWith(anna.checkin([P], 'again'), 'err.pendingUploadExists');
 
-  // Nätet tillbaka: återuppta.
+  // Network is back: resume.
   const r2 = await anna.resumePending();
-  assert.equal(r2.status, 'klar');
+  assert.equal(r2.status, 'done');
   assert.equal(server.locks.size, 0);
   assert.equal(await anna.readJournal(), null);
   assert.equal((await bertil.getLatest()).ok, true);
   assert.deepEqual(await read(bertil, P), v3);
 });
 
-test('uppladdning lyckas men upplåsning misslyckas: låset släpps vid nästa försök', async () => {
+test('upload succeeds but unlock fails: the lock is released on the next attempt', async () => {
   await anna.checkout([P]);
-  const v4 = randomBytes(330_000);
-  await fsp.writeFile(file(anna, P), v4);
+  await fsp.writeFile(file(anna, P), randomBytes(330_000));
   server.failUnlock = true;
   const r = await anna.checkin([P], 'Version 4');
   server.failUnlock = false;
-  assert.ok(r.status === 'väntar' && r.uploaded);
+  assert.ok(r.status === 'pending' && r.uploaded);
+  assert.equal(r.error.key, 'err.uploadedButUnlockFailed');
   assert.equal(server.locks.get(P)?.owner.name, 'anna');
-  assert.equal((await anna.resumePending()).status, 'klar');
+  assert.equal((await anna.resumePending()).status, 'done');
   assert.equal(server.locks.size, 0);
 });
 
-test('helt offline: status och utcheckning ger fel men förstör inget', async () => {
+test('fully offline: errors are reported, nothing is shown as available, nothing breaks', async () => {
   server.offline = true;
   try {
-    await assert.rejects(anna.checkout([P]), /låsstatus|checka ut/i);
-    // Status får aldrig visa filer som "lediga" när servern inte svarar.
-    await assert.rejects(anna.status(), /låsstatus/);
+    await rejectsWith(anna.checkout([P]), 'err.locksHttp');
+    // Status must never show files as "available" when the server does not respond.
+    await rejectsWith(anna.status(), 'err.locksHttp');
   } finally {
     server.offline = false;
   }
@@ -230,7 +242,7 @@ test('helt offline: status och utcheckning ger fel men förstör inget', async (
   assert.equal(isWritable(anna, P), false);
 });
 
-test('samtidiga incheckningar av olika filer (rebase vid uppladdning)', async () => {
+test('simultaneous check-ins of different files (rebase on upload)', async () => {
   assert.equal((await bertil.getLatest()).ok, true);
   assert.deepEqual((await anna.checkout([P])).locked, [P]);
   assert.deepEqual((await bertil.checkout([R])).locked, [R]);
@@ -238,15 +250,15 @@ test('samtidiga incheckningar av olika filer (rebase vid uppladdning)', async ()
   const b = randomBytes(50_100);
   await fsp.writeFile(file(anna, P), a);
   await fsp.writeFile(file(bertil, R), b);
-  assert.equal((await anna.checkin([P], 'Anna ändrar detalj')).status, 'klar');
-  // Bertil ligger efter men ska ändå kunna checka in (hans commit läggs ovanpå).
-  assert.equal((await bertil.checkin([R], 'Bertil ändrar ritning')).status, 'klar');
+  assert.equal((await anna.checkin([P], 'Anna changes the part')).status, 'done');
+  // Bertil is behind but can still check in (his commit is replayed on top).
+  assert.equal((await bertil.checkin([R], 'Bertil changes the drawing')).status, 'done');
   assert.equal((await anna.getLatest()).ok, true);
   assert.deepEqual(await read(anna, R), b);
   assert.deepEqual(await read(bertil, P), a);
 });
 
-test('ångra utcheckning frågar om ändringar och sparar kopia', async () => {
+test('undo check-out asks about changes and keeps a backup', async () => {
   const before = await read(anna, P);
   await anna.checkout([P]);
   await fsp.writeFile(file(anna, P), randomBytes(5));
@@ -260,43 +272,41 @@ test('ångra utcheckning frågar om ändringar och sparar kopia', async () => {
   assert.equal(isWritable(anna, P), false);
 });
 
-test('tvingad upplåsning', async () => {
+test('force unlock', async () => {
   await anna.checkout([P]);
   await fsp.writeFile(file(anna, P), randomBytes(7));
   const lock = await bertil.forceUnlock(P);
   assert.equal(lock.owner, 'anna');
   assert.equal(server.locks.size, 0);
-  // Anna kan inte längre checka in, men hennes ändringar finns kvar lokalt.
-  await assert.rejects(anna.checkin([P], 'för sent'), /inte utcheckad av dig/);
+  // Anna can no longer check in, but her changes stay on her computer.
+  await rejectsWith(anna.checkin([P], 'too late'), 'err.notCheckedOutByYou');
   assert.equal((await fsp.stat(file(anna, P))).size, 7);
   await anna.undoCheckout([P], { discardChanges: true });
 });
 
-test('historik och hämta äldre version', async () => {
+test('history and saving an older version', async () => {
   const h = await bertil.history(P);
-  assert.ok(h.length >= 5, `förväntade minst 5 versioner, fick ${h.length}`);
-  assert.equal(h[h.length - 1].message, 'Första versionen');
-  assert.equal(h.find((e) => e.message === 'Hål flyttat 2 mm')?.author, 'anna');
+  assert.ok(h.length >= 5, `expected at least 5 versions, got ${h.length}`);
+  assert.equal(h[h.length - 1].message, 'First version');
+  assert.equal(h.find((e) => e.message === 'Moved hole 2 mm')?.author, 'anna');
   const first = h[h.length - 1];
-  const dest = path.join(root, 'export', 'fäste_v1.sldprt');
+  const dest = path.join(root, 'export', 'bracket_v1.sldprt');
   await bertil.saveVersion(P, first.commit, dest);
-  const v1 = await bertil.saveVersion(P, first.commit, path.join(root, 'export', 'kopia2.sldprt'));
-  assert.equal((await fsp.stat(v1)).size, 300_000);
-  assert.equal((await fsp.stat(dest)).size, 300_000);
-  await assert.rejects(bertil.saveVersion(P, first.commit, dest), /finns redan/);
+  assert.equal((await fsp.stat(dest)).size, 300_000, 'must be the real content, not the LFS pointer');
+  await rejectsWith(bertil.saveVersion(P, first.commit, dest), 'err.fileExists');
 });
 
-test('släpp revision A, B med Git-taggar', async () => {
+test('release revisions A, B as Git tags', async () => {
   assert.equal(nextRevision([]), 'A');
   assert.equal(nextRevision(['A', 'B', 'H']), 'J');
   assert.equal(nextRevision(['Y']), 'AA');
-  const r1 = await anna.release([P, R], 'Till tillverkning');
+  const r1 = await anna.release([P, R], 'To manufacturing');
   assert.deepEqual(r1.map((x) => x.revision), ['A', 'A']);
-  await assert.rejects(anna.release([P], 'igen'), /redan släppt/);
+  await rejectsWith(anna.release([P], 'again'), 'err.alreadyReleased');
 
   await anna.checkout([P]);
   await fsp.writeFile(file(anna, P), randomBytes(300_200));
-  await anna.checkin([P], 'Förstärkning');
+  await anna.checkin([P], 'Reinforcement');
   const r2 = await anna.release([P], 'Rev B');
   assert.equal(r2[0].revision, 'B');
 
@@ -310,30 +320,30 @@ test('släpp revision A, B med Git-taggar', async () => {
   assert.ok(tags.stdout.includes(revisionTag(P, 'B')));
 });
 
-test('hämta bara valda mappar', async () => {
-  const cecilia = await Vault.clone(bare, path.join(root, 'cecilia'), opts('cecilia'), ['Ritningar']);
+test('download only selected folders', async () => {
+  const cecilia = await Vault.clone(bare, path.join(root, 'cecilia'), opts('cecilia'), ['Drawings']);
   assert.equal(fs.existsSync(file(cecilia, R)), true);
   assert.equal(fs.existsSync(file(cecilia, P)), false);
   const s = await cecilia.status();
   assert.equal(s.files.find((f) => f.path === P)?.inWorkspace, false);
   assert.equal(s.files.find((f) => f.path === R)?.inWorkspace, true);
-  assert.deepEqual(s.folders, ['Ritningar']);
-  assert.deepEqual((await cecilia.allFolders()).sort(), ['Detaljer', 'Ritningar']);
-  await cecilia.setFolders(['Ritningar', 'Detaljer']);
+  assert.deepEqual(s.folders, ['Drawings']);
+  assert.deepEqual((await cecilia.allFolders()).sort(), ['Drawings', 'Parts']);
+  await cecilia.setFolders(['Drawings', 'Parts']);
   assert.equal(fs.existsSync(file(cecilia, P)), true);
   assert.equal(isWritable(cecilia, P), false);
   await cecilia.setFolders(null);
   assert.equal((await cecilia.status()).folders, null);
 });
 
-test('ny fil med samma namn hos två användare: den andra stoppas utan dataförlust', async () => {
-  const name = 'Detaljer/ny.sldprt';
+test('two users add a new file with the same name: the second is stopped without data loss', async () => {
+  const name = 'Parts/new.sldprt';
   const a = randomBytes(1000);
   const b = randomBytes(2000);
   await fsp.writeFile(file(anna, name), a);
   await fsp.writeFile(file(bertil, name), b);
-  assert.equal((await anna.checkin([name], 'Anna ny')).status, 'klar');
-  const r = await bertil.checkin([name], 'Bertil ny');
-  assert.equal(r.status, 'väntar');
-  assert.deepEqual(await read(bertil, name), b, 'Bertils fil ska finnas kvar');
+  assert.equal((await anna.checkin([name], 'Anna new')).status, 'done');
+  const r = await bertil.checkin([name], 'Bertil new');
+  assert.equal(r.status, 'pending');
+  assert.deepEqual(await read(bertil, name), b, "Bertil's file must still exist");
 });
