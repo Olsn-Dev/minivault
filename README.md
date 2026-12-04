@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml"><img src="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml/badge.svg" alt="Tester"></a>
-  <a href="https://github.com/Olsn-Dev/minivault/releases/latest"><img src="https://img.shields.io/github/v/release/Olsn-Dev/minivault?include_prereleases&label=senaste%20version&color=1B4372" alt="Senaste version"></a>
+  <a href="#färdplan"><img src="https://img.shields.io/badge/status-under%20utveckling-1B4372" alt="Status: under utveckling"></a>
   <img src="https://img.shields.io/badge/plattform-Windows%20%7C%20macOS-4F95DB" alt="Plattform: Windows och macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licens-MIT-9CC7F0" alt="Licens: MIT"></a>
 </p>
