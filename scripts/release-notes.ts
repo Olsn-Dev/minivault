@@ -1,7 +1,7 @@
 // Writes the release text for a version (used by the release workflow):
 //   node scripts/release-notes.ts 0.1.1 out
-// out/release-notes.md     English notes from CHANGELOG.md plus download help (the GitHub release text)
-// out/release-notes.sv.md  Swedish notes from release-notes/<version>.sv.md, shown in the app
+// out/release-notes.md  Notes from CHANGELOG.md plus download help. This is the GitHub release
+//                       text, and the app shows the part above the end marker as "what's new".
 import fs from 'node:fs';
 import path from 'node:path';
 import { changelogSection, NOTES_END } from '../src/core/update.ts';
@@ -12,8 +12,6 @@ const root = path.join(import.meta.dirname, '..');
 
 const en = changelogSection(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), version);
 if (!en) throw new Error(`CHANGELOG.md has no section for ${version}`);
-const svFile = path.join(root, 'release-notes', `${version}.sv.md`);
-if (!fs.existsSync(svFile)) throw new Error(`missing Swedish release notes: ${svFile}`);
 
 const download = `${NOTES_END}
 
@@ -29,5 +27,4 @@ Already have MiniVault 0.1.1 or later? It offers the update itself. See the [REA
 `;
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'release-notes.md'), `${en}\n\n${download}`);
-fs.copyFileSync(svFile, path.join(outDir, 'release-notes.sv.md'));
 console.log(`release notes for ${version} written to ${outDir}`);

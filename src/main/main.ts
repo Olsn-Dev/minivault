@@ -354,7 +354,7 @@ const api: MiniVaultApi = {
     const v = vault;
     if (v) await outside('show in folder', () => shell.showItemInFolder(path.join(v.dir, p)));
   },
-  checkUpdate: () => wrap(() => checkUpdate(settings.language, token ?? loadToken())),
+  checkUpdate: () => wrap(() => checkUpdate(token ?? loadToken())),
   installUpdate: () => wrap(() => installUpdate()),
   async updateProgress() {
     return updateProgress();

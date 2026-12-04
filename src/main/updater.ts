@@ -19,7 +19,7 @@ import {
   windowsInstallScript,
   type UpdatePlan,
 } from '../core/update.ts';
-import type { Lang, MessageKey } from '../i18n/index.ts';
+import type { MessageKey } from '../i18n/index.ts';
 import type { UpdateProgress, UpdateView } from '../shared/api.ts';
 
 const run = promisify(execFile);
@@ -29,7 +29,6 @@ export const UPDATE_API = process.env.MINIVAULT_UPDATE_API ?? 'https://api.githu
 
 let plan: UpdatePlan | null = null;
 let progress: UpdateProgress = { phase: 'idle', received: 0, total: 0 };
-const svNotes = new Map<string, string | null>();
 
 /** Where the app is installed, and whether we can replace it ourselves. */
 function installTarget(): { dir: string; kind: 'win' | 'mac' } | { blocked: MessageKey } {
@@ -59,23 +58,14 @@ function canWrite(dir: string): boolean {
   }
 }
 
-async function swedishNotes(release: UpdatePlan['latest']): Promise<string | null> {
-  if (svNotes.has(release.version)) return svNotes.get(release.version)!;
-  const asset = release.assets.find((a) => a.name === 'release-notes.sv.md');
-  let text: string | null = null;
-  if (asset) text = await fetchText(asset.url).catch(() => null);
-  svNotes.set(release.version, text);
-  return text;
-}
-
-async function toView(p: UpdatePlan, lang: Lang): Promise<UpdateView> {
+async function toView(p: UpdatePlan): Promise<UpdateView> {
   const target = installTarget();
   let blocked: MessageKey | undefined = 'blocked' in target ? target.blocked : undefined;
   if (!blocked && (!p.asset || !p.checksums)) blocked = 'update.blockedNoAsset';
   const releases = [];
   for (const r of p.newer) {
-    const sv = lang === 'sv' ? await swedishNotes(r) : null;
-    releases.push({ version: r.version, date: r.date, notes: parseNotes(sv ?? r.notes) });
+    // Release notes are written in English only, like everything else on GitHub.
+    releases.push({ version: r.version, date: r.date, notes: parseNotes(r.notes) });
   }
   return {
     current: p.current,
@@ -88,7 +78,7 @@ async function toView(p: UpdatePlan, lang: Lang): Promise<UpdateView> {
   };
 }
 
-export async function checkUpdate(lang: Lang, token: string | null): Promise<UpdateView | null> {
+export async function checkUpdate(token: string | null): Promise<UpdateView | null> {
   plan = await checkForUpdate({
     apiBase: UPDATE_API,
     current: app.getVersion(),
@@ -96,7 +86,7 @@ export async function checkUpdate(lang: Lang, token: string | null): Promise<Upd
     arch: process.arch,
     token,
   });
-  return plan ? toView(plan, lang) : null;
+  return plan ? toView(plan) : null;
 }
 
 export function updateProgress(): UpdateProgress {
