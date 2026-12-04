@@ -1,0 +1,25 @@
+appId: se.minivault.app
+productName: MiniVault
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+  - "!node_modules/**/*"
+extraResources:
+  - from: node_modules/dugite/git
+    to: git
+asar: true
+artifactName: MiniVault-${version}-${os}-${arch}.${ext}
+win:
+  target:
+    - target: zip
+      arch: [x64]
+mac:
+  target:
+    - target: zip
+  # Ingen certifikatsignering: ad hoc-signatur (krävs för att appen alls ska starta på Apple Silicon).
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  category: public.app-category.productivity

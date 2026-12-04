@@ -1,0 +1,36 @@
+{
+  "name": "minivault",
+  "version": "0.1.0",
+  "description": "Enkel PDM för SolidWorks med GitHub som lagring",
+  "main": "dist/main.mjs",
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && electron .",
+    "dist": "node scripts/build.mjs && electron-builder --publish never"
+  },
+  "author": "Alexander Olsen",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "dugite": "^3.3.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "allowScripts": {
+    "dugite@3.3.3": true,
+    "electron@45.6.1": true,
+    "esbuild@0.28.2": true
+  },
+  "productName": "MiniVault"
+}
