@@ -1,0 +1,75 @@
+// Small shared UI pieces.
+import { useEffect, type ReactNode } from 'react';
+import { LANGUAGES, isLang } from '../i18n/index.ts';
+import { useI18n } from './i18n.tsx';
+
+export function Modal(props: { title: string; children: ReactNode; footer: ReactNode; onClose?: () => void; wide?: boolean }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose?.();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [props.onClose]);
+  return (
+    <div className="overlay" role="dialog" aria-modal="true" aria-label={props.title}>
+      <div className="modal" style={props.wide ? { maxWidth: 680 } : undefined}>
+        <header>{props.title}</header>
+        <div className="body">{props.children}</div>
+        <footer>{props.footer}</footer>
+      </div>
+    </div>
+  );
+}
+
+export function Busy({ text }: { text: string }) {
+  return (
+    <div className="busy-overlay">
+      <div className="busy-box">
+        <span className="spinner" /> {text}
+      </div>
+    </div>
+  );
+}
+
+export function Toast({ text, onDone }: { text: string; onDone: () => void }) {
+  useEffect(() => {
+    const id = setTimeout(onDone, 4000);
+    return () => clearTimeout(id);
+  }, [text]);
+  return <div className="toast" role="status">{text}</div>;
+}
+
+export function LanguagePicker() {
+  const { lang, setLang, t } = useI18n();
+  return (
+    <select aria-label={t('settings.language')} title={t('settings.language')} value={lang} onChange={(e) => isLang(e.target.value) && setLang(e.target.value)}>
+      {LANGUAGES.map((l) => (
+        <option key={l.code} value={l.code}>
+          {l.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function Brand({ subtitle }: { subtitle?: string }) {
+  return (
+    <div className="brand">
+      <img src="logo.svg" alt="" />
+      <div>
+        <h1>MiniVault</h1>
+        {subtitle && <div className="muted">{subtitle}</div>}
+      </div>
+      <div className="spacer" />
+      <LanguagePicker />
+    </div>
+  );
+}
+
+export function basename(p: string): string {
+  return p.split('/').pop() ?? p;
+}
+
+export function dirname(p: string): string {
+  const i = p.lastIndexOf('/');
+  return i < 0 ? '' : p.slice(0, i);
+}

@@ -1,7 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { API_METHODS } from '../shared/api.ts';
 
-contextBridge.exposeInMainWorld('minivault', {
-  versions: () => ipcRenderer.invoke('versions'),
-  getSettings: () => ipcRenderer.invoke('settings:get'),
-  setLanguage: (lang: string) => ipcRenderer.invoke('settings:setLanguage', lang),
-});
+const api = Object.fromEntries(API_METHODS.map((m) => [m, (...args: unknown[]) => ipcRenderer.invoke(`mv:${m}`, ...args)]));
+contextBridge.exposeInMainWorld('minivault', api);

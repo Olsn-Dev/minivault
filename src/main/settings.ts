@@ -3,9 +3,12 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { detectLanguage, isLang, type Lang } from '../i18n/index.ts';
+import type { VaultRef } from '../shared/api.ts';
 
 export interface Settings {
   language: Lang;
+  vaults: VaultRef[];
+  lastVault?: string;
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -19,6 +22,8 @@ export function loadSettings(): Settings {
   }
   return {
     language: isLang(stored.language) ? stored.language : detectLanguage(app.getPreferredSystemLanguages()[0] ?? app.getLocale()),
+    vaults: Array.isArray(stored.vaults) ? stored.vaults.filter((v) => v && typeof v.dir === 'string') : [],
+    lastVault: typeof stored.lastVault === 'string' ? stored.lastVault : undefined,
   };
 }
 

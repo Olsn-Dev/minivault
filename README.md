@@ -18,7 +18,7 @@
 ---
 
 > [!NOTE]
-> **MiniVault is in active development.** The core is done and tested automatically on Windows and macOS: check-out, check-in, locks, history, revisions and selective download. The user interface is being built now. See the [roadmap](#roadmap).
+> **MiniVault is in active development.** Everything in v1 is built and tested automatically with two users on Windows and macOS. Testing with real GitHub accounts and SolidWorks on Windows comes next. See the [roadmap](#roadmap).
 
 ## Contents
 
@@ -50,20 +50,20 @@ MiniVault does the simplest thing that works:
 
 | Feature | Status |
 |---|---|
-| Check out / check in (comment required) / undo check-out | ✅ Core done |
-| Status per file: available, checked out by me, checked out by someone else (with name) | ✅ Core done |
-| Files that are not checked out are read-only | ✅ Core done |
-| Get latest, never overwriting local changes without asking | ✅ Core done |
-| History per file, and save any older version as a copy | ✅ Core done |
-| Release revisions (A, B, C …) per file, stored as Git tags | ✅ Core done |
-| Force unlock (with a clear warning) | ✅ Core done |
-| Download only selected folders (saves bandwidth) | ✅ Core done |
-| Survives network failures: a lock is released only after the upload succeeded | ✅ Core done |
+| Check out / check in (comment required) / undo check-out | ✅ Done |
+| Status per file: available, checked out by me, checked out by someone else (with name) | ✅ Done |
+| Files that are not checked out are read-only | ✅ Done |
+| Get latest, never overwriting local changes without asking | ✅ Done |
+| History per file, and save any older version as a copy | ✅ Done |
+| Release revisions (A, B, C …) per file, stored as Git tags | ✅ Done |
+| Force unlock (with a clear warning) | ✅ Done |
+| Download only selected folders (saves bandwidth) | ✅ Done |
+| Survives network failures: a lock is released only after the upload succeeded | ✅ Done |
 | English and Swedish interface | ✅ Done |
-| Sign in with GitHub (device flow), token stored in the OS keychain | 🚧 In progress |
-| Choose or create a private repository and a local folder | 🚧 In progress |
-| File list with buttons, lock status refreshed every 30 seconds | 🚧 In progress |
-| Open in SolidWorks (Windows) | 🚧 In progress |
+| Sign in with GitHub (device flow), token stored in the OS keychain | ✅ Done |
+| Choose or create a private repository and a local folder | ✅ Done |
+| File list with buttons, lock status refreshed every 30 seconds | ✅ Done |
+| Open in SolidWorks (Windows) | ✅ Done, not yet tested with SolidWorks |
 
 SolidWorks temporary `~$` files are ignored automatically. Lockable file types: `.sldprt`, `.sldasm`, `.slddrw`, `.step`/`.stp` and `.pdf` (any letter case).
 
@@ -146,9 +146,11 @@ On Mac everything works except **Open in SolidWorks**, because SolidWorks is Win
 
 ### 3. Sign in and choose a vault
 
-*Coming with the interface:* click **Sign in with GitHub**, enter the code shown on github.com, then choose your team's vault and a local folder.
+1. Click **Sign in with GitHub**. A GitHub page opens and the code is already copied: paste it and approve MiniVault.
+2. Choose your team's vault under **Connect to an existing vault**, or create a new one.
+3. Choose a normal local folder (not OneDrive, Dropbox or iCloud) and click **Download vault**.
 
-A complete guide for whoever sets up the team will be added here. It will cover registering the app with GitHub, creating the private repository and inviting members.
+Setting MiniVault up for a team? The **[setup guide](docs/setup.md)** covers registering the app with GitHub, creating the private repository, inviting members and the first day for a new user.
 
 ## Your files are safe
 
@@ -206,11 +208,12 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Integration tests with two users, running on Windows and macOS
 - [x] Packaging with bundled Git and LFS, zip files built by GitHub Actions
 - [x] English and Swedish
-- [ ] Sign in with GitHub (device flow)
-- [ ] Choose or create a vault and a local folder
-- [ ] Interface: file list, buttons, automatic refresh
-- [ ] History and revisions in the interface
-- [ ] Setup guide for teams
+- [x] Sign in with GitHub (device flow)
+- [x] Choose or create a vault and a local folder
+- [x] Interface: file list, buttons, automatic refresh
+- [x] History and revisions in the interface
+- [x] [Setup guide for teams](docs/setup.md)
+- [ ] Register the official OAuth app and publish the first release
 - [ ] Testing with real users and SolidWorks on Windows
 
 Have an idea or found a bug? [Open an issue](https://github.com/Olsn-Dev/minivault/issues/new/choose).
@@ -224,7 +227,9 @@ git clone https://github.com/Olsn-Dev/minivault.git
 cd minivault
 npm install
 npm test        # integration tests (two users against a local LFS test server)
-npm start       # build and start the app
+npm start       # build and start the app (needs a GitHub OAuth client ID, see docs/setup.md)
+npm run dev     # start against a fake GitHub and a local LFS server, no account needed
+npm run dev -- 2  # the same, with two windows for two test users
 ```
 
 ```
@@ -232,7 +237,9 @@ src/core/     Git and vault logic, no UI (fully testable)
 src/i18n/     English and Swedish strings
 src/main/     Electron main process
 src/renderer/ User interface (React)
-test/         LFS test server with locking API, and integration tests
+test/         LFS test server, fake GitHub, and integration tests
+scripts/      build, dev server and image tools
+docs/         setup guide
 ```
 
 To publish a new version, push a tag, for example `git tag v0.2.0 && git push origin v0.2.0`. GitHub Actions then builds the zip files and attaches them to a release. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.

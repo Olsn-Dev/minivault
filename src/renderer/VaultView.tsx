@@ -1,0 +1,603 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FileEntry, HistoryEntry } from '../core/vault.ts';
+import type { GitHubUser } from '../core/github.ts';
+import type { ErrorInfo, Result, StatusView, VaultRef } from '../shared/api.ts';
+import { mv } from './api.ts';
+import { useI18n } from './i18n.tsx';
+import { Busy, LanguagePicker, Modal, Toast, basename, dirname } from './ui.tsx';
+
+/** Lock status is refreshed this often; new versions are fetched every FETCH_EVERY polls. */
+const POLL_MS = 30_000;
+const FETCH_EVERY = 4;
+const SOLIDWORKS = /\.(sldprt|sldasm|slddrw)$/i;
+
+type Dialog =
+  | { kind: 'checkin'; paths: string[] }
+  | { kind: 'overwrite'; files: string[]; retry: (overwrite: string[]) => Promise<void> }
+  | { kind: 'inUse'; files: string[] }
+  | { kind: 'undoModified'; paths: string[]; modified: string[] }
+  | { kind: 'forceUnlock'; file: FileEntry }
+  | { kind: 'release'; paths: string[] }
+  | { kind: 'add' }
+  | { kind: 'folders'; all: string[]; selected: string[] | null }
+  | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
+  | { kind: 'error'; error: ErrorInfo };
+
+export function VaultView({ vault, user, platform, onClose, onSignOut }: {
+  vault: VaultRef;
+  user: GitHubUser;
+  platform: string;
+  onClose(): void;
+  onSignOut(): void;
+}) {
+  const { t, tErr, lang } = useI18n();
+  const [status, setStatus] = useState<StatusView | null>(null);
+  const [offline, setOffline] = useState<ErrorInfo | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [filter, setFilter] = useState('');
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [backupDir, setBackupDir] = useState<string | null>(null);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const polls = useRef(0);
+  const inFlight = useRef(false);
+  const resumed = useRef(false);
+
+  const refresh = useCallback(async (fetch: boolean) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      const r = await mv.status(fetch);
+      if (r.ok) {
+        setStatus(r.value);
+        setOffline(null);
+        // Drop selections of files that disappeared.
+        setSelected((s) => new Set([...s].filter((p) => r.value.files.some((f) => f.path === p))));
+        // An interrupted check-in from an earlier session: try to finish it once.
+        if (r.value.pending && !resumed.current) {
+          resumed.current = true;
+          const u = await mv.resumeUpload();
+          if (u.ok && u.value.status === 'done') {
+            setToast(t('toast.uploadResumed'));
+            const again = await mv.status(false);
+            if (again.ok) setStatus(again.value);
+          }
+        }
+      } else {
+        setOffline(r.error);
+      }
+    } finally {
+      inFlight.current = false;
+    }
+  }, [t]);
+
+  useEffect(() => {
+    refresh(true);
+    const id = setInterval(() => {
+      polls.current++;
+      refresh(polls.current % FETCH_EVERY === 0);
+    }, POLL_MS);
+    const onFocus = () => refresh(true);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refresh]);
+
+  /** Runs an operation with a busy indicator, shows errors, then refreshes. */
+  async function run<T>(label: string, op: () => Promise<Result<T>>, onOk?: (v: T) => void | Promise<void>): Promise<void> {
+    setBusy(label);
+    try {
+      const r = await op();
+      if (!r.ok) setDialog({ kind: 'error', error: r.error });
+      else await onOk?.(r.value);
+    } finally {
+      setBusy(null);
+      inFlight.current = false;
+      await refresh(false);
+    }
+  }
+
+  // ----- Derived state -----
+
+  const files = status?.files ?? [];
+  const byPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
+  const sel = [...selected].map((p) => byPath.get(p)).filter((f): f is FileEntry => Boolean(f));
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return files.filter((f) => !q || f.path.toLowerCase().includes(q));
+  }, [files, filter]);
+  const newer = files.filter((f) => f.newerOnServer).length;
+  const online = !offline;
+  const name = (login: string) => status?.names[login] ?? login;
+
+  const canCheckout = online && sel.length > 0 && sel.every((f) => f.lockable && f.tracked && f.inWorkspace && f.lockState === 'available');
+  const canCheckin = online && sel.length > 0 && sel.every((f) => f.lockState === 'locked-by-me' || (!f.tracked && f.inWorkspace) || (!f.lockable && f.modified));
+  const canUndo = online && sel.length > 0 && sel.every((f) => f.lockState === 'locked-by-me' && !f.pendingUpload);
+  const single = sel.length === 1 ? sel[0] : null;
+  const canOpen = Boolean(single?.inWorkspace);
+  const canHistory = Boolean(single?.tracked);
+  const canRelease = online && sel.length > 0 && sel.every((f) => f.tracked && f.lockable && !f.modified && !f.pendingUpload);
+  const canForce = online && single?.lockState === 'locked-by-other';
+
+  // ----- Actions -----
+
+  function handleBlocked(b: { reason: 'local-changes'; conflicts: string[] } | { reason: 'files-in-use'; inUse: string[] }, retry: (o: string[]) => Promise<void>) {
+    if (b.reason === 'local-changes') setDialog({ kind: 'overwrite', files: b.conflicts, retry });
+    else setDialog({ kind: 'inUse', files: b.inUse });
+  }
+
+  async function getLatest(overwrite?: string[]) {
+    await run(t('busy.gettingLatest'), () => mv.getLatest(overwrite), (r) => {
+      if (!r.ok) return handleBlocked(r, (o) => getLatest(o));
+      if (r.backupDir) setBackupDir(r.backupDir);
+      setToast(r.updated.length ? t('toast.updated', { count: r.updated.length }) : t('toast.upToDate'));
+    });
+  }
+
+  async function checkout(paths: string[], overwrite?: string[]) {
+    await run(t('busy.checkingOut'), () => mv.checkout(paths, overwrite), (r) => {
+      if (r.blocked) return handleBlocked(r.blocked, (o) => checkout(paths, o));
+      if (r.failed.length) {
+        // Show the lock owner's display name instead of the GitHub login.
+        const failed = r.failed.map((f) =>
+          f.error.key === 'err.lockedBy' ? { ...f, error: { ...f.error, params: { ...f.error.params, owner: name(String(f.error.params.owner)) } } } : f,
+        );
+        setDialog({ kind: 'checkoutFailed', failed });
+      } else setToast(t('toast.checkedOut', { count: r.locked.length }));
+    });
+  }
+
+  async function checkin(paths: string[], message: string) {
+    setDialog(null);
+    await run(t('busy.checkingIn'), () => mv.checkin(paths, message), (r) => {
+      if (r.status === 'done') {
+        setToast(t('toast.checkedIn', { count: paths.length }));
+        setSelected(new Set());
+      } else {
+        setDialog({ kind: 'error', error: r.error });
+      }
+    });
+  }
+
+  async function resume() {
+    await run(t('busy.uploading'), () => mv.resumeUpload(), (r) => {
+      if (r.status === 'done') setToast(t('toast.uploadResumed'));
+      else setDialog({ kind: 'error', error: r.error });
+    });
+  }
+
+  async function undo(paths: string[], discard: boolean) {
+    setDialog(null);
+    await run(t('busy.undoing'), () => mv.undoCheckout(paths, discard), (r) => {
+      if (!r.ok) return setDialog({ kind: 'undoModified', paths, modified: r.modified });
+      if (r.backupDir) setBackupDir(r.backupDir);
+      setToast(t('toast.undone'));
+    });
+  }
+
+  async function forceUnlock(f: FileEntry) {
+    setDialog(null);
+    await run(t('busy.unlocking'), () => mv.forceUnlock(f.path), () => setToast(t('toast.forceUnlocked', { file: basename(f.path) })));
+  }
+
+  async function release(paths: string[], message: string) {
+    setDialog(null);
+    await run(t('busy.releasing'), () => mv.release(paths, message), (r) =>
+      setToast(r.map((x) => t('toast.released', { file: basename(x.path), revision: x.revision })).join(' · ')),
+    );
+  }
+
+  async function addFiles(dest: string) {
+    setDialog(null);
+    await run(t('busy.adding'), () => mv.addFiles(dest), (added) => {
+      if (added.length === 0) return;
+      setSelected(new Set(added));
+      setToast(t('toast.added', { count: added.length }));
+    });
+  }
+
+  async function openFolders() {
+    await run(t('busy.loading'), () => mv.folders(), (r) => setDialog({ kind: 'folders', all: r.all, selected: r.selected }));
+  }
+
+  async function saveFolders(list: string[] | null) {
+    setDialog(null);
+    await run(t('busy.downloading'), () => mv.setFolders(list), () => setToast(t('toast.foldersSaved')));
+  }
+
+  async function open(f: FileEntry) {
+    const r = await mv.openFile(f.path);
+    if (!r.ok) setDialog({ kind: 'error', error: r.error });
+  }
+
+  function toggle(p: string, additive: boolean) {
+    setSelected((s) => {
+      const next = new Set(additive ? s : []);
+      if (additive && s.has(p)) next.delete(p);
+      else next.add(p);
+      return next;
+    });
+  }
+
+  // ----- Render -----
+
+  let lastDir: string | null = null;
+  const openLabel = single && platform === 'win32' && SOLIDWORKS.test(single.path) ? t('action.openSolidWorks') : t('action.open');
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <img src="logo.svg" alt="" />
+        <div>
+          <div className="title">{vault.owner}/{vault.repo}</div>
+          <div className="muted small">{vault.dir}</div>
+        </div>
+        <div className="spacer" />
+        <span className="muted">{user.name || user.login}</span>
+        <LanguagePicker />
+        <button onClick={onClose}>{t('common.switchVault')}</button>
+        <button className="link" onClick={onSignOut}>{t('common.signOut')}</button>
+      </div>
+
+      <div className="toolbar">
+        <button className="primary" onClick={() => getLatest()} disabled={!online}>
+          {t('action.getLatest')}{newer > 0 ? ` (${newer})` : ''}
+        </button>
+        <button onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>
+        <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
+        <div className="spacer" />
+        <input type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}>⟳</button>
+      </div>
+
+      {offline && (
+        <div className="banner danger">
+          <b>{t('vault.offlineTitle')}</b>
+          <span className="grow">{t('vault.offlineText')} <span className="small">({tErr(offline)})</span></span>
+          <button onClick={() => refresh(true)}>{t('common.retry')}</button>
+        </div>
+      )}
+      {status?.pending && (
+        <div className="banner warn">
+          <b>{t('vault.pendingTitle')}</b>
+          <span className="grow">{t('vault.pendingText', { count: status.pending.unlock.length })}</span>
+          <button onClick={resume} disabled={!online}>{t('vault.pendingRetry')}</button>
+        </div>
+      )}
+      {newer > 0 && online && (
+        <div className="banner info">
+          <span className="grow">{t('vault.newerText', { count: newer })}</span>
+          <button onClick={() => getLatest()}>{t('action.getLatest')}</button>
+        </div>
+      )}
+      {backupDir && (
+        <div className="banner info">
+          <span className="grow">{t('vault.backupText')}</span>
+          <button onClick={() => mv.openBackup(backupDir)}>{t('vault.backupShow')}</button>
+          <button className="link" onClick={() => setBackupDir(null)}>{t('common.dismiss')}</button>
+        </div>
+      )}
+
+      <div className="content">
+        <div className="table-wrap">
+          {!status && !offline && <div className="empty"><span className="spinner" /></div>}
+          {status && files.length === 0 && <div className="empty">{t('vault.empty')}</div>}
+          {shown.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  <th className="check">
+                    <input
+                      type="checkbox"
+                      aria-label={t('vault.selectAll')}
+                      checked={shown.length > 0 && shown.every((f) => selected.has(f.path))}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(shown.map((f) => f.path)) : new Set())}
+                    />
+                  </th>
+                  <th>{t('col.name')}</th>
+                  <th>{t('col.status')}</th>
+                  <th>{t('col.revision')}</th>
+                  <th>{t('col.info')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((f) => {
+                  const dir = dirname(f.path);
+                  const header = dir !== lastDir;
+                  lastDir = dir;
+                  return (
+                    <Fragment key={f.path}>
+                      {header && (
+                        <tr className="folder">
+                          <td colSpan={5}>📁 {dir || t('vault.rootFolder')}</td>
+                        </tr>
+                      )}
+                      <tr
+                        className={`file ${selected.has(f.path) ? 'selected' : ''}`}
+                        onClick={(e) => toggle(f.path, e.ctrlKey || e.metaKey || e.shiftKey)}
+                        onDoubleClick={() => f.inWorkspace && open(f)}
+                        data-path={f.path}
+                      >
+                        <td className="check" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" checked={selected.has(f.path)} onChange={() => toggle(f.path, true)} aria-label={f.path} />
+                        </td>
+                        <td>
+                          <div className="filename">
+                            <span>{basename(f.path)}</span>
+                          </div>
+                        </td>
+                        <td><StatePill file={f} online={online} name={name} /></td>
+                        <td>{f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
+                        <td>
+                          {!f.tracked && <span className="tag info">{t('tag.new')}</span>}
+                          {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
+                          {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
+                          {f.pendingUpload && <span className="tag warn">{t('tag.pending')}</span>}
+                          {!f.inWorkspace && <span className="tag">{t('tag.notDownloaded')}</span>}
+                        </td>
+                      </tr>
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+        {historyFor && <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang} />}
+      </div>
+
+      <div className="actionbar">
+        <span className="muted">{sel.length ? t('vault.selected', { count: sel.length }) : t('vault.selectHint')}</span>
+        <div className="spacer" />
+        <button className="primary" disabled={!canCheckout} onClick={() => checkout(sel.map((f) => f.path))}>{t('action.checkout')}</button>
+        <button className="primary" disabled={!canCheckin} onClick={() => setDialog({ kind: 'checkin', paths: sel.map((f) => f.path) })}>{t('action.checkin')}</button>
+        <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
+        <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
+        <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
+        <button disabled={!canRelease} onClick={() => setDialog({ kind: 'release', paths: sel.map((f) => f.path) })}>{t('action.release')}</button>
+        <button className="danger" disabled={!canForce} onClick={() => single && setDialog({ kind: 'forceUnlock', file: single })}>{t('action.forceUnlock')}</button>
+      </div>
+      <div className="statusbar">
+        {status && <span>{t('vault.lastChecked', { time: new Date(status.checkedAt).toLocaleTimeString(lang === 'sv' ? 'sv-SE' : 'en-GB') })}</span>}
+        <span>{t('vault.fileCount', { count: files.length })}</span>
+      </div>
+
+      {dialog && (
+        <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files}
+          onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders} />
+      )}
+      {busy && <Busy text={busy} />}
+      {toast && <Toast text={toast} onDone={() => setToast(null)} />}
+    </div>
+  );
+}
+
+function StatePill({ file, online, name }: { file: FileEntry; online: boolean; name(login: string): string }) {
+  const { t } = useI18n();
+  if (!file.lockable) return <span className="muted small">{t('state.notLockable')}</span>;
+  if (!online) return <span className="pill unknown">{t('state.unknown')}</span>;
+  if (file.lockState === 'locked-by-me') return <span className="pill mine">● {t('state.lockedByMe')}</span>;
+  if (file.lockState === 'locked-by-other') return <span className="pill other">● {t('state.lockedByOther', { owner: name(file.lock!.owner) })}</span>;
+  return <span className="pill available">● {t('state.available')}</span>;
+}
+
+function HistoryPanel({ path, onClose, lang }: { path: string; onClose(): void; lang: string }) {
+  const { t, tErr } = useI18n();
+  const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEntries(null);
+    mv.history(path).then((r) => (r.ok ? setEntries(r.value) : setError(r.error)));
+  }, [path]);
+
+  async function save(e: HistoryEntry, index: number) {
+    const label = e.revisions.length ? `rev${e.revisions[e.revisions.length - 1]}` : `v${entries!.length - index}`;
+    const r = await mv.saveVersion(path, e.commit, label);
+    if (!r.ok) setError(r.error);
+    else if (r.value) setSaved(r.value);
+  }
+
+  return (
+    <aside className="side" aria-label={t('history.title')}>
+      <header>
+        <div className="grow">
+          <b>{t('history.title')}</b>
+          <div className="muted small">{basename(path)}</div>
+        </div>
+        <button onClick={onClose} aria-label={t('common.close')}>✕</button>
+      </header>
+      <div className="body">
+        {error && <div className="warnbox" style={{ margin: 10 }}>{tErr(error)}</div>}
+        {saved && <div className="banner info" style={{ margin: 10 }}>{t('history.saved', { file: saved })}</div>}
+        {!entries && !error && <div className="empty"><span className="spinner" /></div>}
+        {entries?.map((e, i) => (
+          <div className="hist" key={e.commit}>
+            <div className="row">
+              <b>{t('history.version', { n: entries.length - i })}</b>
+              {i === 0 && <span className="tag info">{t('history.latest')}</span>}
+              {e.revisions.map((r) => (
+                <span key={r} className="tag warn">{t('history.revision', { revision: r })}</span>
+              ))}
+              <div className="spacer" />
+              <button onClick={() => save(e, i)}>{t('history.saveCopy')}</button>
+            </div>
+            <div className="msg">{e.message}</div>
+            <div className="muted small">
+              {e.author} · {new Date(e.date).toLocaleString(lang === 'sv' ? 'sv-SE' : 'en-GB')}
+            </div>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+function Dialogs(props: {
+  dialog: Dialog;
+  close(): void;
+  name(login: string): string;
+  files: FileEntry[];
+  onCheckin(paths: string[], message: string): void;
+  onUndo(paths: string[], discard: boolean): void;
+  onForce(f: FileEntry): void;
+  onRelease(paths: string[], message: string): void;
+  onAdd(dest: string): void;
+  onFolders(list: string[] | null): void;
+}) {
+  const { t, tErr } = useI18n();
+  const { dialog: d, close } = props;
+  const [text, setText] = useState('');
+  const [confirmed, setConfirmed] = useState(false);
+  const [dest, setDest] = useState('');
+  const [newFolder, setNewFolder] = useState('');
+  const [folderSel, setFolderSel] = useState<Set<string>>(d.kind === 'folders' ? new Set(d.selected ?? topLevel(d.all)) : new Set());
+  const [allFolders, setAllFolders] = useState(d.kind === 'folders' ? d.selected === null : true);
+  const cancel = <button onClick={close}>{t('common.cancel')}</button>;
+  const fileList = (paths: string[]) => (
+    <ul>{paths.map((p) => <li key={p}><code>{p}</code></li>)}</ul>
+  );
+
+  switch (d.kind) {
+    case 'checkin':
+      return (
+        <Modal title={t('dlg.checkinTitle', { count: d.paths.length })} onClose={close}
+          footer={<>{cancel}<button className="primary" disabled={!text.trim()} onClick={() => props.onCheckin(d.paths, text)}>{t('action.checkin')}</button></>}>
+          {fileList(d.paths)}
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.comment')}</b>
+            <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.commentPlaceholder')} />
+          </label>
+          <p className="muted small">{t('dlg.checkinHint')}</p>
+        </Modal>
+      );
+    case 'overwrite':
+      return (
+        <Modal title={t('dlg.overwriteTitle')} onClose={close}
+          footer={<>{cancel}<button className="danger solid" onClick={() => { close(); d.retry(d.files); }}>{t('dlg.overwriteButton')}</button></>}>
+          <p>{t('dlg.overwriteText')}</p>
+          {fileList(d.files)}
+          <p className="muted small">{t('dlg.backupNote')}</p>
+        </Modal>
+      );
+    case 'inUse':
+      return (
+        <Modal title={t('dlg.inUseTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+          <p>{t('dlg.inUseText')}</p>
+          {fileList(d.files)}
+        </Modal>
+      );
+    case 'undoModified':
+      return (
+        <Modal title={t('dlg.undoTitle')} onClose={close}
+          footer={<>{cancel}<button className="danger solid" onClick={() => props.onUndo(d.paths, true)}>{t('dlg.undoButton')}</button></>}>
+          <p>{t('dlg.undoText')}</p>
+          {fileList(d.modified)}
+          <p className="muted small">{t('dlg.backupNote')}</p>
+        </Modal>
+      );
+    case 'forceUnlock': {
+      const owner = props.name(d.file.lock!.owner);
+      return (
+        <Modal title={t('dlg.forceTitle')} onClose={close}
+          footer={<>{cancel}<button className="danger solid" disabled={!confirmed} onClick={() => props.onForce(d.file)}>{t('action.forceUnlock')}</button></>}>
+          <div className="warnbox stack" style={{ gap: 6 }}>
+            <b>{t('dlg.forceWarningTitle', { owner, file: basename(d.file.path) })}</b>
+            <span>{t('dlg.forceWarningText', { owner })}</span>
+          </div>
+          <p className="muted small">{t('dlg.forceAdvice', { owner })}</p>
+          <label className="row">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            {t('dlg.forceConfirm')}
+          </label>
+        </Modal>
+      );
+    }
+    case 'release':
+      return (
+        <Modal title={t('dlg.releaseTitle')} onClose={close}
+          footer={<>{cancel}<button className="primary" disabled={!text.trim()} onClick={() => props.onRelease(d.paths, text)}>{t('action.release')}</button></>}>
+          <p>{t('dlg.releaseText')}</p>
+          <ul>
+            {d.paths.map((p) => {
+              const f = props.files.find((x) => x.path === p);
+              return <li key={p}><code>{p}</code> {f?.revision ? <span className="muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}</li>;
+            })}
+          </ul>
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.comment')}</b>
+            <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.releasePlaceholder')} />
+          </label>
+        </Modal>
+      );
+    case 'add': {
+      const folders = [...new Set(props.files.map((f) => dirname(f.path)).filter(Boolean))].sort();
+      const target = newFolder.trim() ? (dest ? `${dest}/` : '') + newFolder.trim() : dest;
+      return (
+        <Modal title={t('dlg.addTitle')} onClose={close}
+          footer={<>{cancel}<button className="primary" onClick={() => props.onAdd(target)}>{t('dlg.addChoose')}</button></>}>
+          <p>{t('dlg.addText')}</p>
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.addFolder')}</b>
+            <select value={dest} onChange={(e) => setDest(e.target.value)}>
+              <option value="">{t('vault.rootFolder')}</option>
+              {folders.map((f) => <option key={f} value={f}>{f}</option>)}
+            </select>
+          </label>
+          <label className="stack" style={{ gap: 6, marginTop: 10 }}>
+            <b>{t('dlg.addNewFolder')}</b>
+            <input type="text" value={newFolder} onChange={(e) => setNewFolder(e.target.value.replace(/[\\:*?"<>|]/g, ''))} placeholder={t('dlg.addNewFolderPlaceholder')} />
+          </label>
+          <p className="muted small">{t('dlg.addHint')}</p>
+        </Modal>
+      );
+    }
+    case 'folders': {
+      const tops = topLevel(d.all);
+      return (
+        <Modal title={t('dlg.foldersTitle')} onClose={close}
+          footer={<>{cancel}<button className="primary" onClick={() => props.onFolders(allFolders ? null : [...folderSel])}>{t('common.save')}</button></>}>
+          <p>{t('dlg.foldersText')}</p>
+          <label className="row"><input type="radio" checked={allFolders} onChange={() => setAllFolders(true)} /> {t('dlg.foldersAll')}</label>
+          <label className="row"><input type="radio" checked={!allFolders} onChange={() => setAllFolders(false)} /> {t('dlg.foldersSome')}</label>
+          {!allFolders && (
+            <div className="list" style={{ marginTop: 8 }}>
+              {tops.length === 0 && <div className="empty">{t('dlg.foldersNone')}</div>}
+              {tops.map((f) => (
+                <label className="list-item" key={f}>
+                  <input type="checkbox" checked={folderSel.has(f)} onChange={(e) => {
+                    const next = new Set(folderSel);
+                    if (e.target.checked) next.add(f);
+                    else next.delete(f);
+                    setFolderSel(next);
+                  }} />
+                  📁 {f}
+                </label>
+              ))}
+            </div>
+          )}
+        </Modal>
+      );
+    }
+    case 'checkoutFailed':
+      return (
+        <Modal title={t('dlg.checkoutFailedTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+          <ul>{d.failed.map((f) => <li key={f.path}><code>{basename(f.path)}</code>: {tErr(f.error)}</li>)}</ul>
+        </Modal>
+      );
+    case 'error':
+      return (
+        <Modal title={t('dlg.errorTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{tErr(d.error)}</p>
+        </Modal>
+      );
+  }
+}
+
+function topLevel(all: string[]): string[] {
+  return all.filter((f) => !f.includes('/')).sort();
+}

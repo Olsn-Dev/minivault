@@ -1,0 +1,264 @@
+// Minimal GitHub client: device-flow sign-in, user info and repositories.
+// Uses plain fetch so it runs both in Electron's main process and in tests.
+
+export interface GitHubEndpoints {
+  /** e.g. https://github.com */
+  webUrl: string;
+  /** e.g. https://api.github.com */
+  apiUrl: string;
+  clientId: string;
+}
+
+export interface DeviceCode {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  /** Seconds between polls. */
+  interval: number;
+  /** Seconds until the code expires. */
+  expiresIn: number;
+}
+
+export interface GitHubUser {
+  id: number;
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+}
+
+export interface GitHubRepo {
+  owner: string;
+  name: string;
+  fullName: string;
+  private: boolean;
+  description: string | null;
+  updatedAt: string;
+  canPush: boolean;
+}
+
+export interface GitHubOrg {
+  login: string;
+  avatarUrl: string;
+}
+
+/** Scopes requested at sign-in: private repositories (incl. LFS locks), user profile, organizations. */
+export const SCOPES = ['repo', 'read:user', 'read:org'];
+
+export type GitHubErrorCode =
+  | 'expired'
+  | 'denied'
+  | 'unauthorized'
+  | 'network'
+  | 'notConfigured'
+  | 'nameTaken'
+  | 'forbidden'
+  | 'unknown';
+
+export class GitHubError extends Error {
+  readonly code: GitHubErrorCode;
+  readonly status?: number;
+  constructor(code: GitHubErrorCode, message: string, status?: number) {
+    super(message);
+    this.name = 'GitHubError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export class GitHubClient {
+  readonly endpoints: GitHubEndpoints;
+
+  constructor(endpoints: GitHubEndpoints) {
+    this.endpoints = endpoints;
+  }
+
+  // ----- Device flow -----
+
+  async requestDeviceCode(): Promise<DeviceCode> {
+    if (!this.endpoints.clientId) throw new GitHubError('notConfigured', 'No OAuth client ID configured.');
+    const body = await this.form(`${this.endpoints.webUrl}/login/device/code`, {
+      client_id: this.endpoints.clientId,
+      scope: SCOPES.join(' '),
+    });
+    if (typeof body.device_code !== 'string') {
+      throw new GitHubError('unknown', `Unexpected response: ${JSON.stringify(body)}`);
+    }
+    return {
+      deviceCode: body.device_code,
+      userCode: String(body.user_code),
+      verificationUri: String(body.verification_uri),
+      interval: Number(body.interval ?? 5),
+      expiresIn: Number(body.expires_in ?? 900),
+    };
+  }
+
+  /**
+   * Polls until the user has approved the code in the browser. Resolves with the token.
+   * Honors `slow_down`, and rejects with 'expired' / 'denied' / abort.
+   */
+  async pollForToken(code: DeviceCode, signal?: AbortSignal, sleep = defaultSleep): Promise<string> {
+    let interval = code.interval;
+    const deadline = Date.now() + code.expiresIn * 1000;
+    while (Date.now() < deadline) {
+      await sleep(interval * 1000, signal);
+      const body = await this.form(`${this.endpoints.webUrl}/login/oauth/access_token`, {
+        client_id: this.endpoints.clientId,
+        device_code: code.deviceCode,
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      });
+      if (typeof body.access_token === 'string') return body.access_token;
+      switch (body.error) {
+        case 'authorization_pending':
+          continue;
+        case 'slow_down':
+          interval = Number(body.interval ?? interval + 5);
+          continue;
+        case 'expired_token':
+          throw new GitHubError('expired', 'The code expired.');
+        case 'access_denied':
+          throw new GitHubError('denied', 'Sign-in was cancelled.');
+        default:
+          throw new GitHubError('unknown', String(body.error_description ?? body.error ?? 'Unknown error'));
+      }
+    }
+    throw new GitHubError('expired', 'The code expired.');
+  }
+
+  // ----- REST API -----
+
+  async getUser(token: string): Promise<GitHubUser> {
+    const u = await this.api<{ id: number; login: string; name: string | null; avatar_url: string }>(token, '/user');
+    return { id: u.id, login: u.login, name: u.name, avatarUrl: u.avatar_url };
+  }
+
+  /** Display name for a login (falls back to the login). */
+  async getDisplayName(token: string, login: string): Promise<string> {
+    try {
+      const u = await this.api<{ name: string | null }>(token, `/users/${encodeURIComponent(login)}`);
+      return u.name || login;
+    } catch {
+      return login;
+    }
+  }
+
+  /** Repositories the user can access, most recently updated first. */
+  async listRepos(token: string): Promise<GitHubRepo[]> {
+    const out: GitHubRepo[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const list = await this.api<RawRepo[]>(
+        token,
+        `/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`,
+      );
+      out.push(...list.map(mapRepo));
+      if (list.length < 100) break;
+    }
+    return out;
+  }
+
+  async listOrgs(token: string): Promise<GitHubOrg[]> {
+    const list = await this.api<{ login: string; avatar_url: string }[]>(token, '/user/orgs?per_page=100');
+    return list.map((o) => ({ login: o.login, avatarUrl: o.avatar_url }));
+  }
+
+  /** Creates a private repository for the user (org = null) or in an organization. */
+  async createRepo(token: string, org: string | null, name: string, description: string): Promise<GitHubRepo> {
+    const path = org ? `/orgs/${encodeURIComponent(org)}/repos` : '/user/repos';
+    const repo = await this.api<RawRepo>(token, path, {
+      method: 'POST',
+      body: JSON.stringify({ name, description, private: true, auto_init: false, has_wiki: false }),
+    });
+    return mapRepo(repo);
+  }
+
+  // ----- Helpers -----
+
+  private async form(url: string, params: Record<string, string>): Promise<Record<string, unknown>> {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(params).toString(),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      throw new GitHubError('network', (e as Error).message);
+    }
+    if (res.status === 404) throw new GitHubError('notConfigured', 'Unknown OAuth client ID.', 404);
+    return (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  }
+
+  private async api<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.endpoints.apiUrl}${path}`, {
+        ...init,
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      throw new GitHubError('network', (e as Error).message);
+    }
+    if (res.ok) return (await res.json()) as T;
+    const body = (await res.json().catch(() => ({}))) as { message?: string; errors?: { message?: string }[] };
+    const message = body.message ?? `HTTP ${res.status}`;
+    if (res.status === 401) throw new GitHubError('unauthorized', message, 401);
+    if (res.status === 422 && JSON.stringify(body.errors ?? '').includes('already exists')) {
+      throw new GitHubError('nameTaken', message, 422);
+    }
+    if (res.status === 403 || res.status === 404) throw new GitHubError('forbidden', message, res.status);
+    throw new GitHubError('unknown', message, res.status);
+  }
+}
+
+interface RawRepo {
+  name: string;
+  full_name: string;
+  owner: { login: string };
+  private: boolean;
+  description: string | null;
+  updated_at: string;
+  permissions?: { push?: boolean };
+}
+
+function mapRepo(r: RawRepo): GitHubRepo {
+  return {
+    owner: r.owner.login,
+    name: r.name,
+    fullName: r.full_name,
+    private: r.private,
+    description: r.description,
+    updatedAt: r.updated_at,
+    canPush: r.permissions?.push ?? true,
+  };
+}
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(t);
+        reject(signal.reason);
+      },
+      { once: true },
+    );
+  });
+}
+
+/** Commit e-mail that keeps the user's real address private. */
+export function noreplyEmail(user: Pick<GitHubUser, 'id' | 'login'>): string {
+  return `${user.id}+${user.login}@users.noreply.github.com`;
+}
+
+/** Valid GitHub repository name. */
+export function isValidRepoName(name: string): boolean {
+  return /^[A-Za-z0-9._-]{1,100}$/.test(name) && name !== '.' && name !== '..';
+}

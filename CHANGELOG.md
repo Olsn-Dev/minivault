@@ -5,6 +5,12 @@ All notable changes to MiniVault are listed here.
 ## [Unreleased]
 
 ### Added
+- Sign in with GitHub (device flow). The token is stored encrypted with the OS key store.
+- Choose or create a private vault repository, and pick a local folder (with a warning for OneDrive, Dropbox and iCloud folders).
+- Main window: file list grouped by folder, lock status refreshed every 30 seconds, and buttons for every action with clear dialogs.
+- Banners for offline mode, check-ins waiting for upload, newer versions on the server and backup copies.
+- `npm run dev`: runs the app against a fake GitHub and a local LFS server, with one or two windows.
+- Setup guide for teams in `docs/setup.md`.
 - English and Swedish interface. The language follows the system language and can be changed in the app.
 - Core: check out, check in (comment required), undo check-out, force unlock.
 - Locks are released only after a successful upload, and interrupted check-ins are resumed automatically.

@@ -223,7 +223,8 @@ export class Vault {
       await v.initializeEmpty();
       return v;
     }
-    if (folders && folders.length > 0) {
+    if (folders) {
+      // An empty list = only files in the root folder; more folders can be chosen later.
       await v.g(['sparse-checkout', 'set', '--cone', '--', ...folders]);
     }
     await v.g(['checkout', '-B', BRANCH, '--track', UPSTREAM]);
@@ -425,17 +426,20 @@ export class Vault {
   }
 
   /**
-   * Full status. `remote` = fetch locks and latest from the server (otherwise local only).
+   * Full status. `remote` = read locks from the server (otherwise local only).
+   * `fetch` = also download the latest commits (default: same as `remote`).
    */
-  status(opts: { remote?: boolean } = {}): Promise<VaultStatus> {
+  status(opts: { remote?: boolean; fetch?: boolean } = {}): Promise<VaultStatus> {
     return this.serial(() => this.statusInner(opts));
   }
 
-  private async statusInner(opts: { remote?: boolean } = {}): Promise<VaultStatus> {
+  private async statusInner(opts: { remote?: boolean; fetch?: boolean } = {}): Promise<VaultStatus> {
     let locks: LockInfo[] = [];
     if (opts.remote !== false) {
-      await this.fetch();
+      if (opts.fetch !== false) await this.fetch();
       locks = await this.locks();
+      // Keep read-only flags in step with the locks (e.g. after someone force-unlocked my file).
+      await this.enforceReadOnly(locks);
     }
     const lockByPath = new Map(locks.map((l) => [l.path, l]));
 
@@ -624,8 +628,13 @@ export class Vault {
         return res;
       }
 
-      // 2. Lock.
+      // 2. Lock. Only files that exist on the server or on this computer (a new file).
       for (const p of todo) {
+        const onServer = (await this.g(['cat-file', '-e', `HEAD:${p}`], true)).exitCode === 0;
+        if (!onServer && !fs.existsSync(path.join(this.dir, p))) {
+          res.failed.push({ path: p, error: new VaultError('err.notOnServer', { path: p }) });
+          continue;
+        }
         const r = await this.g(['lfs', 'lock', '--json', p], true);
         if (r.exitCode === 0) {
           res.locked.push(p);

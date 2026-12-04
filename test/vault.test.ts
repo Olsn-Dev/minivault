@@ -284,6 +284,13 @@ test('force unlock', async () => {
   await anna.undoCheckout([P], { discardChanges: true });
 });
 
+test('a file that exists nowhere cannot be checked out', async () => {
+  const r = await anna.checkout(['Parts/does not exist.sldprt']);
+  assert.deepEqual(r.locked, []);
+  assert.equal(r.failed[0].error.key, 'err.notOnServer');
+  assert.equal(server.locks.size, 0);
+});
+
 test('history and saving an older version', async () => {
   const h = await bertil.history(P);
   assert.ok(h.length >= 5, `expected at least 5 versions, got ${h.length}`);

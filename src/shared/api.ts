@@ -1,0 +1,92 @@
+// Types shared between the main process and the UI (the IPC contract).
+import type { Lang, MessageKey, Params } from '../i18n/index.ts';
+import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
+import type { CheckoutResult, GetLatestResult, HistoryEntry, VaultStatus } from '../core/vault.ts';
+
+export interface ErrorInfo {
+  key: MessageKey;
+  params: Params;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: ErrorInfo };
+
+export interface AppInfo {
+  platform: NodeJS.Platform;
+  version: string;
+  language: Lang;
+}
+
+export interface VaultRef {
+  dir: string;
+  owner: string;
+  repo: string;
+}
+
+export interface DeviceStart {
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+}
+
+export interface StatusView extends VaultStatus {
+  /** GitHub login -> display name, for lock owners. */
+  names: Record<string, string>;
+  checkedAt: string;
+}
+
+/** Results crossing IPC: errors inside them are flattened to ErrorInfo. */
+export type CheckoutView = Omit<CheckoutResult, 'failed'> & {
+  failed: { path: string; owner?: string; error: ErrorInfo }[];
+};
+export type CheckinView = { status: 'done' } | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
+
+export interface MiniVaultApi {
+  appInfo(): Promise<AppInfo>;
+  setLanguage(lang: Lang): Promise<void>;
+
+  currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean }>>;
+  startSignIn(): Promise<Result<DeviceStart>>;
+  waitSignIn(): Promise<Result<GitHubUser>>;
+  cancelSignIn(): Promise<void>;
+  openSignInPage(): Promise<void>;
+  signOut(): Promise<void>;
+
+  listRepos(): Promise<Result<GitHubRepo[]>>;
+  listOrgs(): Promise<Result<GitHubOrg[]>>;
+  createRepo(org: string | null, name: string): Promise<Result<GitHubRepo>>;
+
+  knownVaults(): Promise<VaultRef[]>;
+  chooseFolder(): Promise<string | null>;
+  folderWarning(dir: string): Promise<'cloud' | 'notEmpty' | null>;
+  setupVault(owner: string, repo: string, parentDir: string, selective: boolean): Promise<Result<VaultRef>>;
+  openVault(dir: string): Promise<Result<VaultRef>>;
+  closeVault(): Promise<void>;
+  forgetVault(dir: string): Promise<void>;
+
+  status(fetch: boolean): Promise<Result<StatusView>>;
+  getLatest(overwrite?: string[]): Promise<Result<GetLatestResult>>;
+  checkout(paths: string[], overwrite?: string[]): Promise<Result<CheckoutView>>;
+  checkin(paths: string[], message: string): Promise<Result<CheckinView>>;
+  resumeUpload(): Promise<Result<CheckinView>>;
+  undoCheckout(paths: string[], discard: boolean): Promise<Result<{ ok: true; backupDir?: string } | { ok: false; modified: string[] }>>;
+  forceUnlock(path: string): Promise<Result<void>>;
+  addFiles(destFolder: string): Promise<Result<string[]>>;
+  history(path: string): Promise<Result<HistoryEntry[]>>;
+  saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
+  release(paths: string[], message: string): Promise<Result<{ path: string; revision: string }[]>>;
+  folders(): Promise<Result<{ all: string[]; selected: string[] | null }>>;
+  setFolders(folders: string[] | null): Promise<Result<void>>;
+  openFile(path: string): Promise<Result<void>>;
+  showInFolder(path: string): Promise<void>;
+  openBackup(dir: string): Promise<void>;
+}
+
+/** All method names, used to generate the preload bridge and the IPC handlers. */
+export const API_METHODS: (keyof MiniVaultApi)[] = [
+  'appInfo', 'setLanguage',
+  'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'signOut',
+  'listRepos', 'listOrgs', 'createRepo',
+  'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
+  'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
+  'history', 'saveVersion', 'release', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
+];
