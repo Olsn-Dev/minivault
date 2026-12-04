@@ -12,9 +12,10 @@ extraResources:
 asar: true
 artifactName: MiniVault-${version}-${os}-${arch}.${ext}
 win:
+  # Architecture comes from the command line (--x64 or --arm64). Each is built on a runner of
+  # that architecture, so the bundled Git matches it.
   target:
     - target: zip
-      arch: [x64]
 mac:
   target:
     - target: zip

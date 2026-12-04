@@ -9,6 +9,7 @@ import { NotConfigured, SignIn } from './SignIn.tsx';
 import { VaultPicker } from './VaultPicker.tsx';
 import { VaultView } from './VaultView.tsx';
 import { Brand } from './ui.tsx';
+import { UpdateProvider } from './Update.tsx';
 
 type Screen =
   | { kind: 'loading' }
@@ -102,7 +103,9 @@ function Root() {
   if (!info) return null;
   return (
     <I18nProvider lang={lang} setLang={(l) => { setLang(l); mv.setLanguage(l); }}>
-      <App info={info} />
+      <UpdateProvider version={info.version}>
+        <App info={info} />
+      </UpdateProvider>
     </I18nProvider>
   );
 }

@@ -5,11 +5,25 @@ import type { ErrorInfo, Result, StatusView, VaultRef } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Busy, LanguagePicker, Modal, Toast, basename, dirname } from './ui.tsx';
+import { useUpdate } from './Update.tsx';
 
 /** Lock status is refreshed this often; new versions are fetched every FETCH_EVERY polls. */
 const POLL_MS = 30_000;
 const FETCH_EVERY = 4;
 const SOLIDWORKS = /\.(sldprt|sldasm|slddrw)$/i;
+/** Hidden placeholder that keeps an empty folder on the server (see Vault.createFolder). */
+const KEEP = '.keep';
+const isKeep = (p: string) => basename(p) === KEEP;
+
+/** Every folder in the vault, parents included, sorted. */
+function allDirs(files: FileEntry[]): string[] {
+  const out = new Set<string>();
+  for (const f of files) {
+    const parts = dirname(f.path).split('/').filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
+  }
+  return [...out].sort((a, b) => a.localeCompare(b));
+}
 
 type Dialog =
   | { kind: 'checkin'; paths: string[] }
@@ -19,6 +33,9 @@ type Dialog =
   | { kind: 'forceUnlock'; file: FileEntry }
   | { kind: 'release'; paths: string[] }
   | { kind: 'add' }
+  | { kind: 'newFolder' }
+  | { kind: 'move'; paths: string[] }
+  | { kind: 'delete'; paths: string[] }
   | { kind: 'folders'; all: string[]; selected: string[] | null }
   | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
   | { kind: 'error'; error: ErrorInfo };
@@ -31,6 +48,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   onSignOut(): void;
 }) {
   const { t, tErr, lang } = useI18n();
+  const update = useUpdate();
   const [status, setStatus] = useState<StatusView | null>(null);
   const [offline, setOffline] = useState<ErrorInfo | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -107,8 +125,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const sel = [...selected].map((p) => byPath.get(p)).filter((f): f is FileEntry => Boolean(f));
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return files.filter((f) => !q || f.path.toLowerCase().includes(q));
+    return files
+      .filter((f) => !q || (!isKeep(f.path) && f.path.toLowerCase().includes(q)))
+      // Group by folder, so a subfolder never splits its parent's files in two.
+      .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || a.path.localeCompare(b.path));
   }, [files, filter]);
+  const shownFiles = shown.filter((f) => !isKeep(f.path));
+  const fileCount = files.filter((f) => !isKeep(f.path)).length;
   const newer = files.filter((f) => f.newerOnServer).length;
   const online = !offline;
   const name = (login: string) => status?.names[login] ?? login;
@@ -121,6 +144,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const canHistory = Boolean(single?.tracked);
   const canRelease = online && sel.length > 0 && sel.every((f) => f.tracked && f.lockable && !f.modified && !f.pendingUpload);
   const canForce = online && single?.lockState === 'locked-by-other';
+  const canMove = online && sel.length > 0 && sel.every((f) => f.inWorkspace && !f.pendingUpload);
+  const canDelete = canMove;
 
   // ----- Actions -----
 
@@ -199,6 +224,33 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     });
   }
 
+  async function createFolder(folder: string) {
+    setDialog(null);
+    await run(t('busy.creatingFolder'), () => mv.createFolder(folder), (r) => {
+      if (r.status === 'done') setToast(t('toast.folderCreated', { folder }));
+      else setDialog({ kind: 'error', error: r.error });
+    });
+  }
+
+  async function moveFiles(paths: string[], dest: string) {
+    setDialog(null);
+    await run(t('busy.moving'), () => mv.moveFiles(paths, dest), (r) => {
+      if (r.status !== 'done') return setDialog({ kind: 'error', error: r.error });
+      setToast(t('toast.moved', { count: paths.length }));
+      setSelected(new Set(paths.map((p) => (dest ? `${dest}/` : '') + basename(p))));
+    });
+  }
+
+  async function deleteFiles(paths: string[], message: string, folder?: string) {
+    setDialog(null);
+    await run(t('busy.deleting'), () => mv.deleteFiles(paths, message), (r) => {
+      if (r.status !== 'done') return setDialog({ kind: 'error', error: r.error });
+      if (r.backupDir && !folder) setBackupDir(r.backupDir);
+      setToast(folder ? t('toast.folderDeleted', { folder }) : t('toast.deleted', { count: paths.length }));
+      setSelected(new Set());
+    });
+  }
+
   async function openFolders() {
     await run(t('busy.loading'), () => mv.folders(), (r) => setDialog({ kind: 'folders', all: r.all, selected: r.selected }));
   }
@@ -247,6 +299,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           {t('action.getLatest')}{newer > 0 ? ` (${newer})` : ''}
         </button>
         <button onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>
+        <button onClick={() => setDialog({ kind: 'newFolder' })} disabled={!online}>{t('action.newFolder')}</button>
         <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
         <div className="spacer" />
         <input type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -284,7 +337,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       <div className="content">
         <div className="table-wrap">
           {!status && !offline && <div className="empty"><span className="spinner" /></div>}
-          {status && files.length === 0 && <div className="empty">{t('vault.empty')}</div>}
+          {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
           {shown.length > 0 && (
             <table>
               <thead>
@@ -293,8 +346,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                     <input
                       type="checkbox"
                       aria-label={t('vault.selectAll')}
-                      checked={shown.length > 0 && shown.every((f) => selected.has(f.path))}
-                      onChange={(e) => setSelected(e.target.checked ? new Set(shown.map((f) => f.path)) : new Set())}
+                      checked={shownFiles.length > 0 && shownFiles.every((f) => selected.has(f.path))}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(shownFiles.map((f) => f.path)) : new Set())}
                     />
                   </th>
                   <th>{t('col.name')}</th>
@@ -308,14 +361,26 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                   const dir = dirname(f.path);
                   const header = dir !== lastDir;
                   lastDir = dir;
+                  const keep = isKeep(f.path);
+                  // A folder that holds nothing but its placeholder is empty and can be deleted.
+                  const empty = keep && !files.some((x) => x.path !== f.path && x.path.startsWith(`${dir}/`));
                   return (
                     <Fragment key={f.path}>
                       {header && (
                         <tr className="folder">
-                          <td colSpan={5}>/ {dir || t('vault.rootFolder')}</td>
+                          <td colSpan={5}>
+                            <div className="row">
+                              <span>/ {dir || t('vault.rootFolder')}</span>
+                              {empty && <span className="muted small">({t('vault.emptyFolder')})</span>}
+                              <span className="spacer" />
+                              {empty && online && f.tracked && f.inWorkspace && (
+                                <button className="link" onClick={() => deleteFiles([f.path], `Delete folder ${dir}`, dir)}>{t('vault.deleteFolder')}</button>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       )}
-                      <tr
+                      {!keep && <tr
                         className={`file ${selected.has(f.path) ? 'selected' : ''}`}
                         onClick={(e) => toggle(f.path, e.ctrlKey || e.metaKey || e.shiftKey)}
                         onDoubleClick={() => f.inWorkspace && open(f)}
@@ -338,7 +403,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {f.pendingUpload && <span className="tag warn">{t('tag.pending')}</span>}
                           {!f.inWorkspace && <span className="tag">{t('tag.notDownloaded')}</span>}
                         </td>
-                      </tr>
+                      </tr>}
                     </Fragment>
                   );
                 })}
@@ -357,17 +422,23 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
         <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
         <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
+        <button disabled={!canMove} onClick={() => setDialog({ kind: 'move', paths: sel.map((f) => f.path) })}>{t('action.move')}</button>
+        <button disabled={!canDelete} onClick={() => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) })}>{t('action.delete')}</button>
         <button disabled={!canRelease} onClick={() => setDialog({ kind: 'release', paths: sel.map((f) => f.path) })}>{t('action.release')}</button>
         <button className="danger" disabled={!canForce} onClick={() => single && setDialog({ kind: 'forceUnlock', file: single })}>{t('action.forceUnlock')}</button>
       </div>
       <div className="statusbar">
         {status && <span>{t('vault.lastChecked', { time: new Date(status.checkedAt).toLocaleTimeString(lang === 'sv' ? 'sv-SE' : 'en-GB') })}</span>}
-        <span>{t('vault.fileCount', { count: files.length })}</span>
+        <span>{t('vault.fileCount', { count: fileCount })}</span>
+        <span className="spacer" />
+        <span>{t('update.appVersion', { version: update.version })}</span>
+        <button className="link" onClick={update.checkNow}>{t('update.check')}</button>
       </div>
 
       {dialog && (
         <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files}
-          onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders} />
+          onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
+          onNewFolder={createFolder} onMove={moveFiles} onDelete={deleteFiles} />
       )}
       {busy && <Busy text={busy} />}
       {toast && <Toast text={toast} onDone={() => setToast(null)} />}
@@ -448,6 +519,9 @@ function Dialogs(props: {
   onRelease(paths: string[], message: string): void;
   onAdd(dest: string): void;
   onFolders(list: string[] | null): void;
+  onNewFolder(folder: string): void;
+  onMove(paths: string[], dest: string): void;
+  onDelete(paths: string[], message: string): void;
 }) {
   const { t, tErr } = useI18n();
   const { dialog: d, close } = props;
@@ -534,8 +608,64 @@ function Dialogs(props: {
           </label>
         </Modal>
       );
+    case 'newFolder': {
+      const name = newFolder.trim();
+      const target = (dest ? `${dest}/` : '') + name;
+      const taken = allDirs(props.files).some((f) => f.toLowerCase() === target.toLowerCase());
+      return (
+        <Modal title={t('dlg.newFolderTitle')} onClose={close}
+          footer={<>{cancel}<button className="primary" disabled={!name || taken} onClick={() => props.onNewFolder(target)}>{t('dlg.create')}</button></>}>
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.newFolderParent')}</b>
+            <select value={dest} onChange={(e) => setDest(e.target.value)}>
+              <option value="">{t('vault.rootFolder')}</option>
+              {allDirs(props.files).map((f) => <option key={f} value={f}>{f}</option>)}
+            </select>
+          </label>
+          <label className="stack" style={{ gap: 6, marginTop: 10 }}>
+            <b>{t('dlg.newFolderName')}</b>
+            <input type="text" autoFocus value={newFolder} onChange={(e) => setNewFolder(e.target.value.replace(/[\\/:*?"<>|]/g, ''))}
+              onKeyDown={(e) => e.key === 'Enter' && name && !taken && props.onNewFolder(target)} placeholder={t('dlg.newFolderPlaceholder')} />
+          </label>
+          {taken && <p className="warnbox">{t('err.folderExists', { path: target })}</p>}
+          <p className="muted small">{t('dlg.newFolderHint')}</p>
+        </Modal>
+      );
+    }
+    case 'move': {
+      const here = new Set(d.paths.map(dirname));
+      const options = ['', ...allDirs(props.files)].filter((f) => !(here.size === 1 && here.has(f)));
+      const target = options.includes(dest) ? dest : options[0] ?? '';
+      return (
+        <Modal title={t('dlg.moveTitle', { count: d.paths.length })} onClose={close}
+          footer={<>{cancel}<button className="primary" disabled={options.length === 0} onClick={() => props.onMove(d.paths, target)}>{t('dlg.moveButton')}</button></>}>
+          {fileList(d.paths)}
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.moveTo')}</b>
+            <select value={target} onChange={(e) => setDest(e.target.value)}>
+              {options.map((f) => <option key={f} value={f}>{f || t('vault.rootFolder')}</option>)}
+            </select>
+          </label>
+          {d.paths.some((p) => SOLIDWORKS.test(p)) && <div className="warnbox" style={{ marginTop: 10 }}>{t('dlg.moveSwWarning')}</div>}
+          <p className="muted small">{t('dlg.moveHint')}</p>
+        </Modal>
+      );
+    }
+    case 'delete':
+      return (
+        <Modal title={t('dlg.deleteTitle', { count: d.paths.length })} onClose={close}
+          footer={<>{cancel}<button className="danger solid" disabled={!text.trim()} onClick={() => props.onDelete(d.paths, text)}>{t('dlg.deleteButton')}</button></>}>
+          <p>{t('dlg.deleteText')}</p>
+          {fileList(d.paths)}
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.comment')}</b>
+            <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.deletePlaceholder')} />
+          </label>
+          <p className="muted small">{t('dlg.deleteHint')}</p>
+        </Modal>
+      );
     case 'add': {
-      const folders = [...new Set(props.files.map((f) => dirname(f.path)).filter(Boolean))].sort();
+      const folders = allDirs(props.files);
       const target = newFolder.trim() ? (dest ? `${dest}/` : '') + newFolder.trim() : dest;
       return (
         <Modal title={t('dlg.addTitle')} onClose={close}

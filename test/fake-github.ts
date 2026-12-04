@@ -88,7 +88,7 @@ export async function startFakeGitHub(opts: {
     const repoJson = (r: Repo) => ({
       name: r.name,
       full_name: `${r.owner}/${r.name}`,
-      owner: { login: r.owner },
+      owner: { login: r.owner, type: orgs.includes(r.owner) ? 'Organization' : 'User' },
       private: true,
       description: r.description,
       updated_at: r.updatedAt,
@@ -125,7 +125,7 @@ export async function startFakeGitHub(opts: {
         if (entry.denied) return json(200, { error: 'access_denied' });
         if (!entry.approvedFor) return json(200, { error: 'authorization_pending' });
         pending.splice(pending.indexOf(entry), 1);
-        return json(200, { access_token: tokenFor(entry.approvedFor), token_type: 'bearer', scope: 'repo,read:user,read:org' });
+        return json(200, { access_token: tokenFor(entry.approvedFor), token_type: 'bearer', scope: 'repo' });
       }
       if (req.method === 'GET' && url.pathname === '/login/device') {
         // A tiny approval page so the dev setup can be used by hand.

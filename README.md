@@ -58,9 +58,11 @@ MiniVault does the simplest thing that works:
 | Release revisions (A, B, C …) per file, stored as Git tags | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |
 | Download only selected folders (saves bandwidth) | ✅ Done |
+| Organize in folders: create folders, move and delete files | ✅ Done |
+| Updates itself from inside the app, showing what is new first | ✅ Done |
 | Survives network failures: a lock is released only after the upload succeeded | ✅ Done |
 | English and Swedish interface | ✅ Done |
-| Sign in with GitHub (device flow), token stored in the OS keychain | ✅ Done |
+| Sign in with GitHub (device flow), one permission (`repo`), no keychain prompts | ✅ Done |
 | Choose or create a private repository and a local folder | ✅ Done |
 | File list with buttons, lock status refreshed every 30 seconds | ✅ Done |
 | Open in SolidWorks (Windows) | ✅ Done, not yet tested with SolidWorks |
@@ -96,7 +98,8 @@ sequenceDiagram
 | App | Electron + TypeScript + React |
 | Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses |
 | Locks | Git LFS locks (`lockable`) using GitHub's built-in lock service |
-| Sign-in | GitHub device flow. The token is stored with Electron's `safeStorage` (Windows DPAPI / macOS Keychain) |
+| Sign-in | GitHub device flow with the `repo` scope. "Remember me" keeps the token in a file only your user account can read; otherwise it is kept in memory only |
+| Updates | Checks GitHub Releases, verifies the zip against `SHA256SUMS`, then swaps the app folder and restarts |
 | Revisions | Annotated Git tags `rev/<file>/<letter>` |
 | Languages | English and Swedish, chosen from the system language |
 | Builds | GitHub Actions → zip files under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
@@ -112,7 +115,8 @@ Get the zip for your system under **[Releases](https://github.com/Olsn-Dev/miniv
 
 | System | File |
 |---|---|
-| Windows 10/11 | `MiniVault-x.y.z-win-x64.zip` |
+| Windows 10/11 (Intel or AMD) | `MiniVault-x.y.z-win-x64.zip` |
+| Windows 11 on ARM (for example Snapdragon laptops) | `MiniVault-x.y.z-win-arm64.zip` |
 | Mac with Apple silicon (M1 or later) | `MiniVault-x.y.z-mac-arm64.zip` |
 
 Intel Macs are not supported.
@@ -143,6 +147,12 @@ The app is **not code-signed with a paid certificate**, so Windows and macOS sho
 
 On Mac everything works except **Open in SolidWorks**, because SolidWorks is Windows-only.
 </details>
+
+### Updates
+
+From version 0.1.1, MiniVault checks for new versions by itself. A yellow bar appears at the top when one is out: click **See what's new** to read the changes, then **Update and restart**. The download is checked against the published checksums before anything is replaced, and your vaults, files and check-outs are not touched. You can also click **Check for updates** at the bottom of the window.
+
+On Mac, the app must be in a folder you can write to, such as **Applications** (not started straight from Downloads). On Windows, keep MiniVault in a folder of its own.
 
 ### 3. Sign in and choose a vault
 
@@ -197,7 +207,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 
 ## Known limitations
 
-- **Do not rename or move files** outside SolidWorks. Assemblies refer to file names. Use *Pack and Go* if you have to.
+- **Move files with care.** Assemblies and drawings refer to their parts by path. After moving parts with **Move…**, open and save the assemblies and drawings that use them, or move them together. Do not rename files outside SolidWorks; use *Pack and Go* if you have to.
 - **Close the file in SolidWorks** before getting a new version of it. Windows does not let the app replace open files, and MiniVault tells you when that happens.
 - The revision letter is stored in MiniVault and on GitHub, but is not written into the SolidWorks file properties or title block.
 - MiniVault does not read references between assemblies and parts. Select the files that belong together yourself when you check in or release a revision.
@@ -214,6 +224,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] History and revisions in the interface
 - [x] [Setup guide for teams](docs/setup.md)
 - [x] Register the official OAuth app and publish the first release
+- [x] Update from inside the app, Windows on ARM, folders (0.1.1)
 - [ ] Testing with real users and SolidWorks on Windows
 
 Have an idea or found a bug? [Open an issue](https://github.com/Olsn-Dev/minivault/issues/new/choose).

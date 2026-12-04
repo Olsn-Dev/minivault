@@ -23,6 +23,7 @@ export function SignIn({ onSignedIn }: { onSignedIn(user: GitHubUser): void }) {
   const [device, setDevice] = useState<DeviceStart | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [starting, setStarting] = useState(false);
+  const [remember, setRemember] = useState(true);
   const active = useRef(true);
 
   useEffect(() => {
@@ -41,7 +42,7 @@ export function SignIn({ onSignedIn }: { onSignedIn(user: GitHubUser): void }) {
     if (!r.ok) return setError(r.error);
     setDevice(r.value);
     await mv.openSignInPage();
-    const w = await mv.waitSignIn();
+    const w = await mv.waitSignIn(remember);
     if (!active.current) return;
     if (w.ok) onSignedIn(w.value);
     else {
@@ -64,6 +65,13 @@ export function SignIn({ onSignedIn }: { onSignedIn(user: GitHubUser): void }) {
             <h2>{t('signin.title')}</h2>
             <p className="muted">{t('signin.text')}</p>
             {error && <div className="warnbox">{tErr(error)}</div>}
+            <label className="row" style={{ alignItems: 'flex-start' }}>
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              <span>
+                {t('signin.remember')}
+                <span className="muted small" style={{ display: 'block', marginTop: 4 }}>{t('signin.rememberHint')}</span>
+              </span>
+            </label>
             <div className="row">
               <button className="primary" onClick={start} disabled={starting}>
                 {starting ? <span className="spinner" /> : null} {t('signin.button')}

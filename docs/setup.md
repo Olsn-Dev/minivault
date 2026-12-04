@@ -40,13 +40,20 @@ GitHub OAuth app. A client ID is public, so no secret is stored in the app.
 7. Commit, then publish a new build by pushing a version tag (for example `v0.2.0`).
    The *Build and release* workflow puts the zip files under **Releases**.
 
-The app asks for these permissions when a user signs in:
+The app asks for one permission when a user signs in:
 
 | Scope | Why |
 |---|---|
 | `repo` | read and write the private vault repository, and create the lock entries |
-| `read:user` | show the user's name next to the files they have checked out |
-| `read:org` | list organizations, so a vault can be created in one |
+
+GitHub OAuth apps have no narrower permission for private repositories, so `repo` gives access
+to every repository the user can reach. MiniVault only ever touches the vault repositories you
+pick. Names and organizations are read with the same permission. Each user can see and revoke the
+access at any time on GitHub under *Settings → Applications → Authorized OAuth Apps*.
+
+The sign-in is remembered in a file in MiniVault's own settings folder that only the user's
+account can read (no macOS Keychain or Windows Credential Manager prompts). Untick
+**Remember me on this computer** to keep it in memory only; signing out deletes the file.
 
 ---
 

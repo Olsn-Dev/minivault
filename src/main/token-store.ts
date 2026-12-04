@@ -1,40 +1,45 @@
-// Stores the GitHub token encrypted with the OS key store (Windows DPAPI / macOS Keychain)
-// through Electron's safeStorage. The token is never written in plain text.
-import { app, safeStorage } from 'electron';
+// Keeps the GitHub sign-in between app starts, without the macOS Keychain or Windows
+// Credential Manager (they show system prompts that look alarming for an unsigned app).
+//
+// - "Remember me" on: the token is stored in MiniVault's own settings folder, readable only by
+//   your user account (file mode 0600 on macOS; on Windows the AppData folder is private to
+//   your account). This is the same approach as tools like the GitHub CLI or Git's credential
+//   store when no key store is used.
+// - "Remember me" off: the token is kept in memory only; you sign in again at the next start.
+//
+// Signing out deletes the file. The token can also be revoked at any time on GitHub under
+// Settings → Applications → Authorized OAuth Apps.
+import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const file = () => path.join(app.getPath('userData'), 'token.bin');
-
-// The local dev server (npm run dev) hands out fake tokens. Those are kept in plain text
-// so that no OS key store prompt appears. Never active against real GitHub.
-const plainDev = () => Boolean(process.env.MINIVAULT_GITHUB_WEB) && process.env.MINIVAULT_PLAIN_TOKEN === '1';
-const devFile = () => path.join(app.getPath('userData'), 'token.dev.txt');
+const file = () => path.join(app.getPath('userData'), 'session.json');
+// Files written by earlier versions (0.1.0). Removed without being read, so no key store prompt appears.
+const legacy = () => [path.join(app.getPath('userData'), 'token.bin'), path.join(app.getPath('userData'), 'token.dev.txt')];
 
 export function loadToken(): string | null {
+  for (const f of legacy()) fs.rmSync(f, { force: true });
   try {
-    if (plainDev()) return fs.readFileSync(devFile(), 'utf8');
-    if (!safeStorage.isEncryptionAvailable()) return null;
-    return safeStorage.decryptString(fs.readFileSync(file()));
+    const data = JSON.parse(fs.readFileSync(file(), 'utf8')) as { token?: unknown };
+    return typeof data.token === 'string' && data.token ? data.token : null;
   } catch {
     return null;
   }
 }
 
-/** Returns false if the OS key store is unavailable (the token is then kept in memory only). */
-export function saveToken(token: string): boolean {
-  if (plainDev()) {
-    fs.mkdirSync(path.dirname(devFile()), { recursive: true });
-    fs.writeFileSync(devFile(), token, { mode: 0o600 });
-    return true;
-  }
-  if (!safeStorage.isEncryptionAvailable()) return false;
+export function saveToken(token: string, remember: boolean): void {
+  if (!remember) return deleteToken();
   fs.mkdirSync(path.dirname(file()), { recursive: true });
-  fs.writeFileSync(file(), safeStorage.encryptString(token), { mode: 0o600 });
-  return true;
+  const tmp = `${file()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ token }), { mode: 0o600 });
+  fs.renameSync(tmp, file());
+  try {
+    fs.chmodSync(file(), 0o600);
+  } catch {
+    // Not supported on every file system; the folder is private to the user anyway.
+  }
 }
 
 export function deleteToken(): void {
   fs.rmSync(file(), { force: true });
-  fs.rmSync(devFile(), { force: true });
 }

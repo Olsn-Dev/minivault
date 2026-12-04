@@ -10,6 +10,8 @@ import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type Vault
 import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadToken, saveToken } from './token-store.ts';
+import { checkUpdate, installUpdate, updateProgress } from './updater.ts';
+import { UpdateError } from '../core/update.ts';
 
 // Point dugite at the bundled Git folder. In the packaged app it lives in resources/git.
 process.env.LOCAL_GIT_DIRECTORY = app.isPackaged
@@ -126,6 +128,7 @@ function rememberVault(ref: VaultRef) {
 function toErrorInfo(e: unknown): ErrorInfo {
   if (e instanceof VaultError) return { key: e.key, params: e.params };
   if (e instanceof GitHubError) return { key: `gh.${e.code}` as MessageKey, params: { details: e.message } };
+  if (e instanceof UpdateError) return { key: `update.err.${e.code}` as MessageKey, params: { details: e.message } };
   if (e instanceof GitError) {
     const details = (e.stderr || e.stdout).trim().split('\n').slice(-6).join('\n');
     return { key: 'err.git', params: { details } };
@@ -187,7 +190,7 @@ const api: MiniVaultApi = {
       await outside('copy code', () => clipboard.writeText(code.userCode));
       return { userCode: code.userCode, verificationUri: code.verificationUri, expiresIn: code.expiresIn };
     }),
-  waitSignIn: () =>
+  waitSignIn: (remember) =>
     wrap(async () => {
       const p = pendingSignIn;
       if (!p) throw new VaultError('err.notSignedIn');
@@ -195,7 +198,7 @@ const api: MiniVaultApi = {
       const u = await github.getUser(newToken);
       token = newToken;
       user = u;
-      saveToken(newToken);
+      saveToken(newToken, remember !== false);
       pendingSignIn = null;
       return u;
     }),
@@ -217,7 +220,7 @@ const api: MiniVaultApi = {
 
   // ----- Repositories -----
   listRepos: () => wrap(async () => github.listRepos(requireToken())),
-  listOrgs: () => wrap(async () => github.listOrgs(requireToken())),
+  listOrgs: () => wrap(async () => github.listOrgs(requireToken(), user?.login)),
   createRepo: (org, name) =>
     wrap(async () => {
       if (!isValidRepoName(name)) throw new VaultError('err.invalidRepoName');
@@ -311,6 +314,13 @@ const api: MiniVaultApi = {
       if (files.length === 0) return [];
       return v.addFiles(files, destFolder);
     }),
+  createFolder: (folder) => wrap(async () => checkinView(await requireVault().createFolder(folder))),
+  moveFiles: (paths, dest) => wrap(async () => checkinView(await requireVault().moveFiles(paths, dest))),
+  deleteFiles: (paths, message) =>
+    wrap(async () => {
+      const r = await requireVault().deleteFiles(paths, message);
+      return { ...checkinView(r), backupDir: r.backupDir };
+    }),
   history: (p) => wrap(() => requireVault().history(p)),
   saveVersion: (p, commit, label) =>
     wrap(async () => {
@@ -343,6 +353,14 @@ const api: MiniVaultApi = {
   async showInFolder(p) {
     const v = vault;
     if (v) await outside('show in folder', () => shell.showItemInFolder(path.join(v.dir, p)));
+  },
+  checkUpdate: () => wrap(() => checkUpdate(settings.language, token ?? loadToken())),
+  installUpdate: () => wrap(() => installUpdate()),
+  async updateProgress() {
+    return updateProgress();
+  },
+  async openUpdatePage(url) {
+    if (url.startsWith('https://github.com/')) await outside(`open ${url}`, () => shell.openExternal(url));
   },
   async openBackup(dir) {
     if (vault && path.resolve(dir).startsWith(path.resolve(vault.dir))) await outside('open backup', () => shell.openPath(dir));

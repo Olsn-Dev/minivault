@@ -1,7 +1,7 @@
 name: Build and release
 
 # Triggered by pushing a version tag, e.g.:  git tag v0.1.0 && git push origin v0.1.0
-# Builds Windows (x64) and macOS (Apple silicon only).
+# Builds Windows (x64 and ARM64) and macOS (Apple silicon only).
 on:
   push:
     tags: ['v*']
@@ -18,6 +18,10 @@ jobs:
         include:
           - os: windows-latest
             args: --win --x64
+            unpacked: win-unpacked
+          - os: windows-11-arm
+            args: --win --arm64
+            unpacked: win-arm64-unpacked
           - os: macos-latest
             args: --mac --arm64
     runs-on: ${{ matrix.os }}
@@ -40,14 +44,25 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "release/win-unpacked/MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
+          $p = Start-Process -FilePath "release/${{ matrix.unpacked }}/MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
+      - name: Check architecture of bundled Git (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # PE header machine type: 0x8664 = x64, 0xAA64 = ARM64.
+          $want = if ("${{ matrix.args }}" -match "arm64") { 0xAA64 } else { 0x8664 }
+          foreach ($f in @("release/${{ matrix.unpacked }}/MiniVault.exe", "release/${{ matrix.unpacked }}/resources/git/cmd/git.exe")) {
+            $b = [IO.File]::ReadAllBytes($f); $pe = [BitConverter]::ToInt32($b, 0x3C); $m = [BitConverter]::ToUInt16($b, $pe + 4)
+            Write-Host ("{0}: 0x{1:X4}" -f $f, $m)
+            if ($m -ne $want) { throw "$f has the wrong architecture" }
+          }
       - name: Self-test packaged app (macOS)
         if: runner.os == 'macOS'
         run: release/mac-arm64/MiniVault.app/Contents/MacOS/MiniVault --selftest
       - uses: actions/upload-artifact@v7
         with:
-          name: minivault-${{ runner.os }}
+          name: minivault-${{ runner.os }}-${{ runner.arch }}
           path: release/*.zip
           if-no-files-found: error
 
@@ -56,15 +71,23 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v8
         with:
           path: out
           merge-multiple: true
+      - name: Checksums and release notes
+        run: |
+          cd out && sha256sum *.zip > SHA256SUMS && cat SHA256SUMS && cd ..
+          node scripts/release-notes.ts "${GITHUB_REF_NAME#v}" out
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/*.zip \
+          gh release create "$GITHUB_REF_NAME" out/*.zip out/SHA256SUMS out/release-notes.sv.md \
             --repo "$GITHUB_REPOSITORY" \
             --title "MiniVault $GITHUB_REF_NAME" \
-            --notes "Download the zip for your system. See the README for how to open the app the first time."
+            --notes-file out/release-notes.md

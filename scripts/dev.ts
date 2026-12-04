@@ -44,7 +44,6 @@ const env = {
   MINIVAULT_GIT_REMOTE: path.join(reposDir, '{owner}', '{repo}.git'),
   MINIVAULT_LFS_URL: `${lfs.url}{owner}/{repo}.git/info/lfs`,
   MINIVAULT_AUTH_PREFIX: lfs.url,
-  MINIVAULT_PLAIN_TOKEN: '1',
 };
 
 console.log(`MiniVault dev\n  folder:      ${root}\n  fake GitHub: ${gh.url}\n  LFS server:  ${lfs.url}`);

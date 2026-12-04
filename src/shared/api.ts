@@ -2,6 +2,7 @@
 import type { Lang, MessageKey, Params } from '../i18n/index.ts';
 import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
 import type { CheckoutResult, GetLatestResult, HistoryEntry, VaultStatus } from '../core/vault.ts';
+import type { NoteBlock } from '../core/update.ts';
 
 export interface ErrorInfo {
   key: MessageKey;
@@ -40,13 +41,33 @@ export type CheckoutView = Omit<CheckoutResult, 'failed'> & {
 };
 export type CheckinView = { status: 'done' } | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
 
+export interface UpdateView {
+  current: string;
+  version: string;
+  pageUrl: string;
+  /** Download size in bytes. */
+  size: number;
+  /** Every release newer than the running one, newest first, with its notes. */
+  releases: { version: string; date: string; notes: NoteBlock[] }[];
+  /** False when this installation cannot update itself; `blocked` says why. */
+  canInstall: boolean;
+  blocked?: MessageKey;
+}
+
+export interface UpdateProgress {
+  phase: 'idle' | 'downloading' | 'installing' | 'error';
+  received: number;
+  total: number;
+}
+
 export interface MiniVaultApi {
   appInfo(): Promise<AppInfo>;
   setLanguage(lang: Lang): Promise<void>;
 
   currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean }>>;
   startSignIn(): Promise<Result<DeviceStart>>;
-  waitSignIn(): Promise<Result<GitHubUser>>;
+  /** `remember`: keep the sign-in for the next start (stored in the app's own folder). */
+  waitSignIn(remember: boolean): Promise<Result<GitHubUser>>;
   cancelSignIn(): Promise<void>;
   openSignInPage(): Promise<void>;
   signOut(): Promise<void>;
@@ -71,6 +92,9 @@ export interface MiniVaultApi {
   undoCheckout(paths: string[], discard: boolean): Promise<Result<{ ok: true; backupDir?: string } | { ok: false; modified: string[] }>>;
   forceUnlock(path: string): Promise<Result<void>>;
   addFiles(destFolder: string): Promise<Result<string[]>>;
+  createFolder(folder: string): Promise<Result<CheckinView>>;
+  moveFiles(paths: string[], destFolder: string): Promise<Result<CheckinView>>;
+  deleteFiles(paths: string[], message: string): Promise<Result<CheckinView & { backupDir?: string }>>;
   history(path: string): Promise<Result<HistoryEntry[]>>;
   saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
   release(paths: string[], message: string): Promise<Result<{ path: string; revision: string }[]>>;
@@ -79,6 +103,11 @@ export interface MiniVaultApi {
   openFile(path: string): Promise<Result<void>>;
   showInFolder(path: string): Promise<void>;
   openBackup(dir: string): Promise<void>;
+
+  checkUpdate(): Promise<Result<UpdateView | null>>;
+  installUpdate(): Promise<Result<void>>;
+  updateProgress(): Promise<UpdateProgress>;
+  openUpdatePage(url: string): Promise<void>;
 }
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
@@ -88,5 +117,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
+  'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'release', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
+  'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

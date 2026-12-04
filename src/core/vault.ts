@@ -166,6 +166,21 @@ function parseRevisionTag(ref: string): { path: string; letter: string } | null 
 
 // ---------- Helpers ----------
 
+/** Hidden file that keeps an empty folder in Git. */
+export const KEEP_FILE = '.keep';
+
+/**
+ * Cleans a folder path typed by the user: forward slashes, no empty, "." or ".." parts and no
+ * characters Windows does not allow. '' = the top folder; null = not a valid name.
+ */
+export function cleanFolder(input: string): string | null {
+  const parts = input.replace(/\\/g, '/').split('/').map((x) => x.trim()).filter(Boolean);
+  for (const p of parts) {
+    if (p === '.' || p === '..' || p.startsWith('.git') || /[:*?"<>|\x00-\x1f]/.test(p) || /[. ]$/.test(p)) return null;
+  }
+  return parts.join('/');
+}
+
 function splitZ(s: string): string[] {
   return s.split('\0').filter((x) => x.length > 0);
 }
@@ -763,8 +778,16 @@ export class Vault {
     if (journal) {
       const remaining: string[] = [];
       let lastErr = '';
+      let current: LockInfo[] | null = null;
       for (const p of journal.unlock) {
-        const r = await this.g(['lfs', 'unlock', p], true);
+        let r = await this.g(['lfs', 'unlock', p], true);
+        if (r.exitCode !== 0 && !(await exists(path.join(this.dir, p)))) {
+          // Moved or deleted: unlock by lock id, which does not need the file.
+          current ??= await this.locks().catch(() => null);
+          const lock = current?.find((l) => l.path === p && l.owner === this.opts.me);
+          if (current && !lock) continue;
+          if (lock) r = await this.g(['lfs', 'unlock', '--id', lock.id], true);
+        }
         if (r.exitCode === 0 || /no matching locks|lock .* not found|not locked/i.test(r.stderr)) continue;
         remaining.push(p);
         lastErr = r.stderr.trim();
@@ -850,6 +873,136 @@ export class Vault {
       }
       return added;
     });
+  }
+
+  // ----- Folders, moving and deleting -----
+
+  /** Creates a folder on the server. A hidden .keep file makes Git keep it while it is empty. */
+  createFolder(folder: string): Promise<CheckinResult> {
+    return this.serial(async () => {
+      const rel = cleanFolder(folder);
+      if (!rel) throw new VaultError('err.badFolderName');
+      if (await this.readJournal()) throw new VaultError('err.pendingUploadExists');
+      if ((await exists(path.join(this.dir, rel))) || (await this.allFolders()).includes(rel)) {
+        throw new VaultError('err.folderExists', { path: rel });
+      }
+      await this.includeInSparse(rel);
+      const keep = `${rel}/${KEEP_FILE}`;
+      await fsp.mkdir(path.join(this.dir, rel), { recursive: true });
+      await fsp.writeFile(path.join(this.dir, keep), '');
+      await this.g(['add', '--', keep]);
+      await this.g(['commit', '-m', `Create folder ${rel}`, '--', keep]);
+      return this.pushAndUnlock();
+    });
+  }
+
+  /**
+   * Moves files to another folder. Files that are checked in must be checked out by me
+   * (lockable types) and have no changes that are not checked in. The move is uploaded at
+   * once and the check-outs are released, like a check-in.
+   */
+  moveFiles(paths: string[], destFolder: string): Promise<CheckinResult> {
+    return this.serial(async () => {
+      const dest = cleanFolder(destFolder);
+      if (dest === null) throw new VaultError('err.badFolderName');
+      if (await this.readJournal()) throw new VaultError('err.pendingUploadExists');
+      const { modified, untracked } = await this.dirtyFiles();
+      const tracked = new Set(splitZ((await this.g(['ls-files', '-z'])).stdout));
+      const moves = paths
+        .map((from) => ({ from, to: dest ? `${dest}/${path.posix.basename(from)}` : path.posix.basename(from) }))
+        .filter((m) => m.from !== m.to);
+      const committed = moves.filter((m) => !untracked.has(m.from));
+      const locks = committed.some((m) => isLockable(m.from)) || moves.some((m) => isLockable(m.to)) ? await this.locks() : [];
+      const lockByPath = new Map(locks.map((l) => [l.path, l]));
+
+      for (const { from, to } of moves) {
+        if (tracked.has(to) || (await exists(path.join(this.dir, to)))) throw new VaultError('err.fileExists', { path: to });
+        const destLock = lockByPath.get(to);
+        if (destLock && destLock.owner !== this.opts.me) throw new VaultError('err.lockedByOther', { path: to, owner: destLock.owner });
+        if (untracked.has(from)) continue;
+        if (!(await exists(path.join(this.dir, from)))) throw new VaultError('err.notDownloaded', { path: from });
+        if (modified.has(from)) throw new VaultError('err.uncommittedChanges', { path: from });
+        this.requireMyLock(from, lockByPath);
+      }
+      const inUse = await this.filesInUse(moves.map((m) => m.from));
+      if (inUse.length) throw new VaultError('err.filesInUse', { paths: inUse.join(', ') });
+
+      if (dest) {
+        await this.includeInSparse(dest);
+        await fsp.mkdir(path.join(this.dir, dest), { recursive: true });
+      }
+      for (const m of moves.filter((x) => untracked.has(x.from))) {
+        await fsp.rename(path.join(this.dir, m.from), path.join(this.dir, m.to));
+      }
+      if (committed.length === 0) return { status: 'done' };
+
+      const unlock = committed.filter((m) => lockByPath.get(m.from)?.owner === this.opts.me).map((m) => m.from);
+      await this.writeJournal({ unlock, startedAt: new Date().toISOString() });
+      try {
+        for (const m of committed) await this.g(['mv', '--', m.from, m.to]);
+        const what = committed.length === 1 ? path.posix.basename(committed[0].from) : `${committed.length} files`;
+        await this.g(['commit', '-m', `Move ${what} to ${dest || 'the top folder'}`, '--', ...committed.flatMap((m) => [m.from, m.to])]);
+      } catch (e) {
+        await this.writeJournal(null);
+        throw e;
+      }
+      const r = await this.pushAndUnlock();
+      return r.status === 'done' ? { status: 'done', commit: (await this.g(['rev-parse', 'HEAD'])).stdout.trim() } : r;
+    });
+  }
+
+  /**
+   * Deletes files from the vault (they stay in the history). Checked-in files of lockable
+   * types must be checked out by me. A backup copy of every deleted file is kept.
+   */
+  deleteFiles(paths: string[], message: string): Promise<CheckinResult & { backupDir?: string }> {
+    return this.serial(async () => {
+      if (!message.trim()) throw new VaultError('err.commentRequired');
+      if (await this.readJournal()) throw new VaultError('err.pendingUploadExists');
+      const { untracked } = await this.dirtyFiles();
+      const committed = paths.filter((p) => !untracked.has(p));
+      const locks = committed.some(isLockable) ? await this.locks() : [];
+      const lockByPath = new Map(locks.map((l) => [l.path, l]));
+      for (const p of paths) {
+        if (!(await exists(path.join(this.dir, p)))) throw new VaultError('err.notDownloaded', { path: p });
+        if (!untracked.has(p)) this.requireMyLock(p, lockByPath);
+      }
+      const inUse = await this.filesInUse(paths);
+      if (inUse.length) throw new VaultError('err.filesInUse', { paths: inUse.join(', ') });
+
+      const backupDir = paths.some((p) => path.posix.basename(p) !== KEEP_FILE) ? await this.backup(paths) : undefined;
+      for (const p of paths.filter((x) => untracked.has(x))) await rmrf(path.join(this.dir, p));
+      if (committed.length === 0) return { status: 'done', backupDir };
+
+      const unlock = committed.filter((p) => lockByPath.get(p)?.owner === this.opts.me);
+      await this.writeJournal({ unlock, startedAt: new Date().toISOString() });
+      try {
+        for (const p of committed) await fsp.chmod(path.join(this.dir, p), 0o644).catch(() => undefined);
+        await this.g(['rm', '-q', '--', ...committed]);
+        await this.g(['commit', '-m', message.trim(), '--', ...committed]);
+      } catch (e) {
+        await this.writeJournal(null);
+        throw e;
+      }
+      const r = await this.pushAndUnlock();
+      return { ...r, backupDir };
+    });
+  }
+
+  private requireMyLock(p: string, lockByPath: Map<string, LockInfo>): void {
+    if (!isLockable(p)) return;
+    const lock = lockByPath.get(p);
+    if (!lock) throw new VaultError('err.notCheckedOutByYou', { path: p });
+    if (lock.owner !== this.opts.me) throw new VaultError('err.lockedByOther', { path: p, owner: lock.owner });
+  }
+
+  /** With selective download on, a new or target folder must be part of it or Git hides it. */
+  private async includeInSparse(folder: string): Promise<void> {
+    const current = await this.sparseFolders();
+    const top = folder.split('/')[0];
+    if (current && !current.some((f) => f === top || folder === f || folder.startsWith(`${f}/`))) {
+      await this.g(['sparse-checkout', 'add', '--', folder]);
+    }
   }
 
   // ----- History and older versions -----

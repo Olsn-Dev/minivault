@@ -9,7 +9,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { git } from '../src/core/git.ts';
-import { Vault, VaultError, nextRevision, revisionTag } from '../src/core/vault.ts';
+import { Vault, VaultError, cleanFolder, nextRevision, revisionTag } from '../src/core/vault.ts';
 import type { MessageKey } from '../src/i18n/index.ts';
 import { startLfsServer, type LfsTestServer } from './lfs-server.ts';
 
@@ -341,6 +341,85 @@ test('download only selected folders', async () => {
   assert.equal(isWritable(cecilia, P), false);
   await cecilia.setFolders(null);
   assert.equal((await cecilia.status()).folders, null);
+});
+
+test('folder names are cleaned and checked', () => {
+  assert.equal(cleanFolder(' Parts / Bolts '), 'Parts/Bolts');
+  assert.equal(cleanFolder('Parts\\Bolts\\'), 'Parts/Bolts');
+  assert.equal(cleanFolder(''), '');
+  for (const bad of ['..', 'a/../b', 'a:b', 'what?', 'name.', '.git', 'x/.git/y']) assert.equal(cleanFolder(bad), null, bad);
+});
+
+test('new folders are shared right away, also while empty', async () => {
+  const r = await anna.createFolder('Assemblies/Suspension');
+  assert.equal(r.status, 'done');
+  await rejectsWith(anna.createFolder('Assemblies/Suspension'), 'err.folderExists');
+  await rejectsWith(anna.createFolder('a/../b'), 'err.badFolderName');
+  await bertil.getLatest();
+  assert.ok(fs.existsSync(file(bertil, 'Assemblies/Suspension/.keep')));
+  assert.ok((await bertil.status()).files.some((f) => f.path === 'Assemblies/Suspension/.keep'));
+});
+
+test('moving files: needs a check-out, uploads at once and releases the lock', async () => {
+  const src = 'Parts/mover.sldprt';
+  const dst = 'Assemblies/Suspension/mover.sldprt';
+  await fsp.writeFile(file(anna, src), randomBytes(5000));
+  assert.equal((await anna.checkin([src], 'Add mover')).status, 'done');
+  const content = await read(anna, src);
+
+  await rejectsWith(anna.moveFiles([src], 'Assemblies/Suspension'), 'err.notCheckedOutByYou');
+  await bertil.getLatest();
+  await bertil.checkout([src]);
+  await rejectsWith(anna.moveFiles([src], 'Assemblies/Suspension'), 'err.lockedByOther');
+  await bertil.undoCheckout([src]);
+
+  await anna.checkout([src]);
+  await edit(anna, src, randomBytes(10));
+  await rejectsWith(anna.moveFiles([src], 'Assemblies/Suspension'), 'err.uncommittedChanges');
+  await anna.undoCheckout([src], { discardChanges: true });
+  await anna.checkout([src]);
+
+  const r = await anna.moveFiles([src], 'Assemblies/Suspension');
+  assert.equal(r.status, 'done');
+  assert.equal(fs.existsSync(file(anna, src)), false);
+  assert.deepEqual(await read(anna, dst), content);
+  assert.equal(isWritable(anna, dst), false, 'not checked out after the move');
+  assert.equal((await anna.readJournal()), null);
+  const s = await anna.status();
+  assert.equal(s.files.find((f) => f.path === dst)?.lockState, 'available');
+  assert.equal(s.files.some((f) => f.path === src), false);
+  assert.equal((await anna.locks()).some((l) => l.path === src), false, 'the old lock is released');
+
+  await bertil.getLatest();
+  assert.deepEqual(await read(bertil, dst), content);
+  assert.equal((await bertil.history(dst)).length >= 2, true, 'history follows the move');
+
+  // New files that are not checked in yet are just moved on disk.
+  await fsp.writeFile(file(anna, 'loose.txt'), 'hi');
+  assert.equal((await anna.moveFiles(['loose.txt'], 'Assemblies')).status, 'done');
+  assert.ok(fs.existsSync(file(anna, 'Assemblies/loose.txt')));
+  await rejectsWith(anna.moveFiles([dst], 'Assemblies/Suspension/../x'), 'err.badFolderName');
+});
+
+test('deleting files keeps a backup and the history', async () => {
+  const p = 'Assemblies/Suspension/mover.sldprt';
+  await rejectsWith(anna.deleteFiles([p], 'Gone'), 'err.notCheckedOutByYou');
+  await anna.checkout([p]);
+  await rejectsWith(anna.deleteFiles([p], ' '), 'err.commentRequired');
+  const content = await read(anna, p);
+  const r = await anna.deleteFiles([p, 'Assemblies/loose.txt'], 'Not needed');
+  assert.equal(r.status, 'done');
+  assert.ok(r.backupDir);
+  assert.deepEqual(await fsp.readFile(path.join(r.backupDir!, p)), content);
+  assert.equal(fs.existsSync(file(anna, p)), false);
+  assert.equal((await anna.locks()).some((l) => l.path === p), false);
+  await bertil.getLatest();
+  assert.equal(fs.existsSync(file(bertil, p)), false);
+  // The folder stays because of its .keep file; deleting that removes the folder.
+  assert.ok(fs.existsSync(file(bertil, 'Assemblies/Suspension/.keep')));
+  assert.equal((await anna.deleteFiles(['Assemblies/Suspension/.keep'], 'Delete folder')).status, 'done');
+  await bertil.getLatest();
+  assert.equal(fs.existsSync(file(bertil, 'Assemblies/Suspension')), false);
 });
 
 test('two users add a new file with the same name: the second is stopped without data loss', async () => {

@@ -1,0 +1,163 @@
+// Update notice: a bar at the top when a newer version exists, and a dialog that shows what
+// is new and installs it.
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { ErrorInfo, UpdateProgress, UpdateView } from '../shared/api.ts';
+import { mv } from './api.ts';
+import { useI18n } from './i18n.tsx';
+import { Modal, Toast } from './ui.tsx';
+
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+
+interface UpdateCtx {
+  version: string;
+  /** Manual check from the status bar: also reports "up to date". */
+  checkNow(): void;
+}
+
+const Ctx = createContext<UpdateCtx>({ version: '', checkNow: () => {} });
+export const useUpdate = () => useContext(Ctx);
+
+export function UpdateProvider({ version, children }: { version: string; children: ReactNode }) {
+  const { t } = useI18n();
+  const [update, setUpdate] = useState<UpdateView | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const checking = useRef(false);
+
+  async function check(manual: boolean) {
+    if (checking.current) return;
+    checking.current = true;
+    if (manual) setToast(t('update.checking'));
+    const r = await mv.checkUpdate();
+    checking.current = false;
+    if (!r.ok) {
+      if (manual) setToast(t(r.error.key, r.error.params));
+      return;
+    }
+    setUpdate(r.value);
+    if (r.value && manual) {
+      setDismissed(null);
+      setOpen(true);
+      setToast(null);
+    } else if (manual) {
+      setToast(t('update.upToDate', { version }));
+    }
+  }
+
+  useEffect(() => {
+    const first = setTimeout(() => check(false), 3000);
+    const every = setInterval(() => check(false), CHECK_EVERY_MS);
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }, []);
+
+  const showBar = update && dismissed !== update.version;
+  return (
+    <Ctx.Provider value={{ version, checkNow: () => check(true) }}>
+      <div className="shell">
+        {showBar && (
+          <div className="update-bar" role="status">
+            <b>{t('update.bannerText', { version: update.version })}</b>
+            <span className="spacer" />
+            <button className="primary" onClick={() => setOpen(true)}>{t('update.whatsNew')}</button>
+            <button onClick={() => setDismissed(update.version)}>{t('update.later')}</button>
+          </div>
+        )}
+        <div className="shell-main">{children}</div>
+      </div>
+      {open && update && <UpdateDialog update={update} onClose={() => setOpen(false)} />}
+      {toast && <Toast text={toast} onDone={() => setToast(null)} />}
+    </Ctx.Provider>
+  );
+}
+
+function UpdateDialog({ update, onClose }: { update: UpdateView; onClose(): void }) {
+  const { t, tErr, lang } = useI18n();
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+  const working = progress?.phase === 'downloading' || progress?.phase === 'installing';
+
+  async function install() {
+    setError(null);
+    setProgress({ phase: 'downloading', received: 0, total: update.size });
+    const poll = setInterval(async () => setProgress(await mv.updateProgress()), 250);
+    const r = await mv.installUpdate();
+    clearInterval(poll);
+    if (!r.ok) {
+      setProgress(null);
+      setError(r.error);
+    } else {
+      setProgress({ phase: 'installing', received: 1, total: 1 });
+    }
+  }
+
+  const percent = progress && progress.total > 0 ? Math.floor((progress.received / progress.total) * 100) : 0;
+  const dateFmt = (d: string) => (d ? new Date(d).toLocaleDateString(lang === 'sv' ? 'sv-SE' : 'en-GB') : '');
+
+  return (
+    <Modal
+      title={t('update.title', { version: update.version })}
+      wide
+      onClose={working ? undefined : onClose}
+      footer={
+        <>
+          <button onClick={onClose} disabled={working}>{t('common.cancel')}</button>
+          {update.canInstall ? (
+            <button className="primary" onClick={install} disabled={working}>{t('update.install')}</button>
+          ) : (
+            <button className="primary" onClick={() => mv.openUpdatePage(update.pageUrl)}>{t('update.openPage')}</button>
+          )}
+        </>
+      }
+    >
+      <p className="muted">{t('update.youHave', { current: update.current })}</p>
+      <div className="notes">
+        {update.releases.map((r) => (
+          <section key={r.version}>
+            <h3>
+              {t('update.releaseHeading', { version: r.version })} <span className="muted small">{dateFmt(r.date)}</span>
+            </h3>
+            {r.notes.length === 0 && <p className="muted">{t('update.noNotes')}</p>}
+            <Notes blocks={r.notes} />
+          </section>
+        ))}
+      </div>
+      {!update.canInstall && update.blocked && <div className="warnbox">{t(update.blocked)}</div>}
+      {update.canInstall && !working && (
+        <p className="muted small">
+          {t('update.safeNote')} {update.size > 0 && t('update.size', { size: (update.size / 1048576).toFixed(0) })}
+        </p>
+      )}
+      {working && (
+        <div className="stack" style={{ gap: 8 }}>
+          <div className="progress"><div style={{ width: `${progress?.phase === 'installing' ? 100 : percent}%` }} /></div>
+          <b>{progress?.phase === 'installing' ? t('update.installing') : t('update.downloading', { percent })}</b>
+        </div>
+      )}
+      {error && <div className="warnbox">{tErr(error)}</div>}
+    </Modal>
+  );
+}
+
+/** Renders parsed release notes as plain text (never as HTML). */
+function Notes({ blocks }: { blocks: UpdateView['releases'][number]['notes'] }) {
+  const out: ReactNode[] = [];
+  let items: string[] = [];
+  const flush = () => {
+    if (items.length) out.push(<ul key={`ul${out.length}`}>{items.map((x, i) => <li key={i}>{x}</li>)}</ul>);
+    items = [];
+  };
+  for (const b of blocks) {
+    if (b.kind === 'item') {
+      items.push(b.text);
+      continue;
+    }
+    flush();
+    out.push(b.kind === 'heading' ? <h4 key={out.length}>{b.text}</h4> : <p key={out.length}>{b.text}</p>);
+  }
+  flush();
+  return <>{out}</>;
+}

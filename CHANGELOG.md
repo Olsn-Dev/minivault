@@ -4,6 +4,19 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
+### Added
+- MiniVault updates itself. A bar shows when a new version is out, and you can read what is new before you update. The download is verified against the published checksums, and the app restarts by itself.
+- Windows on ARM: a native build for Windows 11 on ARM laptops.
+- Folders: create folders (also empty ones), move files to another folder and delete files. Moves and deletions are uploaded right away, keep the history, and need a check-out like any other change.
+- "Remember me on this computer" option at sign-in.
+
+### Changed
+- Sign-in no longer uses the macOS Keychain or Windows Credential Manager, so no system password prompts appear. With "Remember me" the sign-in is kept in a file only your user account can read; without it, in memory only. Everyone needs to sign in once again after updating.
+- MiniVault now asks GitHub for one permission (`repo`) instead of three.
+- The bottom action bar fits on one row in a normal window.
+
 ## [0.1.0] - 2026-12-04
 
 First release.

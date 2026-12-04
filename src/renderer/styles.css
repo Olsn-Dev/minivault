@@ -151,6 +151,11 @@ td.check, th.check { width: 44px; }
 .rev { font-family: var(--display); font-size: 20px; line-height: 1; }
 .empty { padding: 56px; text-align: center; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
 .actionbar { display: flex; align-items: center; gap: 12px; padding: 14px 20px 16px; background: var(--white); border-top: var(--border); flex-wrap: wrap; }
+.actionbar { gap: 10px; }
+/* The hint gives way to the buttons when the window is narrow. */
+.actionbar > .muted { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actionbar > .spacer { display: none; }
+.actionbar button { font-size: 11px; letter-spacing: 0.03em; padding: 8px 11px; }
 .actionbar > .muted { color: var(--ink); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; }
 .statusbar { padding: 6px 20px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; display: flex; gap: 20px; background: var(--ink); color: var(--white); }
 .side { width: 380px; background: var(--white); border: var(--border); box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; margin-bottom: 8px; }
@@ -202,3 +207,25 @@ tr.folder td { padding: 4px 14px; }
 .banner button { padding: 6px 12px; }
 .banner.info { background: var(--yellow); }
 .side header h3 { font-size: 28px; }
+
+/* ----- App shell and updates ----- */
+.shell { display: flex; flex-direction: column; height: 100%; }
+.shell-main { flex: 1; min-height: 0; overflow: auto; }
+.shell-main > .app { height: 100%; }
+.update-bar {
+  display: flex; align-items: center; gap: 14px; padding: 10px 20px; background: var(--yellow);
+  border-bottom: var(--border); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+}
+.update-bar button { padding: 6px 12px; box-shadow: 3px 3px 0 var(--ink); }
+.statusbar button.link { color: var(--white); font-size: 10px; letter-spacing: 0.1em; }
+.statusbar button.link:hover:not(:disabled) { color: var(--yellow); }
+.notes { border: var(--thin); max-height: 46vh; overflow: auto; }
+.notes section { padding: 14px 16px; border-bottom: var(--thin); }
+.notes section:last-child { border-bottom: none; }
+.notes h3 { font-size: 24px; margin-bottom: 6px; }
+.notes h4 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; }
+.notes ul { margin: 0; padding-left: 18px; border: none; list-style: square; }
+.notes li { border: none; padding: 3px 0; line-height: 1.5; }
+.notes p { margin: 4px 0; }
+.progress { height: 22px; border: var(--border); background: var(--white); }
+.progress > div { height: 100%; background: var(--ink); transition: width 200ms; }

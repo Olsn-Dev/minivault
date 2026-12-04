@@ -28,6 +28,8 @@ export interface GitHubUser {
 
 export interface GitHubRepo {
   owner: string;
+  /** True when the owner is an organization (not a personal account). */
+  ownerIsOrg: boolean;
   name: string;
   fullName: string;
   private: boolean;
@@ -41,8 +43,12 @@ export interface GitHubOrg {
   avatarUrl: string;
 }
 
-/** Scopes requested at sign-in: private repositories (incl. LFS locks), user profile, organizations. */
-export const SCOPES = ['repo', 'read:user', 'read:org'];
+/**
+ * Scopes requested at sign-in. Only `repo`: GitHub has no narrower scope for OAuth apps that
+ * gives access to private repositories and Git LFS locks. The user's public profile (name)
+ * needs no scope. Organizations are found without `read:org` (see listOrgs).
+ */
+export const SCOPES = ['repo'];
 
 export type GitHubErrorCode =
   | 'expired'
@@ -155,9 +161,19 @@ export class GitHubClient {
     return out;
   }
 
-  async listOrgs(token: string): Promise<GitHubOrg[]> {
-    const list = await this.api<{ login: string; avatar_url: string }[]>(token, '/user/orgs?per_page=100');
-    return list.map((o) => ({ login: o.login, avatarUrl: o.avatar_url }));
+  /**
+   * Organizations the user can create a vault in. Without the `read:org` scope GitHub only lists
+   * some memberships, so owners of repositories the user can push to are added as well.
+   */
+  async listOrgs(token: string, me?: string): Promise<GitHubOrg[]> {
+    const list = await this.api<{ login: string; avatar_url: string }[]>(token, '/user/orgs?per_page=100').catch(() => []);
+    const orgs = new Map(list.map((o) => [o.login, { login: o.login, avatarUrl: o.avatar_url }]));
+    if (me) {
+      for (const r of await this.listRepos(token).catch(() => [])) {
+        if (r.ownerIsOrg && r.owner !== me && r.canPush && !orgs.has(r.owner)) orgs.set(r.owner, { login: r.owner, avatarUrl: '' });
+      }
+    }
+    return [...orgs.values()].sort((a, b) => a.login.localeCompare(b.login));
   }
 
   /** Creates a private repository for the user (org = null) or in an organization. */
@@ -219,7 +235,7 @@ export class GitHubClient {
 interface RawRepo {
   name: string;
   full_name: string;
-  owner: { login: string };
+  owner: { login: string; type?: string };
   private: boolean;
   description: string | null;
   updated_at: string;
@@ -229,6 +245,7 @@ interface RawRepo {
 function mapRepo(r: RawRepo): GitHubRepo {
   return {
     owner: r.owner.login,
+    ownerIsOrg: r.owner.type === 'Organization',
     name: r.name,
     fullName: r.full_name,
     private: r.private,
