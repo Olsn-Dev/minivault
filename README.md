@@ -213,7 +213,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Interface: file list, buttons, automatic refresh
 - [x] History and revisions in the interface
 - [x] [Setup guide for teams](docs/setup.md)
-- [ ] Register the official OAuth app and publish the first release
+- [x] Register the official OAuth app and publish the first release
 - [ ] Testing with real users and SolidWorks on Windows
 
 Have an idea or found a bug? [Open an issue](https://github.com/Olsn-Dev/minivault/issues/new/choose).

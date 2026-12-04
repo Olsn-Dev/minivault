@@ -4,6 +4,10 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
+First release.
+
 ### Added
 - Brutalist interface: thick black borders, hard shadows, bold condensed headings. Fonts are bundled so the app works offline: Anton and Space Mono (SIL Open Font License).
 - Sign in with GitHub (device flow). The token is stored encrypted with the OS key store.

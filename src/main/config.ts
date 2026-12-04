@@ -5,7 +5,7 @@
  * Client ID of the MiniVault OAuth app on GitHub. It is public by design (device flow
  * needs no client secret). See docs/setup.md for how to register your own.
  */
-export const DEFAULT_CLIENT_ID = '';
+export const DEFAULT_CLIENT_ID = 'Ov23lieo0g3A101CEKND';
 
 export interface Endpoints {
   clientId: string;
