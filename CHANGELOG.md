@@ -4,6 +4,15 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
+### Fixed
+- **Updating an installed copy on Windows** closed MiniVault without installing the new version or starting it again. Now MiniVault starts the installer itself and quits only once it is running; the installer waits for MiniVault to quit, closes anything still holding its files, installs, and starts MiniVault again. If the installer cannot start, MiniVault stays open and says so.
+- Copies updating from **0.3.0 or 0.4.0** still have the old update code: install 0.4.1 once with the installer from the download page. Updates after that work from inside the app.
+
+### Changed
+- Every release now tests the whole in-app update on Windows x64 and ARM64: the installed app updates itself while running and must start again afterwards.
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
