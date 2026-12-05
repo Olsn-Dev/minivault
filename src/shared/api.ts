@@ -1,7 +1,8 @@
 // Types shared between the main process and the UI (the IPC contract).
 import type { Lang, MessageKey, Params } from '../i18n/index.ts';
 import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
-import type { CheckoutResult, GetLatestResult, HistoryEntry, VaultStatus } from '../core/vault.ts';
+import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, VaultStatus } from '../core/vault.ts';
+import type { StructureIndex } from '../core/structure.ts';
 import type { NoteBlock } from '../core/update.ts';
 
 export interface ErrorInfo {
@@ -98,6 +99,16 @@ export interface MiniVaultApi {
   history(path: string): Promise<Result<HistoryEntry[]>>;
   saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
   release(paths: string[], message: string): Promise<Result<{ path: string; revision: string }[]>>;
+  /** Saves the latest released revision of each file in a new folder, with manifest.csv. null = cancelled. */
+  exportRevisions(paths: string[]): Promise<Result<{ dir: string; count: number } | null>>;
+  /** Saves a CSV list of all files. null = cancelled. */
+  exportList(): Promise<Result<string | null>>;
+  /** Bill of materials of an assembly as CSV: indented, or one row per file with the total. null = cancelled. */
+  exportBom(root: string, summed: boolean): Promise<Result<string | null>>;
+  structure(): Promise<Result<StructureIndex>>;
+  /** The preview picture of a SolidWorks file as a data URL, at most `size` pixels wide. */
+  preview(path: string, size: number): Promise<Result<string | null>>;
+  activity(): Promise<Result<ActivityEntry[]>>;
   folders(): Promise<Result<{ all: string[]; selected: string[] | null }>>;
   setFolders(folders: string[] | null): Promise<Result<void>>;
   openFile(path: string): Promise<Result<void>>;
@@ -118,6 +129,6 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
-  'history', 'saveVersion', 'release', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
+  'history', 'saveVersion', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

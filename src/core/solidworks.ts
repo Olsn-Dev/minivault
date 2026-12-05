@@ -1,0 +1,154 @@
+// Reads what MiniVault needs from SolidWorks files, without SolidWorks: which files an
+// assembly or drawing uses (and how many of each), and the preview picture.
+//
+// SolidWorks 2015 and later store a file as a series of sections. Each section starts with
+// the bytes 14 00 06 00 08 00, followed by five 32-bit little-endian numbers (two that are not
+// used here, the compressed size, the uncompressed size and the length of the section name), the name, and
+// then the data compressed with raw deflate. One section holds an XML list of the referenced
+// files and components; another holds the preview as a PNG. Sections that do not unpack
+// cleanly are skipped. Older files (before 2015) use another format and give no result.
+
+import zlib from 'node:zlib';
+
+import { kindOf, type SwKind } from './structure.ts';
+
+export { kindOf, type SwKind };
+
+export interface SwReference {
+  /** File name as stored in the file, e.g. "Bolt.SLDPRT" (the folder is the author's own). */
+  name: string;
+  /** The full path as stored, e.g. "E:\\Project\\Bolt.SLDPRT". */
+  storedPath: string;
+  kind: SwKind;
+  /** Number of components that use it (assemblies only; suppressed ones are not counted). */
+  quantity: number;
+  /** Every component that uses it is excluded from the bill of materials. */
+  excludedFromBom: boolean;
+}
+
+export interface SwInfo {
+  /** False if the file could not be read (e.g. an older SolidWorks format). */
+  readable: boolean;
+  references: SwReference[];
+  /** The preview picture stored in the file, if any. */
+  preview?: Buffer;
+}
+
+const MARKER = Buffer.from([0x14, 0x00, 0x06, 0x00, 0x08, 0x00]);
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_END = Buffer.from('IEND');
+/** Sections larger than this are not unpacked (protects against broken or hostile files). */
+const MAX_SECTION = 256 * 1024 * 1024;
+
+/** Unpacks every section that can be unpacked. */
+export function sections(file: Buffer): Buffer[] {
+  const out: Buffer[] = [];
+  for (let m = file.indexOf(MARKER); m >= 0; m = file.indexOf(MARKER, m + 1)) {
+    if (m + 26 > file.length) break;
+    const compressed = file.readUInt32LE(m + 14);
+    const size = file.readUInt32LE(m + 18);
+    const nameLength = file.readUInt32LE(m + 22);
+    const start = m + 26 + nameLength;
+    if (nameLength > 1024 || compressed === 0 || size === 0 || size > MAX_SECTION || start + compressed > file.length) continue;
+    try {
+      const data = zlib.inflateRawSync(file.subarray(start, start + compressed), { maxOutputLength: size });
+      if (data.length === size) {
+        out.push(data);
+        m = start + compressed - 1;
+      }
+    } catch {
+      // Not a compressed section (SolidWorks has other record types with the same start).
+    }
+  }
+  return out;
+}
+
+function attrs(tag: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const m of tag.matchAll(/(\w+)="([^"]*)"/g)) out[m[1]] = decodeXml(m[2]);
+  return out;
+}
+
+function decodeXml(s: string): string {
+  return s.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (_, e: string) => {
+    const l = e.toLowerCase();
+    if (l === 'lt') return '<';
+    if (l === 'gt') return '>';
+    if (l === 'quot') return '"';
+    if (l === 'apos') return "'";
+    if (l === 'amp') return '&';
+    return String.fromCodePoint(l.startsWith('#x') ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10));
+  });
+}
+
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+/** Reads the reference list from the XML section. `self` = this file's own name, which the list includes. */
+export function parseReferenceXml(xml: string, self: string): SwReference[] {
+  const files = new Map<string, { path: string; kind: SwKind | null }>();
+  for (const m of xml.matchAll(/<swFile\b[^>]*>/g)) {
+    const a = attrs(m[0]);
+    if (!a.id || !a.swPath) continue;
+    const kind = a.swDocType === 'ASSEMBLY' ? 'assembly' : a.swDocType === 'PART' ? 'part' : a.swDocType === 'DRAWING' ? 'drawing' : kindOf(a.swPath);
+    files.set(a.id, { path: a.swPath, kind });
+  }
+  const modelFile = new Map<string, string>();
+  for (const m of xml.matchAll(/<swModel\b[^>]*>/g)) {
+    const a = attrs(m[0]);
+    if (a.id && a.swFileRef) modelFile.set(a.id, a.swFileRef);
+  }
+  const count = new Map<string, { quantity: number; inBom: number }>();
+  for (const m of xml.matchAll(/<swReference\b[^>]*>/g)) {
+    const a = attrs(m[0]);
+    if (a.swIsVirtualComponent === 'YES') continue;
+    const fileId = modelFile.get(a.swModelRef ?? '');
+    if (!fileId) continue;
+    const c = count.get(fileId) ?? { quantity: 0, inBom: 0 };
+    if (a.swSuppressed !== 'YES') {
+      c.quantity++;
+      if (a.swExcludeFromBOM !== 'YES') c.inBom++;
+    }
+    count.set(fileId, c);
+  }
+  const selfLower = self.toLowerCase();
+  const out: SwReference[] = [];
+  const seen = new Set<string>();
+  for (const [id, f] of files) {
+    const name = baseName(f.path);
+    if (!f.kind || name.toLowerCase() === selfLower || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const c = count.get(id);
+    out.push({ name, storedPath: f.path, kind: f.kind, quantity: c?.quantity ?? 0, excludedFromBom: Boolean(c && c.quantity > 0 && c.inBom === 0) });
+  }
+  return out;
+}
+
+function findPreview(data: Buffer[]): Buffer | undefined {
+  let best: Buffer | undefined;
+  for (const d of data) {
+    for (let i = d.indexOf(PNG_START); i >= 0; i = d.indexOf(PNG_START, i + 1)) {
+      const end = d.indexOf(PNG_END, i);
+      if (end < 0) break;
+      const png = d.subarray(i, end + 8);
+      if (!best || png.length > best.length) best = png;
+    }
+  }
+  return best ? Buffer.from(best) : undefined;
+}
+
+/** Reads references and the preview from the contents of a SolidWorks file named `name`. */
+export function readSolidWorks(file: Buffer, name: string): SwInfo {
+  const data = sections(file);
+  if (!data.length) return { readable: false, references: [] };
+  let references: SwReference[] = [];
+  for (const d of data) {
+    const text = d.toString('latin1');
+    const start = text.indexOf('<swSolidWorks');
+    if (start < 0) continue;
+    const end = text.indexOf('</swSolidWorks>', start);
+    const xml = Buffer.from(text.slice(start, end < 0 ? undefined : end + 15), 'latin1').toString('utf8');
+    references = parseReferenceXml(xml, baseName(name));
+    break;
+  }
+  return { readable: true, references, preview: findPreview(data) };
+}

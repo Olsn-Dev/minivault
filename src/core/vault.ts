@@ -17,6 +17,10 @@ import path from 'node:path';
 import os from 'node:os';
 import { git, GitError, looksLikeNetworkError, type GitContext, type RunResult } from './git.ts';
 import { t, type MessageKey, type Params } from '../i18n/index.ts';
+import type { ExportRow } from './export.ts';
+import { createHash } from 'node:crypto';
+import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
+import { buildStructure, type StructureIndex } from './structure.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
@@ -49,6 +53,8 @@ export interface FileEntry {
   pendingUpload: boolean;
   /** Latest released revision, e.g. "B". */
   revision?: string;
+  /** The file has been changed since its latest revision was released (work towards the next one). */
+  changedSinceRevision?: boolean;
 }
 
 export interface VaultStatus {
@@ -62,6 +68,8 @@ export interface VaultStatus {
 export interface Journal {
   /** Files to unlock once the upload has succeeded. */
   unlock: string[];
+  /** Revision tags to upload together with the commits (revisions of moved files). */
+  tags?: string[];
   startedAt: string;
 }
 
@@ -87,6 +95,27 @@ export interface HistoryEntry {
   date: string;
   message: string;
   revisions: string[];
+  /** Where the file was in this version (differs from today's path if it was moved). */
+  path: string;
+}
+
+/** One entry in the activity list: a check-in (or move, delete, new folder) or a released revision. */
+export interface ActivityEntry {
+  kind: 'commit' | 'release';
+  date: string;
+  author: string;
+  message: string;
+  /** Commits: the files and what happened to each. Releases: the one file. */
+  files: { path: string; change: 'added' | 'changed' | 'deleted' | 'moved'; from?: string }[];
+  revision?: string;
+  commit: string;
+}
+
+interface SwCacheEntry {
+  key: string;
+  readable: boolean;
+  references: SwReference[];
+  preview: boolean;
 }
 
 export class VaultError extends Error {
@@ -423,7 +452,7 @@ export class Vault {
 
   private async writeJournal(j: Journal | null): Promise<void> {
     const p = this.journalPath();
-    if (!j || j.unlock.length === 0) {
+    if (!j || (j.unlock.length === 0 && !j.tags?.length)) {
       await fsp.rm(p, { force: true });
       return;
     }
@@ -499,8 +528,41 @@ export class Vault {
     // Locked files that don't exist locally at all (e.g. a new file someone else locked).
     for (const l of locks) add(l.path, true, false);
 
+    await this.markChangedSinceRevision(files, revs);
     files.sort((a, b) => a.path.localeCompare(b.path));
     return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders() };
+  }
+
+  /** Content id (blob) of each path in `ref`, read in one call. */
+  private async blobs(ref: string, paths: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!paths.length) return out;
+    const r = await this.g(['ls-tree', '-z', ref, '--', ...paths], true);
+    for (const e of splitZ(r.stdout)) {
+      const m = e.match(/^\d+ blob ([0-9a-f]+)\t(.*)$/s);
+      if (m) out.set(m[2], m[1]);
+    }
+    return out;
+  }
+
+  /** Compares each released file with its latest revision, by content (so a move alone is no change). */
+  private async markChangedSinceRevision(files: FileEntry[], revs: Map<string, { letter: string; commit: string }[]>): Promise<void> {
+    const released = files.filter((f) => f.revision && f.tracked);
+    if (!released.length) return;
+    const now = await this.blobs(UPSTREAM_OR_HEAD(await this.hasUpstream()), released.map((f) => f.path));
+    const byCommit = new Map<string, FileEntry[]>();
+    for (const f of released) {
+      const commit = revs.get(f.path)!.find((r) => r.letter === f.revision)!.commit;
+      byCommit.set(commit, [...(byCommit.get(commit) ?? []), f]);
+    }
+    for (const [commit, list] of byCommit) {
+      const then = await this.blobs(commit, list.map((f) => f.path));
+      for (const f of list) {
+        // Not at this path in that version: the file was moved since; look it up where it was.
+        const old = then.get(f.path) ?? (await this.blobs(commit, [await this.pathAt(f.path, commit)])).values().next().value;
+        f.changedSinceRevision = (f.tracked && f.modified) || (Boolean(now.get(f.path)) && now.get(f.path) !== old);
+      }
+    }
   }
 
   // ----- Read-only -----
@@ -774,6 +836,16 @@ export class Vault {
     }
     if (!uploaded) return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailedRetries') };
 
+    // Revisions carried over from moved files. The locks are kept until they are uploaded too.
+    if (journal?.tags?.length) {
+      const r = await this.g(['push', '--atomic', REMOTE, ...journal.tags.map((t) => `refs/tags/${t}`)], true);
+      if (r.exitCode !== 0 && !/already exists/i.test(r.stderr)) {
+        return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailed', { details: r.stderr.trim() }) };
+      }
+      journal.tags = [];
+      await this.writeJournal(journal);
+    }
+
     // 2. Only now: unlock.
     if (journal) {
       const remaining: string[] = [];
@@ -937,12 +1009,26 @@ export class Vault {
       if (committed.length === 0) return { status: 'done' };
 
       const unlock = committed.filter((m) => lockByPath.get(m.from)?.owner === this.opts.me).map((m) => m.from);
+      const revs = await this.revisions();
+      const tags: string[] = [];
       await this.writeJournal({ unlock, startedAt: new Date().toISOString() });
       try {
         for (const m of committed) await this.g(['mv', '--', m.from, m.to]);
         const what = committed.length === 1 ? path.posix.basename(committed[0].from) : `${committed.length} files`;
         await this.g(['commit', '-m', `Move ${what} to ${dest || 'the top folder'}`, '--', ...committed.flatMap((m) => [m.from, m.to])]);
+        // Released revisions follow the file: the same letters, on the same versions, under the new path.
+        for (const m of committed) {
+          for (const r of revs.get(m.from) ?? []) {
+            const tag = revisionTag(m.to, r.letter);
+            if ((await this.g(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], true)).exitCode === 0) continue;
+            const { comment } = await this.revisionInfo(revisionTag(m.from, r.letter));
+            await this.g(['tag', '-a', tag, '-m', `Revision ${r.letter}: ${m.to}\n\n${comment}\n\n(Moved from ${m.from}.)`.trim(), r.commit]);
+            tags.push(tag);
+          }
+        }
+        if (tags.length) await this.writeJournal({ unlock, tags, startedAt: new Date().toISOString() });
       } catch (e) {
+        for (const t of tags) await this.g(['tag', '-d', t], true);
         await this.writeJournal(null);
         throw e;
       }
@@ -1009,44 +1095,58 @@ export class Vault {
 
   history(p: string): Promise<HistoryEntry[]> {
     return this.serial(async () => {
-      const r = await this.g(['log', UPSTREAM_OR_HEAD(await this.hasUpstream()), '--follow', '--format=%H%x1f%an%x1f%aI%x1f%B%x1e', '--', p]);
       const revs = (await this.revisions()).get(p) ?? [];
-      return r.stdout
-        .split('\x1e')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((rec) => {
-          const [commit, author, date, msg] = rec.split('\x1f');
-          return {
-            commit,
-            author,
-            date,
-            message: msg.trim(),
-            revisions: revs.filter((x) => x.commit === commit).map((x) => x.letter),
-          };
-        });
+      return (await this.log(p)).map((e) => ({ ...e, revisions: revs.filter((x) => x.commit === e.commit).map((x) => x.letter) }));
     });
+  }
+
+  /** Every version of a file, newest first, following it through moves. */
+  private async log(p: string): Promise<Omit<HistoryEntry, 'revisions'>[]> {
+    const r = await this.g([
+      '-c', 'core.quotepath=off', 'log', UPSTREAM_OR_HEAD(await this.hasUpstream()), '--follow', '--name-only',
+      '--format=%x1e%H%x1f%an%x1f%aI%x1f%B%x1d', '--', p,
+    ]);
+    return r.stdout
+      .split('\x1e')
+      .filter((rec) => rec.includes('\x1d'))
+      .map((rec) => {
+        const [head, names] = rec.split('\x1d');
+        const [commit, author, date, msg] = head.split('\x1f');
+        return { commit, author, date, message: msg.trim(), path: names.trim().split('\n').pop() || p };
+      });
+  }
+
+  /** Where file `p` was in `commit` (it may have been moved since). */
+  private async pathAt(p: string, commit: string): Promise<string> {
+    if ((await this.g(['cat-file', '-e', `${commit}:${p}`], true)).exitCode === 0) return p;
+    return (await this.log(p)).find((e) => e.commit === commit)?.path ?? p;
+  }
+
+  /** Writes the real content (not the LFS pointer) of `p` in `commit` to `destFile`. */
+  private async extract(p: string, commit: string, destFile: string, overwrite = false): Promise<void> {
+    const from = await this.pathAt(p, commit);
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'minivault-'));
+    try {
+      // .gitattributes must exist in the temporary work tree first, otherwise the LFS
+      // filter does not run and you only get the pointer file.
+      const env = { GIT_INDEX_FILE: path.join(tmp, '.index') };
+      await git(['--work-tree', tmp, 'checkout', commit, '--', '.gitattributes'], this.dir, this.opts, { env, allowFail: true });
+      await git(['--work-tree', tmp, 'checkout', commit, '--', from], this.dir, this.opts, { env });
+      await fsp.mkdir(path.dirname(destFile), { recursive: true });
+      await fsp.copyFile(path.join(tmp, from), destFile, overwrite ? 0 : fs.constants.COPYFILE_EXCL);
+      const st = await fsp.stat(destFile);
+      await fsp.chmod(destFile, st.mode | 0o200);
+    } finally {
+      await rmrf(tmp);
+    }
   }
 
   /** Saves an older version of the file as a copy (never overwrites). */
   saveVersion(p: string, commit: string, destFile: string): Promise<string> {
     return this.serial(async () => {
       if (await exists(destFile)) throw new VaultError('err.fileExists', { path: destFile });
-      const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'minivault-'));
-      try {
-        // .gitattributes must exist in the temporary work tree first, otherwise the LFS
-        // filter does not run and you only get the pointer file.
-        const env = { GIT_INDEX_FILE: path.join(tmp, '.index') };
-        await git(['--work-tree', tmp, 'checkout', commit, '--', '.gitattributes'], this.dir, this.opts, { env, allowFail: true });
-        await git(['--work-tree', tmp, 'checkout', commit, '--', p], this.dir, this.opts, { env });
-        await fsp.mkdir(path.dirname(destFile), { recursive: true });
-        await fsp.copyFile(path.join(tmp, p), destFile, fs.constants.COPYFILE_EXCL);
-        const st = await fsp.stat(destFile);
-        await fsp.chmod(destFile, st.mode | 0o200);
-        return destFile;
-      } finally {
-        await rmrf(tmp);
-      }
+      await this.extract(p, commit, destFile);
+      return destFile;
     });
   }
 
@@ -1056,8 +1156,7 @@ export class Vault {
       const lock = (await this.locks()).find((l) => l.path === p);
       if (!lock || lock.owner !== this.opts.me) throw new VaultError('err.checkOutFirst');
       const backupDir = await this.backup([p]);
-      await this.g(['checkout', commit, '--', p]);
-      await this.g(['reset', '-q', '--', p]); // keep as a working-folder change, not staged
+      await this.extract(p, commit, path.join(this.dir, p), true);
       return { backupDir };
     });
   }
@@ -1084,6 +1183,13 @@ export class Vault {
         if (existing.some((x) => x.commit === commit)) {
           throw new VaultError('err.alreadyReleased', { path: p, revision: existing.find((x) => x.commit === commit)!.letter });
         }
+        // Same content as the latest revision (e.g. the file was only moved since): nothing new to release.
+        if (existing.length) {
+          const last = existing.reduce((a, b) => (revIndex(b.letter) > revIndex(a.letter) ? b : a));
+          const now = (await this.g(['rev-parse', `${UPSTREAM}:${p}`], true)).stdout.trim();
+          const then = (await this.g(['rev-parse', `${last.commit}:${await this.pathAt(p, last.commit)}`], true)).stdout.trim();
+          if (now && now === then) throw new VaultError('err.alreadyReleased', { path: p, revision: last.letter });
+        }
         const letter = nextRevision(existing.map((x) => x.letter));
         tags.push({ path: p, revision: letter, tag: revisionTag(p, letter), commit });
       }
@@ -1097,6 +1203,197 @@ export class Vault {
         throw new VaultError('err.releaseFailed', { details: r.stderr.trim() });
       }
       return tags.map(({ path, revision }) => ({ path, revision }));
+    });
+  }
+
+  /** Who released a revision, when, and with what comment (the tag message without its title). */
+  private async revisionInfo(tag: string): Promise<{ at: string; by: string; comment: string }> {
+    const r = await this.g(['for-each-ref', '--format=%(taggerdate:iso-strict)%00%(taggername)%00%(contents)', `refs/tags/${tag}`]);
+    const [at = '', by = '', contents = ''] = r.stdout.replace(/\n$/, '').split('\0');
+    return { at, by, comment: contents.split('\n\n').slice(1).join('\n\n').trim() };
+  }
+
+  /**
+   * Saves the latest released revision of each file into `destDir`, in the same folders as in
+   * the vault (so references between SolidWorks files keep working), for a supplier or a
+   * request for quotation. Every file must have a released revision.
+   */
+  exportRevisions(paths: string[], destDir: string): Promise<ExportRow[]> {
+    return this.serial(async () => {
+      if ((await exists(destDir)) && (await fsp.readdir(destDir)).length > 0) throw new VaultError('err.folderNotEmpty', { dir: destDir });
+      const revs = await this.revisions();
+      const plan = paths.map((p) => {
+        const list = revs.get(p);
+        if (!list?.length) throw new VaultError('err.notReleased', { path: p });
+        const letter = latestLetter(list.map((r) => r.letter));
+        return { p, letter, commit: list.find((r) => r.letter === letter)!.commit };
+      });
+      const rows: ExportRow[] = [];
+      for (const { p, letter, commit } of plan) {
+        await this.extract(p, commit, path.join(destDir, ...p.split('/')));
+        const info = await this.revisionInfo(revisionTag(p, letter));
+        rows.push({ path: p, revision: letter, releasedAt: info.at, releasedBy: info.by, comment: info.comment, commit });
+      }
+      return rows;
+    });
+  }
+
+  // ----- SolidWorks structure and previews -----
+
+  private swCache: Record<string, SwCacheEntry> | null = null;
+
+  private swCachePath(): string {
+    return path.join(this.dir, '.git', 'minivault', 'solidworks.json');
+  }
+
+  private previewPath(p: string, key: string): string {
+    const h = createHash('sha1').update(`${p}\0${key}`).digest('hex');
+    return path.join(this.dir, '.git', 'minivault', 'previews', `${h}.png`);
+  }
+
+  /** Reads a SolidWorks file in the working folder, or takes the result from the cache if it is unchanged. */
+  private async readSw(p: string): Promise<SwCacheEntry | null> {
+    const abs = path.join(this.dir, p);
+    let st: fs.Stats;
+    try {
+      st = await fsp.stat(abs);
+    } catch {
+      return null;
+    }
+    const key = `${st.size}:${Math.round(st.mtimeMs)}`;
+    if (!this.swCache) {
+      try {
+        this.swCache = JSON.parse(await fsp.readFile(this.swCachePath(), 'utf8')) as Record<string, SwCacheEntry>;
+      } catch {
+        this.swCache = {};
+      }
+    }
+    const hit = this.swCache[p];
+    if (hit?.key === key) return hit;
+    let info: ReturnType<typeof readSolidWorks>;
+    try {
+      info = readSolidWorks(await fsp.readFile(abs), p);
+    } catch {
+      info = { readable: false, references: [] };
+    }
+    if (info.preview) {
+      const pp = this.previewPath(p, key);
+      await fsp.mkdir(path.dirname(pp), { recursive: true });
+      await fsp.writeFile(pp, info.preview);
+    }
+    if (hit && hit.preview) await fsp.rm(this.previewPath(p, hit.key), { force: true });
+    const entry = { key, readable: info.readable, references: info.references, preview: Boolean(info.preview) };
+    this.swCache[p] = entry;
+    return entry;
+  }
+
+  private async saveSwCache(existing: Set<string>): Promise<void> {
+    if (!this.swCache) return;
+    for (const p of Object.keys(this.swCache)) {
+      if (existing.has(p)) continue;
+      if (this.swCache[p].preview) await fsp.rm(this.previewPath(p, this.swCache[p].key), { force: true });
+      delete this.swCache[p];
+    }
+    const f = this.swCachePath();
+    await fsp.mkdir(path.dirname(f), { recursive: true });
+    await fsp.writeFile(`${f}.tmp`, JSON.stringify(this.swCache));
+    await fsp.rename(`${f}.tmp`, f);
+  }
+
+  /**
+   * The product structure of all SolidWorks files in the vault: what each assembly and drawing
+   * uses, what each file is used in, and drawings whose models changed after they were released.
+   * Files that are not downloaded cannot be read and are marked as such.
+   */
+  structure(): Promise<StructureIndex> {
+    return this.serial(async () => {
+      const ls = splitZ((await this.g(['ls-files', '-z', '-t'])).stdout).map((e) => ({ tag: e[0], path: e.slice(2) }));
+      const { untracked } = await this.dirtyFiles();
+      const all = [...ls.map((e) => ({ path: e.path, local: e.tag !== 'S' })), ...[...untracked].map((p) => ({ path: p, local: true }))];
+      const sw = all.filter((f) => kindOf(f.path));
+      const input = [];
+      for (const f of sw) {
+        const read = f.local ? await this.readSw(f.path) : null;
+        input.push({ path: f.path, read: read ?? undefined });
+      }
+      await this.saveSwCache(new Set(sw.map((f) => f.path)));
+      const index = buildStructure(input);
+
+      // Drawings released before their model changed.
+      const revs = await this.revisions();
+      const ref = UPSTREAM_OR_HEAD(await this.hasUpstream());
+      for (const node of Object.values(index.nodes)) {
+        if (node.kind !== 'drawing') continue;
+        const list = revs.get(node.path);
+        if (!list?.length) continue;
+        const letter = latestLetter(list.map((r) => r.letter));
+        const commit = list.find((r) => r.letter === letter)!.commit;
+        const models = node.children.map((c) => c.path).filter((p): p is string => Boolean(p));
+        if (!models.length) continue;
+        const now = await this.blobs(ref, models);
+        const changed: string[] = [];
+        for (const m of models) {
+          const then = (await this.blobs(commit, [await this.pathAt(m, commit)])).values().next().value;
+          if (now.get(m) && now.get(m) !== then) changed.push(m);
+        }
+        if (changed.length) index.staleDrawings[node.path] = changed;
+      }
+      return index;
+    });
+  }
+
+  /** The preview picture stored in a SolidWorks file (PNG), or null. */
+  async preview(p: string): Promise<Buffer | null> {
+    if (!kindOf(p)) return null;
+    const e = await this.readSw(p);
+    if (!e?.preview) return null;
+    try {
+      return await fsp.readFile(this.previewPath(p, e.key));
+    } catch {
+      return null;
+    }
+  }
+
+  /** What the team has done lately: check-ins, moves, deletions and released revisions, newest first. */
+  activity(limit = 60): Promise<ActivityEntry[]> {
+    return this.serial(async () => {
+      const ref = UPSTREAM_OR_HEAD(await this.hasUpstream());
+      const r = await this.g([
+        '-c', 'core.quotepath=off', 'log', ref, `-n${limit}`, '--name-status', '-M', '--format=%x1e%H%x1f%an%x1f%aI%x1f%B%x1d',
+      ], true);
+      const out: ActivityEntry[] = [];
+      for (const rec of r.stdout.split('\x1e')) {
+        if (!rec.includes('\x1d')) continue;
+        const [head, body] = rec.split('\x1d');
+        const [commit, author, date, message] = head.split('\x1f');
+        const files: ActivityEntry['files'] = [];
+        for (const line of body.split('\n')) {
+          const parts = line.split('\t');
+          if (parts.length < 2) continue;
+          const code = parts[0][0];
+          const p = parts[parts.length - 1];
+          if (p === '.gitattributes' || p === '.gitignore') continue;
+          if (code === 'R') files.push({ path: p, change: 'moved', from: parts[1] });
+          else files.push({ path: p, change: code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'changed' });
+        }
+        if (!files.length) continue;
+        out.push({ kind: 'commit', date, author, message: message.trim(), files, commit });
+      }
+      const tags = await this.g(['for-each-ref', '--sort=-taggerdate', `--count=${limit}`,
+        '--format=%(refname)%00%(taggerdate:iso-strict)%00%(taggername)%00%(*objectname)%00%(contents)%1e', 'refs/tags/rev/'], true);
+      for (const rec of tags.stdout.split('\x1e')) {
+        const [refname, date, author, commit, contents = ''] = rec.replace(/^\n/, '').split('\0');
+        const parsed = refname ? parseRevisionTag(refname) : null;
+        if (!parsed || !date) continue;
+        // Revisions copied when a file was moved are not new releases.
+        if (/\(Moved from .*\.\)\s*$/.test(contents)) continue;
+        out.push({
+          kind: 'release', date, author, revision: parsed.letter, commit,
+          message: contents.split('\n\n').slice(1).join('\n\n').trim(),
+          files: [{ path: parsed.path, change: 'changed' }],
+        });
+      }
+      return out.sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, limit);
     });
   }
 

@@ -1,5 +1,5 @@
 // Electron main process: owns the GitHub session and the open vault, and answers the UI over IPC.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, GitError } from '../core/git.ts';
@@ -12,6 +12,8 @@ import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadToken, saveToken } from './token-store.ts';
 import { checkUpdate, installUpdate, updateProgress } from './updater.ts';
 import { UpdateError } from '../core/update.ts';
+import { csvSeparator, toCsv } from '../core/export.ts';
+import { billOfMaterials, totals } from '../core/structure.ts';
 
 // Point dugite at the bundled Git folder. In the packaged app it lives in resources/git.
 process.env.LOCAL_GIT_DIRECTORY = app.isPackaged
@@ -86,6 +88,8 @@ let token: string | null = null;
 let user: GitHubUser | null = null;
 let pendingSignIn: { code: DeviceCode; abort: AbortController } | null = null;
 let vault: Vault | null = null;
+/** Files I have checked out, from the latest status (for the reminder when the window closes). */
+let myCheckouts = 0;
 let vaultRef: VaultRef | null = null;
 const displayNames = new Map<string, string>();
 
@@ -265,7 +269,9 @@ const api: MiniVaultApi = {
     wrap(async () => {
       const ref = settings.vaults.find((v) => v.dir === dir);
       if (!ref) throw new VaultError('err.notAVault', { dir });
-      vault = await Vault.open(dir, vaultOptions(ref.owner, ref.repo));
+      // Already open (e.g. the window was reloaded): keep it. Opening it again would rewrite the
+      // Git settings while the earlier window's last refresh may still be running.
+      if (vault?.dir !== dir) vault = await Vault.open(dir, vaultOptions(ref.owner, ref.repo));
       vaultRef = ref;
       rememberVault(ref);
       return ref;
@@ -292,6 +298,7 @@ const api: MiniVaultApi = {
           .filter((o) => !displayNames.has(o))
           .map(async (o) => displayNames.set(o, await github.getDisplayName(requireToken(), o))),
       );
+      myCheckouts = s.files.filter((f) => f.lockState === 'locked-by-me').length;
       return { ...s, names: Object.fromEntries(owners.map((o) => [o, displayNames.get(o) ?? o])), checkedAt: new Date().toISOString() };
     }),
   getLatest: (overwrite) => wrap(() => requireVault().getLatest({ overwrite })),
@@ -337,6 +344,81 @@ const api: MiniVaultApi = {
       return target;
     }),
   release: (paths, message) => wrap(() => requireVault().release(paths, message)),
+  exportRevisions: (paths) =>
+    wrap(async () => {
+      const v = requireVault();
+      const [parent] = await openDialog({ properties: ['openDirectory', 'createDirectory'], defaultPath: app.getPath('documents') });
+      if (!parent) return null;
+      const stem = path.join(parent, `${path.basename(v.dir)} export ${new Date().toISOString().slice(0, 10)}`);
+      let dir = stem;
+      for (let n = 2; fs.existsSync(dir); n++) dir = `${stem} (${n})`;
+      // Never inside the vault folder: the copies would show up as new files.
+      if (path.resolve(dir).startsWith(path.resolve(v.dir) + path.sep)) throw new VaultError('err.copyInsideVault');
+      const rows = await v.exportRevisions(paths, dir);
+      const csv = toCsv(
+        ['File', 'Revision', 'Released', 'Released by', 'Comment', 'Commit'],
+        rows.map((r) => [r.path, r.revision, r.releasedAt, r.releasedBy, r.comment, r.commit]),
+        csvSeparator(app.getSystemLocale()),
+      );
+      fs.writeFileSync(path.join(dir, 'manifest.csv'), csv);
+      await outside('show export', () => shell.openPath(dir));
+      return { dir, count: rows.length };
+    }),
+  structure: () => wrap(() => requireVault().structure()),
+  preview: (p, size) =>
+    wrap(async () => {
+      const png = await requireVault().preview(p);
+      if (!png) return null;
+      const img = nativeImage.createFromBuffer(png);
+      if (img.isEmpty()) return null;
+      const width = Math.min(size, img.getSize().width);
+      return (width < img.getSize().width ? img.resize({ width, quality: 'good' }) : img).toDataURL();
+    }),
+  activity: () => wrap(() => requireVault().activity()),
+  exportBom: (root, summed) =>
+    wrap(async () => {
+      const v = requireVault();
+      const name = path.posix.basename(root).replace(/\.[^.]+$/, '');
+      const target = await saveDialog({
+        defaultPath: path.join(app.getPath('documents'), `${name} BOM ${new Date().toISOString().slice(0, 10)}.csv`),
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (!target) return null;
+      const [index, s] = [await v.structure(), await v.status({ remote: false })];
+      const byPath = new Map(s.files.map((f) => [f.path, f]));
+      const rev = (p: string | null) => (p ? byPath.get(p)?.revision ?? '' : '');
+      const kind = (k: string) => (k === 'assembly' ? 'Assembly' : 'Part');
+      const rows = billOfMaterials(index, root);
+      const sep = csvSeparator(app.getSystemLocale());
+      const csv = summed
+        ? toCsv(['File', 'Type', 'Total quantity', 'Revision', 'In vault'],
+          totals(rows).map((r) => [r.path ?? r.name, kind(r.kind), String(r.total), rev(r.path), r.path ? 'Yes' : 'No']), sep)
+        : toCsv(['Level', 'File', 'Type', 'Quantity', 'Total quantity', 'Revision', 'In vault'],
+          rows.map((r) => [String(r.level), r.path ?? r.name, kind(r.kind), String(r.quantity), String(r.total), rev(r.path), r.path ? 'Yes' : 'No']), sep);
+      fs.writeFileSync(target, csv);
+      return target;
+    }),
+  exportList: () =>
+    wrap(async () => {
+      const v = requireVault();
+      const target = await saveDialog({
+        defaultPath: path.join(app.getPath('documents'), `${path.basename(v.dir)} files ${new Date().toISOString().slice(0, 10)}.csv`),
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (!target) return null;
+      const s = await v.status({ fetch: false });
+      const rows = s.files
+        .filter((f) => path.posix.basename(f.path) !== '.keep')
+        .map((f) => [
+          f.path,
+          f.revision ?? '',
+          !f.revision ? 'In work' : f.changedSinceRevision ? `Changed since ${f.revision}` : 'Released',
+          f.lock ? displayNames.get(f.lock.owner) ?? f.lock.owner : '',
+          f.lock?.lockedAt ?? '',
+        ]);
+      fs.writeFileSync(target, toCsv(['File', 'Revision', 'Status', 'Checked out by', 'Checked out at'], rows, csvSeparator(app.getSystemLocale())));
+      return target;
+    }),
   folders: () =>
     wrap(async () => {
       const v = requireVault();
@@ -401,6 +483,20 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // Closing with files still checked out: remind, since nobody else can change them meanwhile.
+  win.on('close', (e) => {
+    if (!vault || myCheckouts === 0 || automation || updateProgress().phase === 'installing') return;
+    const lang = settings.language;
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'question',
+      buttons: [t(lang, 'close.quit'), t(lang, 'common.cancel')],
+      defaultId: 1,
+      cancelId: 1,
+      message: t(lang, 'close.title', { count: myCheckouts }),
+      detail: t(lang, 'close.detail'),
+    });
+    if (choice === 1) e.preventDefault();
+  });
 }
 
 if (!process.argv.includes('--selftest')) {

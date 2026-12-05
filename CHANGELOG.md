@@ -4,6 +4,30 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-05
+
+### Added
+- The file list shows whether a file is **Released** or **Changed since** its latest revision.
+- Checking out a released file asks first, and explains that the released revision stays as it is.
+- **Export…**: save the released revisions of the selected files in a new folder, in the same folders as in the vault, with a `manifest.csv` (revision, date, who released it and the comment). Or save a CSV list of all files with revision, status and who has each file checked out. The CSV uses the separator Excel expects on your computer.
+
+- **Structure** tab: every top assembly as a tree of sub-assemblies, parts and drawings, read straight from the SolidWorks files (2015 and later) without SolidWorks. Shows quantities (×4), where each file is used, references to files that are not in the vault, and buttons to open, select or list everything in an assembly.
+- Preview pictures from the SolidWorks files in the file list and the structure. Click one to see it large.
+- Checking out an assembly opens a list of its parts and sub-assemblies to check out too. Nothing is ticked by default, so parts are never locked without you choosing them.
+- Checking in an assembly offers the changed files it uses. Releasing an assembly offers the files it uses, and their drawings, that changed since their last revision or were never released. Selected files that are already released and unchanged are skipped instead of stopping the release.
+- Drawings show **Model changed since release** when a part or assembly on the drawing changed after the drawing's latest revision.
+- Bill of materials as CSV from **Export…** or the Structure tab: indented per level, or summed per file across the whole assembly.
+- **My check-outs** filter in the toolbar. Quitting MiniVault while you have files checked out asks first.
+- **Notify me** next to a file someone else has checked out: you get a system notification when it becomes available.
+- **Activity** tab: check-ins, releases, new, moved and deleted files, newest first and grouped by day. New events since you last looked are marked.
+- Moving files that are used in an assembly warns that the assembly must be opened and saved afterwards.
+
+### Fixed
+- Reloading the window while MiniVault was busy could send you back to the vault picker.
+- Moving a released file lost its revisions, and its next revision started again at A. Revisions now follow the file.
+- Saving an older version of a moved file, from before the move, failed.
+- A file that was only moved could be released again as a new revision without any change.
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

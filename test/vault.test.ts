@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
+import { PNG, swFile } from './sw-fixture.ts';
 import { git } from '../src/core/git.ts';
 import { Vault, VaultError, cleanFolder, nextRevision, revisionTag } from '../src/core/vault.ts';
 import type { MessageKey } from '../src/i18n/index.ts';
@@ -393,6 +394,12 @@ test('moving files: needs a check-out, uploads at once and releases the lock', a
   await bertil.getLatest();
   assert.deepEqual(await read(bertil, dst), content);
   assert.equal((await bertil.history(dst)).length >= 2, true, 'history follows the move');
+  // Older versions from before the move can still be saved.
+  const firstVersion = (await bertil.history(dst)).at(-1)!;
+  assert.equal(firstVersion.path, src);
+  const copy = path.join(root, 'export', 'mover_v1.sldprt');
+  await bertil.saveVersion(dst, firstVersion.commit, copy);
+  assert.deepEqual(await fsp.readFile(copy), content);
 
   // New files that are not checked in yet are just moved on disk.
   await fsp.writeFile(file(anna, 'loose.txt'), 'hi');
@@ -432,4 +439,91 @@ test('two users add a new file with the same name: the second is stopped without
   const r = await bertil.checkin([name], 'Bertil new');
   assert.equal(r.status, 'pending');
   assert.deepEqual(await read(bertil, name), b, "Bertil's file must still exist");
+});
+
+test('released revisions follow a file when it is moved', async () => {
+  const dst = `Parts/Rear/${path.posix.basename(P)}`;
+  await anna.getLatest();
+  await anna.checkout([P]);
+  assert.equal((await anna.moveFiles([P], 'Parts/Rear')).status, 'done');
+  assert.equal(await anna.readJournal(), null);
+  assert.equal((await stateOf(anna, dst)).revision, 'B');
+
+  const cecilia = await Vault.clone(bare, path.join(root, 'cecilia-rev'), opts('cecilia'));
+  assert.equal((await stateOf(cecilia, dst)).revision, 'B');
+  assert.equal((await stateOf(cecilia, dst)).changedSinceRevision, false, 'a move alone is no change');
+  const h = await cecilia.history(dst);
+  assert.deepEqual(h.find((e) => e.revisions.includes('A'))?.path, P);
+  // Only moved, same content: no new revision.
+  await rejectsWith(cecilia.release([dst], 'Again'), 'err.alreadyReleased');
+
+  await cecilia.checkout([dst]);
+  await fsp.writeFile(file(cecilia, dst), randomBytes(1234));
+  await cecilia.checkin([dst], 'Changed after the move');
+  assert.equal((await stateOf(cecilia, dst)).changedSinceRevision, true);
+  assert.equal((await cecilia.release([dst], 'Rev C'))[0].revision, 'C');
+
+  // Export package: the released revision of each file, in its folders, never the work in progress.
+  const released = await read(cecilia, dst);
+  await cecilia.checkout([dst]);
+  await fsp.writeFile(file(cecilia, dst), randomBytes(99));
+  await cecilia.checkin([dst], 'Work towards D');
+  const out = path.join(root, 'rfq');
+  const rows = await cecilia.exportRevisions([dst, R], out);
+  assert.deepEqual(rows.map((r) => [r.path, r.revision]), [[dst, 'C'], [R, 'A']]);
+  assert.equal(rows[0].comment, 'Rev C');
+  assert.equal(rows[1].comment, 'To manufacturing');
+  assert.deepEqual(await fsp.readFile(path.join(out, ...dst.split('/'))), released);
+  assert.equal((await fsp.stat(path.join(out, ...R.split('/')))).size > 1000, true, 'real content, not the LFS pointer');
+  await rejectsWith(cecilia.exportRevisions([dst], out), 'err.folderNotEmpty');
+  await rejectsWith(cecilia.exportRevisions(['Parts/new.sldprt'], path.join(root, 'rfq2')), 'err.notReleased');
+});
+
+test('structure from SolidWorks files, previews, drawings out of date and the activity list', async () => {
+  const put = (p: string, data: Buffer) => fsp.mkdir(path.dirname(file(anna, p)), { recursive: true }).then(() => fsp.writeFile(file(anna, p), data));
+  await put('Str/Top.sldasm', swFile('Top.sldasm', 'ASSEMBLY', [{ file: 'Sub.SLDASM', type: 'ASSEMBLY', count: 1 }, { file: 'Pin.SLDPRT', type: 'PART', count: 2 }]));
+  await put('Str/Sub/Sub.sldasm', swFile('Sub.sldasm', 'ASSEMBLY', [{ file: 'Pin.SLDPRT', type: 'PART', count: 3 }, { file: 'Lost.SLDPRT', type: 'PART', count: 1 }]));
+  await put('Str/Pin.sldprt', swFile('Pin.sldprt', 'PART', [], PNG));
+  await put('Str/Pin.slddrw', swFile('Pin.slddrw', 'DRAWING', [{ file: 'Pin.SLDPRT', type: 'PART' }]));
+  const all = ['Str/Top.sldasm', 'Str/Sub/Sub.sldasm', 'Str/Pin.sldprt', 'Str/Pin.slddrw'];
+  assert.equal((await anna.checkin(all, 'Pin assembly')).status, 'done');
+  await anna.release(['Str/Pin.slddrw'], 'Drawing for the workshop');
+
+  const s = await anna.structure();
+  assert.ok(s.roots.includes('Str/Top.sldasm'));
+  assert.ok(!s.roots.includes('Str/Sub/Sub.sldasm'));
+  assert.deepEqual(s.nodes['Str/Top.sldasm'].children.map((c) => [c.path, c.quantity]), [['Str/Sub/Sub.sldasm', 1], ['Str/Pin.sldprt', 2]]);
+  assert.equal(s.nodes['Str/Sub/Sub.sldasm'].children[1].path, null, 'Lost.SLDPRT is not in the vault');
+  assert.deepEqual(s.usedIn['Str/Pin.sldprt'].sort(), ['Str/Sub/Sub.sldasm', 'Str/Top.sldasm']);
+  assert.deepEqual(s.drawings['Str/Pin.sldprt'], ['Str/Pin.slddrw']);
+  assert.deepEqual(s.staleDrawings, {});
+  assert.equal(s.nodes[P.replace('Parts/', 'Parts/Rear/')]?.state ?? 'unreadable', 'unreadable', 'random bytes are not a SolidWorks file');
+  assert.deepEqual(await anna.preview('Str/Pin.sldprt'), PNG);
+  assert.equal(await anna.preview('Str/Top.sldasm'), null);
+
+  // Cecilia has not downloaded the folder: she still sees the files, marked as not read.
+  const cecilia = await Vault.clone(bare, path.join(root, 'cecilia-str'), opts('cecilia'), ['Parts']);
+  assert.equal((await cecilia.structure()).nodes['Str/Top.sldasm'].state, 'notDownloaded');
+  await cecilia.setFolders(null);
+  assert.equal((await cecilia.structure()).nodes['Str/Top.sldasm'].state, 'ok');
+
+  // The part changes after the drawing was released: the drawing is out of date.
+  await anna.checkout(['Str/Pin.sldprt']);
+  await put('Str/Pin.sldprt', swFile('Pin.sldprt', 'PART', [], Buffer.concat([PNG, Buffer.from('v2')])));
+  await anna.checkin(['Str/Pin.sldprt'], 'Longer pin');
+  assert.deepEqual((await anna.structure()).staleDrawings, { 'Str/Pin.slddrw': ['Str/Pin.sldprt'] });
+
+  const act = await cecilia.activity();
+  await cecilia.getLatest();
+  const act2 = await cecilia.activity();
+  assert.ok(act2.length >= act.length);
+  assert.equal(act2[0].kind, 'commit');
+  assert.equal(act2[0].message, 'Longer pin');
+  assert.deepEqual(act2[0].files, [{ path: 'Str/Pin.sldprt', change: 'changed' }]);
+  const rel = act2.find((e) => e.kind === 'release' && e.files[0].path === 'Str/Pin.slddrw');
+  assert.equal(rel?.revision, 'A');
+  assert.equal(rel?.message, 'Drawing for the workshop');
+  assert.ok(act2.some((e) => e.files.some((f) => f.change === 'moved')), 'moves are listed');
+  const rear = act2.filter((e) => e.kind === 'release' && e.files[0].path.startsWith('Parts/Rear/')).map((e) => e.revision);
+  assert.deepEqual(rear, ['C'], 'revisions A and B copied by the move are not new releases');
 });

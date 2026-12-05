@@ -146,6 +146,24 @@ you save changes to them by mistake.
 
 ---
 
+## 5. Protect released revisions (recommended)
+
+Each released revision is a Git tag named `rev/<file>/<letter>`. By default, anyone with write
+access could change or delete such a tag with Git outside MiniVault. A GitHub *tag ruleset*
+stops that on the server:
+
+1. In the repository, open **Settings → Rules → Rulesets → New ruleset → New tag ruleset**.
+2. Name it, for example, *Released revisions*, and set **Enforcement status** to **Active**.
+3. Under **Target tags**, choose **Add target → Include by pattern** and type `rev/**`.
+4. Tick **Restrict updates** and **Restrict deletions**. Leave the bypass list empty.
+5. Optional: tick **Restrict creations** and add the people who may release revisions to the
+   bypass list. Note that moving a released file also creates tags (the revisions follow the
+   file), so then only those people can move released files.
+
+Rulesets work in private repositories on GitHub Pro, Team and Enterprise (GitHub Free only has
+them for public repositories). Students and teachers can get GitHub Pro for free through GitHub
+Education.
+
 ## Troubleshooting
 
 | Problem | What to do |

@@ -1,5 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FileEntry, HistoryEntry } from '../core/vault.ts';
+import type { ActivityEntry, FileEntry, HistoryEntry } from '../core/vault.ts';
+import { descendants, type StructureIndex } from '../core/structure.ts';
+import { ActivityTab } from './Activity.tsx';
+import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
 import type { ErrorInfo, Result, StatusView, VaultRef } from '../shared/api.ts';
 import { mv } from './api.ts';
@@ -26,15 +29,19 @@ function allDirs(files: FileEntry[]): string[] {
 }
 
 type Dialog =
-  | { kind: 'checkin'; paths: string[] }
+  | { kind: 'checkin'; paths: string[]; extra: string[] }
   | { kind: 'overwrite'; files: string[]; retry: (overwrite: string[]) => Promise<void> }
   | { kind: 'inUse'; files: string[] }
   | { kind: 'undoModified'; paths: string[]; modified: string[] }
   | { kind: 'forceUnlock'; file: FileEntry }
-  | { kind: 'release'; paths: string[] }
+  | { kind: 'release'; paths: string[]; extra: string[]; skip: string[] }
+  | { kind: 'releasedCheckout'; paths: string[]; released: string[] }
+  | { kind: 'asmCheckout'; paths: string[]; candidates: string[]; released: string[] }
+  | { kind: 'export'; paths: string[]; bomRoot: string | null }
+  | { kind: 'preview'; path: string }
   | { kind: 'add' }
   | { kind: 'newFolder' }
-  | { kind: 'move'; paths: string[] }
+  | { kind: 'move'; paths: string[]; usedIn: string[] }
   | { kind: 'delete'; paths: string[] }
   | { kind: 'folders'; all: string[]; selected: string[] | null }
   | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
@@ -58,6 +65,15 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const [toast, setToast] = useState<string | null>(null);
   const [backupDir, setBackupDir] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [tab, setTab] = useState<'files' | 'structure' | 'activity'>('files');
+  const [structure, setStructure] = useState<StructureIndex | null>(null);
+  const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
+  const [myOnly, setMyOnly] = useState(false);
+  const seenKey = `minivault.activitySeen.${vault.dir}`;
+  const [seen, setSeen] = useState<string | null>(() => localStorage.getItem(seenKey));
+  const watchKey = `minivault.watch.${vault.dir}`;
+  const [watch, setWatch] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(watchKey) ?? '[]') as string[]));
+  const watchRef = useRef(watch);
   const polls = useRef(0);
   const inFlight = useRef(false);
   const resumed = useRef(false);
@@ -70,6 +86,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       if (r.ok) {
         setStatus(r.value);
         setOffline(null);
+        notifyFreed(r.value.files);
         // Drop selections of files that disappeared.
         setSelected((s) => new Set([...s].filter((p) => r.value.files.some((f) => f.path === p))));
         // An interrupted check-in from an earlier session: try to finish it once.
@@ -104,6 +121,64 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     };
   }, [refresh]);
 
+  /** Files I asked to be told about: say so when they are no longer checked out by someone else. */
+  function notifyFreed(list: FileEntry[]) {
+    const freed = [...watchRef.current].filter((p) => list.find((f) => f.path === p)?.lockState !== 'locked-by-other');
+    if (!freed.length) return;
+    for (const p of freed) {
+      const body = t('watch.body', { file: basename(p) });
+      setToast(body);
+      try {
+        new Notification(t('watch.title'), { body });
+      } catch {
+        // Notifications are not available; the message in the app is enough.
+      }
+    }
+    saveWatch(new Set([...watchRef.current].filter((p) => !freed.includes(p))));
+  }
+
+  function saveWatch(next: Set<string>) {
+    watchRef.current = next;
+    setWatch(next);
+    localStorage.setItem(watchKey, JSON.stringify([...next]));
+  }
+
+  // The structure is read again whenever the status has been refreshed (cheap: unchanged files are cached).
+  const structureBusy = useRef(false);
+  useEffect(() => {
+    if (!status || structureBusy.current) return;
+    structureBusy.current = true;
+    mv.structure().then((r) => r.ok && setStructure(r.value)).finally(() => (structureBusy.current = false));
+  }, [status?.checkedAt]);
+
+  // Activity: loaded when new versions are fetched, and when the tab is opened.
+  const loadActivity = useCallback(() => {
+    mv.activity().then((r) => {
+      if (!r.ok) return;
+      setActivity(r.value);
+      // First time: everything so far counts as seen.
+      if (!localStorage.getItem(seenKey)) {
+        const now = r.value[0]?.date ?? new Date().toISOString();
+        localStorage.setItem(seenKey, now);
+        setSeen(now);
+      }
+    });
+  }, []);
+  useEffect(() => {
+    if (status && (tab === 'activity' || polls.current % FETCH_EVERY === 0)) loadActivity();
+  }, [status?.checkedAt, tab]);
+  useEffect(() => {
+    if (tab !== 'activity' || !activity) return;
+    // Opening the tab marks everything as seen (the highlight stays until the tab is left).
+    return () => {
+      const now = activity[0]?.date ?? new Date().toISOString();
+      localStorage.setItem(seenKey, now);
+      setSeen(now);
+    };
+  }, [tab, activity]);
+  const me = user.name || user.login;
+  const unseen = activity && seen ? activity.filter((e) => e.author !== me && Date.parse(e.date) > Date.parse(seen)).length : 0;
+
   /** Runs an operation with a busy indicator, shows errors, then refreshes. */
   async function run<T>(label: string, op: () => Promise<Result<T>>, onOk?: (v: T) => void | Promise<void>): Promise<void> {
     setBusy(label);
@@ -113,6 +188,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       else await onOk?.(r.value);
     } finally {
       setBusy(null);
+      clearPreviews();
       inFlight.current = false;
       await refresh(false);
     }
@@ -127,9 +203,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     const q = filter.trim().toLowerCase();
     return files
       .filter((f) => !q || (!isKeep(f.path) && f.path.toLowerCase().includes(q)))
+      .filter((f) => !myOnly || f.lockState === 'locked-by-me')
       // Group by folder, so a subfolder never splits its parent's files in two.
       .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || a.path.localeCompare(b.path));
-  }, [files, filter]);
+  }, [files, filter, myOnly]);
+  const mine = files.filter((f) => f.lockState === 'locked-by-me').length;
   const shownFiles = shown.filter((f) => !isKeep(f.path));
   const fileCount = files.filter((f) => !isKeep(f.path)).length;
   const newer = files.filter((f) => f.newerOnServer).length;
@@ -172,6 +250,113 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         );
         setDialog({ kind: 'checkoutFailed', failed });
       } else setToast(t('toast.checkedOut', { count: r.locked.length }));
+    });
+  }
+
+  /** Released files get a warning first: checking in after this starts the next revision. */
+  function startCheckout(list: FileEntry[]) {
+    const paths = list.map((f) => f.path);
+    const released = list.filter((f) => f.revision && !f.changedSinceRevision).map((f) => f.path);
+    // Assemblies: offer to check out parts too (never automatically).
+    const below = new Set(structure ? paths.flatMap((p) => descendants(structure, p)) : []);
+    const candidates = [...below].filter((p) => !paths.includes(p) && byPath.has(p) && byPath.get(p)!.lockable).sort((a, b) => basename(a).localeCompare(basename(b)));
+    if (candidates.length) setDialog({ kind: 'asmCheckout', paths, candidates, released });
+    else if (released.length) setDialog({ kind: 'releasedCheckout', paths, released });
+    else void checkout(paths);
+  }
+
+  /** Check-in: changed files used in the selected assemblies are offered too. */
+  function openCheckin() {
+    const paths = sel.map((f) => f.path);
+    const below = new Set(structure ? paths.flatMap((p) => descendants(structure, p)) : []);
+    const extra = [...below].filter((p) => {
+      const f = byPath.get(p);
+      return f && !paths.includes(p) && ((f.lockState === 'locked-by-me' && f.modified) || (!f.tracked && f.inWorkspace));
+    });
+    setDialog({ kind: 'checkin', paths, extra });
+  }
+
+  /** Release: offer what is used in the selection (and its drawings) that changed since its last revision. */
+  function openRelease() {
+    const paths = sel.map((f) => f.path);
+    const extra = new Set<string>();
+    if (structure) {
+      const all = [...paths, ...paths.flatMap((p) => descendants(structure, p))];
+      for (const p of all) {
+        extra.add(p);
+        for (const d of structure.drawings[p] ?? []) extra.add(d);
+      }
+    }
+    const list = [...extra].filter((p) => {
+      const f = byPath.get(p);
+      return f && !paths.includes(p) && f.tracked && f.lockable && (!f.revision || f.changedSinceRevision);
+    }).sort((a, b) => basename(a).localeCompare(basename(b)));
+    // Selected files already released and unchanged are skipped instead of failing the whole release.
+    const skip = paths.filter((p) => {
+      const f = byPath.get(p);
+      return Boolean(f?.revision && !f.changedSinceRevision && !f.modified);
+    });
+    setDialog({ kind: 'release', paths, extra: list, skip });
+  }
+
+  function openMove() {
+    const paths = sel.map((f) => f.path);
+    const usedIn = new Set(structure ? paths.flatMap((p) => structure.usedIn[p] ?? []) : []);
+    setDialog({ kind: 'move', paths, usedIn: [...usedIn].filter((p) => !paths.includes(p)) });
+  }
+
+  async function openMany(paths: string[]) {
+    for (const p of paths) {
+      const r = await mv.openFile(p);
+      if (!r.ok) return setDialog({ kind: 'error', error: r.error });
+    }
+  }
+
+  async function exportBom(root: string, summed: boolean) {
+    setDialog(null);
+    await run(t('busy.exporting'), () => mv.exportBom(root, summed), (r) => {
+      if (r) setToast(t('toast.bomSaved'));
+    });
+  }
+
+  /** From the Activity tab or a tag: show the file in the Files tab. */
+  function showFile(p: string) {
+    if (!byPath.has(p)) return;
+    setFilter('');
+    setMyOnly(false);
+    setSelected(new Set([p]));
+    setTab('files');
+    setTimeout(() => document.querySelector(`tr[data-path="${CSS.escape(p)}"]`)?.scrollIntoView({ block: 'center' }), 50);
+  }
+
+  function renderStatus(f: FileEntry) {
+    return (
+      <div className="status-cell">
+        <StatePill file={f} online={online} name={name} />
+        {f.lockState === 'locked-by-other' && online && (
+          <button className="link small" onClick={(e) => {
+            e.stopPropagation();
+            const next = new Set(watch);
+            if (next.has(f.path)) next.delete(f.path);
+            else next.add(f.path);
+            saveWatch(next);
+          }}>{watch.has(f.path) ? t('watch.watching') : t('watch.notify')}</button>
+        )}
+      </div>
+    );
+  }
+
+  async function exportRevisions(paths: string[]) {
+    setDialog(null);
+    await run(t('busy.exporting'), () => mv.exportRevisions(paths), (r) => {
+      if (r) setToast(t('toast.exported', { count: r.count }));
+    });
+  }
+
+  async function exportList() {
+    setDialog(null);
+    await run(t('busy.exporting'), () => mv.exportList(), (r) => {
+      if (r) setToast(t('toast.listExported'));
     });
   }
 
@@ -301,7 +486,17 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>
         <button onClick={() => setDialog({ kind: 'newFolder' })} disabled={!online}>{t('action.newFolder')}</button>
         <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
+        <button onClick={() => setDialog({
+          kind: 'export',
+          paths: sel.filter((f) => f.revision).map((f) => f.path),
+          bomRoot: single && structure?.nodes[single.path]?.kind === 'assembly' ? single.path : null,
+        })}>{t('action.export')}</button>
         <div className="spacer" />
+        {(mine > 0 || myOnly) && (
+          <button className={myOnly ? 'toggle on' : 'toggle'} aria-pressed={myOnly} onClick={() => { setMyOnly(!myOnly); setTab('files'); }}>
+            {t('filter.mine', { count: mine })}
+          </button>
+        )}
         <input type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}>⟳</button>
       </div>
@@ -334,8 +529,27 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         </div>
       )}
 
+      <div className="vault-tabs" role="tablist">
+        {(['files', 'structure', 'activity'] as const).map((k) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
+            {t(`tab.${k}`)}{k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
+          </button>
+        ))}
+      </div>
+
       <div className="content">
-        <div className="table-wrap">
+        {tab === 'structure' && (
+          <div className="table-wrap">
+            <StructureTab index={structure} byPath={byPath} selected={selected} filter={filter}
+              onToggle={toggle} onSelectMany={(ps) => setSelected(new Set(ps))} onOpen={(p) => { const f = byPath.get(p); if (f) void open(f); }}
+              onOpenMany={openMany} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
+              onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} />
+          </div>
+        )}
+        {tab === 'activity' && (
+          <div className="table-wrap"><ActivityTab entries={activity} seen={seen} onFile={showFile} /></div>
+        )}
+        {tab === 'files' && <div className="table-wrap">
           {!status && !offline && <div className="empty"><span className="spinner" /></div>}
           {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
           {shown.length > 0 && (
@@ -391,10 +605,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                         </td>
                         <td>
                           <div className="filename">
+                            <Thumb file={f} onShow={(p) => setDialog({ kind: 'preview', path: p })} />
                             <span>{basename(f.path)}</span>
                           </div>
                         </td>
-                        <td><StatePill file={f} online={online} name={name} /></td>
+                        <td>{renderStatus(f)}</td>
                         <td>{f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
                         <td>
                           {!f.tracked && <span className="tag info">{t('tag.new')}</span>}
@@ -402,6 +617,15 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
                           {f.pendingUpload && <span className="tag warn">{t('tag.pending')}</span>}
                           {!f.inWorkspace && <span className="tag">{t('tag.notDownloaded')}</span>}
+                          {f.revision && (f.changedSinceRevision
+                            ? <span className="tag warn">{t('tag.changedSinceRev', { revision: f.revision })}</span>
+                            : <span className="tag ok">{t('tag.released')}</span>)}
+                          {structure?.staleDrawings[f.path] && <span className="tag warn" title={structure.staleDrawings[f.path].join('\n')}>{t('structure.drawingStale')}</span>}
+                          {(structure?.usedIn[f.path]?.length ?? 0) > 0 && (
+                            <button className="tag link-tag" onClick={(e) => { e.stopPropagation(); setSelected(new Set([f.path])); setTab('structure'); }}>
+                              {t('tag.usedIn', { count: structure!.usedIn[f.path].length })}
+                            </button>
+                          )}
                         </td>
                       </tr>}
                     </Fragment>
@@ -410,21 +634,21 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
               </tbody>
             </table>
           )}
-        </div>
+        </div>}
         {historyFor && <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang} />}
       </div>
 
       <div className="actionbar">
         <span className="muted">{sel.length ? t('vault.selected', { count: sel.length }) : t('vault.selectHint')}</span>
         <div className="spacer" />
-        <button className="primary" disabled={!canCheckout} onClick={() => checkout(sel.map((f) => f.path))}>{t('action.checkout')}</button>
-        <button className="primary" disabled={!canCheckin} onClick={() => setDialog({ kind: 'checkin', paths: sel.map((f) => f.path) })}>{t('action.checkin')}</button>
+        <button className="primary" disabled={!canCheckout} onClick={() => startCheckout(sel)}>{t('action.checkout')}</button>
+        <button className="primary" disabled={!canCheckin} onClick={openCheckin}>{t('action.checkin')}</button>
         <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
         <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
         <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
-        <button disabled={!canMove} onClick={() => setDialog({ kind: 'move', paths: sel.map((f) => f.path) })}>{t('action.move')}</button>
+        <button disabled={!canMove} onClick={openMove}>{t('action.move')}</button>
         <button disabled={!canDelete} onClick={() => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) })}>{t('action.delete')}</button>
-        <button disabled={!canRelease} onClick={() => setDialog({ kind: 'release', paths: sel.map((f) => f.path) })}>{t('action.release')}</button>
+        <button disabled={!canRelease} onClick={openRelease}>{t('action.release')}</button>
         <button className="danger" disabled={!canForce} onClick={() => single && setDialog({ kind: 'forceUnlock', file: single })}>{t('action.forceUnlock')}</button>
       </div>
       <div className="statusbar">
@@ -438,7 +662,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       {dialog && (
         <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files}
           onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
-          onNewFolder={createFolder} onMove={moveFiles} onDelete={deleteFiles} />
+          onNewFolder={createFolder} onMove={moveFiles} onDelete={deleteFiles}
+          onCheckout={(paths) => { setDialog(null); void checkout(paths); }} onExportRevisions={exportRevisions} onExportList={exportList}
+          onExportBom={exportBom} />
       )}
       {busy && <Busy text={busy} />}
       {toast && <Toast text={toast} onDone={() => setToast(null)} />}
@@ -522,6 +748,10 @@ function Dialogs(props: {
   onNewFolder(folder: string): void;
   onMove(paths: string[], dest: string): void;
   onDelete(paths: string[], message: string): void;
+  onCheckout(paths: string[]): void;
+  onExportRevisions(paths: string[]): void;
+  onExportList(): void;
+  onExportBom(root: string, summed: boolean): void;
 }) {
   const { t, tErr } = useI18n();
   const { dialog: d, close } = props;
@@ -535,13 +765,71 @@ function Dialogs(props: {
   const fileList = (paths: string[]) => (
     <ul>{paths.map((p) => <li key={p}><code>{p}</code></li>)}</ul>
   );
+  const fileOf = (p: string) => props.files.find((x) => x.path === p);
+  /** Why a file cannot be added to a check-out or a release (null = it can). */
+  const reason = (p: string, mode: 'checkout' | 'release' | 'checkin'): string | null => {
+    const f = fileOf(p);
+    if (!f) return t('reason.notDownloaded');
+    if (mode === 'checkout') {
+      if (!f.tracked) return t('reason.notCheckedIn');
+      if (!f.inWorkspace) return t('reason.notDownloaded');
+      if (f.lockState === 'locked-by-me') return t('reason.mine');
+      if (f.lockState === 'locked-by-other') return t('reason.lockedBy', { owner: props.name(f.lock!.owner) });
+    }
+    if (mode === 'release') {
+      if (f.modified) return t('reason.modified');
+      if (f.pendingUpload) return t('reason.pending');
+      if (f.newerOnServer) return t('reason.newer');
+    }
+    return null;
+  };
+  const extraMode = d.kind === 'asmCheckout' ? 'checkout' : d.kind === 'release' ? 'release' : 'checkin';
+  const extraList = d.kind === 'asmCheckout' ? d.candidates : d.kind === 'release' || d.kind === 'checkin' ? d.extra : [];
+  // Parts for an assembly check-out start unticked (never locked automatically); the rest start ticked.
+  const [picked, setPicked] = useState<Set<string>>(() =>
+    new Set(d.kind === 'asmCheckout' ? [] : extraList.filter((p) => !reason(p, extraMode))),
+  );
+  const pickable = extraList.filter((p) => !reason(p, extraMode));
+  const picker = (title: string) => extraList.length > 0 && (
+    <div className="stack picker" style={{ gap: 6 }}>
+      <div className="row">
+        <b className="grow">{title}</b>
+        {pickable.length > 1 && <>
+          <button className="link small" onClick={() => setPicked(new Set(pickable))}>{t('dlg.selectAll')}</button>
+          <button className="link small" onClick={() => setPicked(new Set())}>{t('dlg.selectNone')}</button>
+        </>}
+      </div>
+      <ul className="pick-list">
+        {extraList.map((p) => {
+          const why = reason(p, extraMode);
+          const f = fileOf(p);
+          return (
+            <li key={p} className={why ? 'muted' : ''}>
+              <label className="row">
+                <input type="checkbox" disabled={Boolean(why)} checked={!why && picked.has(p)} onChange={(e) => {
+                  const n = new Set(picked);
+                  if (e.target.checked) n.add(p);
+                  else n.delete(p);
+                  setPicked(n);
+                }} />
+                <code>{p}</code>
+                {why ? <span className="small">({why})</span> : f?.revision && d.kind === 'release' ? <span className="small muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+  const withPicked = (paths: string[]) => [...paths, ...extraList.filter((p) => picked.has(p) && !reason(p, extraMode))];
 
   switch (d.kind) {
     case 'checkin':
       return (
         <Modal title={t('dlg.checkinTitle', { count: d.paths.length })} onClose={close}
-          footer={<>{cancel}<button className="primary" disabled={!text.trim()} onClick={() => props.onCheckin(d.paths, text)}>{t('action.checkin')}</button></>}>
+          footer={<>{cancel}<button className="primary" disabled={!text.trim()} onClick={() => props.onCheckin(withPicked(d.paths), text)}>{t('action.checkin')}</button></>}>
           {fileList(d.paths)}
+          {picker(t('dlg.checkinAlso'))}
           <label className="stack" style={{ gap: 6 }}>
             <b>{t('dlg.comment')}</b>
             <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.commentPlaceholder')} />
@@ -594,18 +882,84 @@ function Dialogs(props: {
     case 'release':
       return (
         <Modal title={t('dlg.releaseTitle')} onClose={close}
-          footer={<>{cancel}<button className="primary" disabled={!text.trim()} onClick={() => props.onRelease(d.paths, text)}>{t('action.release')}</button></>}>
+          footer={<>{cancel}<button className="primary" disabled={!text.trim() || !withPicked(d.paths.filter((p) => !d.skip.includes(p))).length} onClick={() => props.onRelease(withPicked(d.paths.filter((p) => !d.skip.includes(p))), text)}>{t('action.release')}</button></>}>
           <p>{t('dlg.releaseText')}</p>
           <ul>
             {d.paths.map((p) => {
               const f = props.files.find((x) => x.path === p);
-              return <li key={p}><code>{p}</code> {f?.revision ? <span className="muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}</li>;
+              return (
+                <li key={p} className={d.skip.includes(p) ? 'muted' : undefined}>
+                  <code>{p}</code>{' '}
+                  {d.skip.includes(p)
+                    ? <span className="muted">({t('dlg.releaseSkip', { revision: f?.revision ?? '' })})</span>
+                    : f?.revision ? <span className="muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}
+                </li>
+              );
             })}
           </ul>
+          {picker(t('dlg.releaseAlso'))}
           <label className="stack" style={{ gap: 6 }}>
             <b>{t('dlg.comment')}</b>
             <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.releasePlaceholder')} />
           </label>
+        </Modal>
+      );
+    case 'releasedCheckout':
+      return (
+        <Modal title={t('dlg.releasedCheckoutTitle')} onClose={close}
+          footer={<>{cancel}<button className="primary" autoFocus onClick={() => props.onCheckout(d.paths)}>{t('dlg.checkoutAnyway')}</button></>}>
+          <p>{t('dlg.releasedCheckoutText')}</p>
+          <ul>
+            {d.released.map((p) => {
+              const f = props.files.find((x) => x.path === p);
+              return <li key={p}><code>{p}</code> <span className="muted">({t('dlg.currentRevision', { revision: f?.revision ?? '' })})</span></li>;
+            })}
+          </ul>
+        </Modal>
+      );
+    case 'asmCheckout': {
+      const asm = d.paths.filter((p) => /\.sldasm$/i.test(p)).map(basename).join(', ');
+      return (
+        <Modal title={t('dlg.asmCheckoutTitle', { file: asm || basename(d.paths[0]) })} onClose={close}
+          footer={<>{cancel}<button className="primary" autoFocus onClick={() => props.onCheckout(withPicked(d.paths))}>{t('action.checkout')}</button></>}>
+          <p>{t('dlg.asmCheckoutText')}</p>
+          {picker(t('dlg.alsoCheckout'))}
+          {d.released.length > 0 && <p className="warnbox small">{t('dlg.releasedCheckoutText')}</p>}
+        </Modal>
+      );
+    }
+    case 'preview':
+      return (
+        <Modal title={basename(d.path)} onClose={close} wide footer={<button onClick={close}>{t('common.close')}</button>}>
+          <BigPreview path={d.path} />
+        </Modal>
+      );
+    case 'export':
+      return (
+        <Modal title={t('dlg.exportTitle')} onClose={close} footer={cancel}>
+          {d.bomRoot && <>
+            <div className="stack" style={{ gap: 6 }}>
+              <b>{t('dlg.exportBom', { file: basename(d.bomRoot) })}</b>
+              <p className="muted small">{t('dlg.exportBomHint')}</p>
+              <div className="row">
+                <button className="primary" onClick={() => props.onExportBom(d.bomRoot!, false)}>{t('dlg.bomIndented')}</button>
+                <button onClick={() => props.onExportBom(d.bomRoot!, true)}>{t('dlg.bomSummed')}</button>
+              </div>
+            </div>
+            <hr />
+          </>}
+          <div className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.exportRevisions')}</b>
+            <p className="muted small">{t('dlg.exportRevisionsHint')}</p>
+            {d.paths.length ? fileList(d.paths) : <p className="small">{t('dlg.exportRevisionsNone')}</p>}
+            <div><button className="primary" disabled={!d.paths.length} onClick={() => props.onExportRevisions(d.paths)}>{t('dlg.exportChoose')}</button></div>
+          </div>
+          <hr />
+          <div className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.exportList')}</b>
+            <p className="muted small">{t('dlg.exportListHint')}</p>
+            <div><button onClick={props.onExportList}>{t('dlg.exportSave')}</button></div>
+          </div>
         </Modal>
       );
     case 'newFolder': {
@@ -646,7 +1000,9 @@ function Dialogs(props: {
               {options.map((f) => <option key={f} value={f}>{f || t('vault.rootFolder')}</option>)}
             </select>
           </label>
-          {d.paths.some((p) => SOLIDWORKS.test(p)) && <div className="warnbox" style={{ marginTop: 10 }}>{t('dlg.moveSwWarning')}</div>}
+          {d.usedIn.length > 0
+            ? <div className="warnbox" style={{ marginTop: 10 }}>{t('dlg.moveUsedIn')}{fileList(d.usedIn)}</div>
+            : d.paths.some((p) => SOLIDWORKS.test(p)) && <div className="warnbox" style={{ marginTop: 10 }}>{t('dlg.moveSwWarning')}</div>}
           <p className="muted small">{t('dlg.moveHint')}</p>
         </Modal>
       );

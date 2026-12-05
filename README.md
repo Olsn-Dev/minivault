@@ -56,6 +56,18 @@ MiniVault does the simplest thing that works:
 | Get latest, never overwriting local changes without asking | ✅ Done |
 | History per file, and save any older version as a copy | ✅ Done |
 | Release revisions (A, B, C …) per file, stored as Git tags | ✅ Done |
+| Lifecycle at a glance: *Released* or *Changed since rev B*, and a warning before checking out a released file | ✅ Done |
+| Revisions follow a file when it is moved | ✅ Done |
+| Export: released revisions as a package for suppliers (with `manifest.csv`), or a CSV list of all files | ✅ Done |
+| **Structure** tab: every assembly as a tree of sub-assemblies, parts and drawings, read from the SolidWorks files themselves (no SolidWorks needed), with quantities, where-used and missing files | ✅ Done |
+| Preview pictures from the SolidWorks files, small in the lists and large on click | ✅ Done |
+| Checking out an assembly lets you pick which of its parts to check out too (none by default) | ✅ Done |
+| Check in or release an assembly together with the changed or never-released files it uses, and its drawings | ✅ Done |
+| Drawings show *Model changed since release* when a model they show has changed after the drawing was released | ✅ Done |
+| Bill of materials as CSV, indented per level or summed per file | ✅ Done |
+| **My check-outs** filter, and a reminder when you quit with files still checked out | ✅ Done |
+| *Notify me* when a file someone else has checked out becomes available (system notification) | ✅ Done |
+| **Activity** tab: who checked in, released, added, moved or deleted what, grouped by day | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |
 | Download only selected folders (saves bandwidth) | ✅ Done |
 | Organize in folders: create folders, move and delete files | ✅ Done |
@@ -210,7 +222,9 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - **Move files with care.** Assemblies and drawings refer to their parts by path. After moving parts with **Move…**, open and save the assemblies and drawings that use them, or move them together. Do not rename files outside SolidWorks; use *Pack and Go* if you have to.
 - **Close the file in SolidWorks** before getting a new version of it. Windows does not let the app replace open files, and MiniVault tells you when that happens.
 - The revision letter is stored in MiniVault and on GitHub, but is not written into the SolidWorks file properties or title block.
-- MiniVault does not read references between assemblies and parts. Select the files that belong together yourself when you check in or release a revision.
+- References are read from SolidWorks 2015 and later files and matched to vault files **by file name** (the same folder first). If two files in the vault share a name, the closest one is used and marked *Several files have this name*. Older files show as *Could not be read*. Files you have not downloaded cannot be read, so their contents are not shown.
+- Drawings have not yet been tested with many real SolidWorks drawings. Part numbers, descriptions and materials are not read yet.
+- Anyone who can push to the repository can release a revision. To stop revisions from being changed or deleted afterwards, or to choose who may release, see [Protect released revisions](docs/setup.md#5-protect-released-revisions-recommended).
 
 ## Roadmap
 
@@ -225,6 +239,10 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] [Setup guide for teams](docs/setup.md)
 - [x] Register the official OAuth app and publish the first release
 - [x] Update from inside the app, Windows on ARM, folders (0.1.1)
+- [x] Released / changed status, revisions that survive moves, export packages
+- [x] Structure tab, previews, where-used, bill of materials, activity, notifications (0.2.4)
+- [ ] Safe moves that update references, custom properties (part number, description) in the BOM
+- [ ] Part numbers and properties per item, change requests (ECR/ECO) with approval
 - [ ] Testing with real users and SolidWorks on Windows
 
 Have an idea or found a bug? [Open an issue](https://github.com/Olsn-Dev/minivault/issues/new/choose).
