@@ -116,10 +116,10 @@ sequenceDiagram
 | Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses |
 | Locks | Git LFS locks (`lockable`) using GitHub's built-in lock service |
 | Sign-in | GitHub device flow with the `repo` scope. "Remember me" keeps the token in a file only your user account can read; otherwise it is kept in memory only |
-| Updates | Checks GitHub Releases, verifies the zip against `SHA256SUMS`, then swaps the app folder and restarts |
+| Updates | Checks GitHub Releases and verifies the download against `SHA256SUMS`. Installed copies run the next installer silently; zip copies swap the app folder. Then it restarts |
 | Revisions | Annotated Git tags `rev/<file>/<letter>` |
 | Languages | English and Swedish, chosen from the system language |
-| Builds | GitHub Actions → zip files under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
+| Builds | GitHub Actions → Windows installers (Inno Setup) and zip files under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
 
 Everything happens on `main`. Users never see branches or commits, only files, comments and revisions.
 </details>
@@ -128,13 +128,15 @@ Everything happens on `main`. Users never see branches or commits, only files, c
 
 ### 1. Download
 
-Get the zip for your system under **[Releases](https://github.com/Olsn-Dev/minivault/releases/latest)**:
+Get the file for your system under **[Releases](https://github.com/Olsn-Dev/minivault/releases/latest)**:
 
 | System | File |
 |---|---|
-| Windows 10/11 (Intel or AMD) | `MiniVault-x.y.z-win-x64.zip` |
-| Windows 11 on ARM (for example Snapdragon laptops) | `MiniVault-x.y.z-win-arm64.zip` |
+| Windows 10/11 (Intel or AMD) | `MiniVault-x.y.z-win-x64-setup.exe` |
+| Windows 11 on ARM (for example Snapdragon laptops) | `MiniVault-x.y.z-win-arm64-setup.exe` |
 | Mac with Apple silicon (M1 or later) | `MiniVault-x.y.z-mac-arm64.zip` |
+
+For Windows there is also a zip (`…-win-x64.zip`, `…-win-arm64.zip`) if you would rather not install anything.
 
 Intel Macs are not supported.
 
@@ -145,11 +147,22 @@ The app is **not code-signed with a paid certificate**, so Windows and macOS sho
 <details>
 <summary><b>🪟 Windows</b></summary>
 
+1. Double-click **MiniVault-x.y.z-win-x64-setup.exe** (or `win-arm64`).
+2. If a blue box says *"Windows protected your PC"*: click **More info** → **Run anyway**.
+3. Follow the installer. It needs no administrator rights: MiniVault is installed for you only,
+   in `%LOCALAPPDATA%\Programs\MiniVault`, and gets a Start menu entry.
+
+To remove it: **Settings → Apps → Installed apps → MiniVault → Uninstall**. Your vaults, files
+and sign-in are left alone.
+
+<details>
+<summary>Using the zip instead</summary>
+
 1. Right-click the zip → **Properties** → tick **Unblock** at the bottom → **OK**.
    *(Do this before extracting, or Windows may warn about every file.)*
 2. Right-click → **Extract All…** to a folder of its own, for example `Documents\MiniVault`.
-3. Double-click **MiniVault.exe**.
-4. If a blue box says *"Windows protected your PC"*: click **More info** → **Run anyway**.
+3. Double-click **MiniVault.exe**, and click **More info** → **Run anyway** if Windows asks.
+</details>
 
 > Do **not** put the app or your CAD files in a OneDrive folder. OneDrive and Git do not get along.
 </details>
@@ -169,7 +182,7 @@ On Mac everything works except **Open in SolidWorks**, because SolidWorks is Win
 
 From version 0.1.1, MiniVault checks for new versions by itself. A yellow bar appears at the top when one is out: click **See what's new** to read the changes, then **Update and restart**. The download is checked against the published checksums before anything is replaced, and your vaults, files and check-outs are not touched. You can also click **Check for updates** at the bottom of the window.
 
-On Mac, the app must be in a folder you can write to, such as **Applications** (not started straight from Downloads). On Windows, keep MiniVault in a folder of its own.
+On Mac, the app must be in a folder you can write to, such as **Applications** (not started straight from Downloads). On Windows, an installed MiniVault updates by running the next installer without any windows. If you use the zip, keep MiniVault in a folder of its own.
 
 ### 3. Sign in and choose a vault
 
@@ -236,6 +249,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Core: locks, check-out and check-in, history, revisions, selective download
 - [x] Integration tests with two users, running on Windows and macOS
 - [x] Packaging with bundled Git and LFS, zip files built by GitHub Actions
+- [x] Windows installer (per user, no administrator rights)
 - [x] English and Swedish
 - [x] Sign in with GitHub (device flow)
 - [x] Choose or create a vault and a local folder
@@ -250,6 +264,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [ ] Safe moves that update references, custom properties (part number, description) in the BOM
 - [ ] Part numbers and properties per item, change requests (ECR/ECO) with approval
 - [ ] Testing with real users and SolidWorks on Windows
+- [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)
 
 Have an idea or found a bug? [Open an issue](https://github.com/Olsn-Dev/minivault/issues/new/choose).
 
@@ -277,7 +292,7 @@ scripts/      build, dev server and image tools
 docs/         setup guide
 ```
 
-To publish a new version, push a tag, for example `git tag v0.2.0 && git push origin v0.2.0`. GitHub Actions then builds the zip files and attaches them to a release. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
+To publish a new version, push a tag, for example `git tag v0.2.0 && git push origin v0.2.0`. GitHub Actions then builds the Windows installers and the zip files and attaches them to a release. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
 
 ## License and trademarks
 

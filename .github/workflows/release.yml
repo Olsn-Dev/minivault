@@ -60,10 +60,36 @@ jobs:
       - name: Self-test packaged app (macOS)
         if: runner.os == 'macOS'
         run: release/mac-arm64/MiniVault.app/Contents/MacOS/MiniVault --selftest
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Inno Setup is on GitHub's Windows images; install it where it is missing.
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; if ($LASTEXITCODE) { throw "could not install Inno Setup" } }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $arch = if ("${{ matrix.args }}" -match "arm64") { "arm64" } else { "x64" }
+          & $iscc /Q "/DAppVersion=$version" "/DArch=$arch" "/DAppFiles=$PWD\release\${{ matrix.unpacked }}" "/DOutputDir=$PWD\release" build\installer\minivault.iss
+          if ($LASTEXITCODE) { throw "ISCC failed: $LASTEXITCODE" }
+      - name: Test the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\*-setup.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\MiniVault-installed"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
+          $p = Start-Process -FilePath "$dir\MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Self-test of the installed app failed: $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\unins000.exe")) { throw "Uninstaller missing" }
+          $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
       - uses: actions/upload-artifact@v7
         with:
           name: minivault-${{ runner.os }}-${{ runner.arch }}
-          path: release/*.zip
+          path: |
+            release/*.zip
+            release/*-setup.exe
           if-no-files-found: error
 
   publish:
@@ -81,13 +107,13 @@ jobs:
           merge-multiple: true
       - name: Checksums and release notes
         run: |
-          cd out && sha256sum *.zip > SHA256SUMS && cat SHA256SUMS && cd ..
+          cd out && sha256sum *.zip *.exe > SHA256SUMS && cat SHA256SUMS && cd ..
           node scripts/release-notes.ts "${GITHUB_REF_NAME#v}" out
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/*.zip out/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" out/*-setup.exe out/*.zip out/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --title "MiniVault $GITHUB_REF_NAME" \
             --notes-file out/release-notes.md

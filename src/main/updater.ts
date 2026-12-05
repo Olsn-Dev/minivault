@@ -1,6 +1,7 @@
 // Self-update in the main process: checks GitHub Releases, downloads and verifies the zip for
 // this system, unpacks it next to the installed app and hands over to a small script that
-// swaps the folders once MiniVault has quit.
+// swaps the folders once MiniVault has quit. A copy installed with the Windows installer is
+// updated by running the next installer silently instead.
 import { app } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,6 +18,7 @@ import {
   parseNotes,
   UpdateError,
   windowsInstallScript,
+  windowsSetupScript,
   type UpdatePlan,
 } from '../core/update.ts';
 import type { MessageKey } from '../i18n/index.ts';
@@ -31,11 +33,14 @@ let plan: UpdatePlan | null = null;
 let progress: UpdateProgress = { phase: 'idle', received: 0, total: 0 };
 
 /** Where the app is installed, and whether we can replace it ourselves. */
-function installTarget(): { dir: string; kind: 'win' | 'mac' } | { blocked: MessageKey } {
+function installTarget(): { dir: string; kind: 'win' | 'winSetup' | 'mac' } | { blocked: MessageKey } {
   if (!app.isPackaged && process.env.MINIVAULT_UPDATE_ALLOW_DEV !== '1') return { blocked: 'update.blockedDev' };
   if (process.platform === 'win32') {
     const dir = path.dirname(process.execPath);
-    return canWrite(dir) ? { dir, kind: 'win' } : { blocked: 'update.blockedPermission' };
+    if (!canWrite(dir)) return { blocked: 'update.blockedPermission' };
+    // Installed with the installer (it leaves its uninstaller next to the app): update with the
+    // next installer, so Windows' list of apps shows the right version.
+    return { dir, kind: installedWithSetup(dir) ? 'winSetup' : 'win' };
   }
   if (process.platform === 'darwin') {
     const bundle = path.resolve(process.execPath, '..', '..', '..');
@@ -46,6 +51,10 @@ function installTarget(): { dir: string; kind: 'win' | 'mac' } | { blocked: Mess
     return canWrite(bundle) ? { dir: bundle, kind: 'mac' } : { blocked: 'update.blockedPermission' };
   }
   return { blocked: 'update.blockedPlatform' };
+}
+
+function installedWithSetup(dir: string): boolean {
+  return fs.existsSync(path.join(dir, 'unins000.exe'));
 }
 
 function canWrite(dir: string): boolean {
@@ -84,6 +93,7 @@ export async function checkUpdate(token: string | null): Promise<UpdateView | nu
     current: app.getVersion(),
     platform: process.platform,
     arch: process.arch,
+    installer: process.platform === 'win32' && installedWithSetup(path.dirname(process.execPath)),
     token,
   });
   return plan ? toView(plan) : null;
@@ -116,6 +126,19 @@ export async function installUpdate(): Promise<void> {
 
     progress = { ...progress, phase: 'installing' };
     const scriptDir = path.join(app.getPath('userData'), 'updates');
+    if (target.kind === 'winSetup') {
+      const script = path.join(scriptDir, 'install-update.ps1');
+      await fsp.writeFile(script, windowsSetupScript());
+      spawn(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
+          '-AppPid', String(process.pid), '-Setup', zip, '-Exe', process.execPath],
+        { detached: true, stdio: 'ignore', windowsHide: true },
+      ).unref();
+      // The script deletes the installer when it is done.
+      setTimeout(() => app.quit(), 600);
+      return;
+    }
     if (target.kind === 'win') {
       const staging = `${target.dir}.update`;
       await fsp.rm(staging, { recursive: true, force: true });

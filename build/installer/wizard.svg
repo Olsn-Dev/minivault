@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314" width="164" height="314">
+  <title>MiniVault installer side image</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#1B4372"/>
+      <stop offset="1" stop-color="#0A1A2D"/>
+    </linearGradient>
+    <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse">
+      <path d="M12 0H0V12" fill="none" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="0.6"/>
+    </pattern>
+  </defs>
+  <rect width="164" height="314" fill="url(#bg)"/>
+  <rect width="164" height="314" fill="url(#grid)"/>
+  <!-- Vault door with bolts, as in the app logo -->
+  <g transform="translate(82 118) scale(0.3) translate(-256 -256)">
+    <circle cx="256" cy="256" r="178" fill="none" stroke="#E8F1FB" stroke-width="30"/>
+    <g fill="#16365C">
+      <circle cx="256" cy="78" r="7"/><circle cx="381.9" cy="130.1" r="7"/><circle cx="434" cy="256" r="7"/>
+      <circle cx="381.9" cy="381.9" r="7"/><circle cx="256" cy="434" r="7"/><circle cx="130.1" cy="381.9" r="7"/>
+      <circle cx="78" cy="256" r="7"/><circle cx="130.1" cy="130.1" r="7"/>
+    </g>
+    <g stroke-linejoin="round">
+      <polygon points="256,150 348,203 256,256 164,203" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.5"/>
+      <polygon points="164,203 256,256 256,362 164,309" fill="#9CC7F0" stroke="#9CC7F0" stroke-width="1.5"/>
+      <polygon points="348,203 348,309 256,362 256,256" fill="#4F95DB" stroke="#4F95DB" stroke-width="1.5"/>
+    </g>
+  </g>
+  <text x="82" y="212" text-anchor="middle" fill="#FFFFFF" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="19" font-weight="700" letter-spacing="2">MINIVAULT</text>
+  <rect x="62" y="222" width="40" height="2" fill="#4F95DB"/>
+  <text x="82" y="240" text-anchor="middle" fill="#9CC7F0" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="8.5" letter-spacing="0.6">VERSION CONTROL FOR CAD</text>
+</svg>

@@ -58,10 +58,15 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** File name of the zip built by electron-builder (`MiniVault-${version}-${os}-${arch}.zip`). */
-export function assetName(version: string, platform: NodeJS.Platform, arch: string): string | null {
+/**
+ * File name of the release file for this system: the zip built by electron-builder
+ * (`MiniVault-${version}-${os}-${arch}.zip`), or with `installer` the Windows installer
+ * (`MiniVault-${version}-win-${arch}-setup.exe`) for copies that were installed with it.
+ */
+export function assetName(version: string, platform: NodeJS.Platform, arch: string, installer = false): string | null {
   const os = platform === 'win32' ? 'win' : platform === 'darwin' ? 'mac' : null;
   if (!os || (arch !== 'x64' && arch !== 'arm64')) return null;
+  if (installer) return os === 'win' ? `MiniVault-${version}-win-${arch}-setup.exe` : null;
   return `MiniVault-${version}-${os}-${arch}.zip`;
 }
 
@@ -87,6 +92,8 @@ export async function checkForUpdate(opts: {
   current: string;
   platform: NodeJS.Platform;
   arch: string;
+  /** This copy was installed with the Windows installer, so update it with the next one. */
+  installer?: boolean;
   token?: string | null;
   fetchImpl?: typeof fetch;
 }): Promise<UpdatePlan | null> {
@@ -124,7 +131,7 @@ export async function checkForUpdate(opts: {
   const newer = releases.filter((r) => compareVersions(r.version, opts.current) > 0);
   if (newer.length === 0) return null;
   const latest = newer[0];
-  const name = assetName(latest.version, opts.platform, opts.arch);
+  const name = assetName(latest.version, opts.platform, opts.arch, opts.installer);
   return {
     current: opts.current,
     latest,
@@ -293,6 +300,35 @@ Start-App $AppDir
 Start-Sleep -Seconds 2
 try { Remove-Item $backup -Recurse -Force } catch { Log "old copy left at $backup" }
 if ($Staging -and (Test-Path $Staging)) { try { Remove-Item $Staging -Recurse -Force } catch {} }
+Log "update: done"
+`;
+}
+
+/**
+ * PowerShell script for a copy installed with the Windows installer: waits until MiniVault has
+ * quit, runs the new installer without any windows (it keeps the folder and choices of the
+ * first installation), then starts MiniVault again. If the installer fails, the old copy is
+ * still in place and is started instead.
+ */
+export function windowsSetupScript(): string {
+  return `param([int]$AppPid, [string]$Setup, [string]$Exe, [string]$Launch = "")
+$ErrorActionPreference = "Stop"
+$log = Join-Path $env:TEMP "minivault-update.log"
+function Log($m) { Add-Content -Path $log -Value ("{0}  {1}" -f (Get-Date -Format s), $m) }
+function Start-App() {
+  if ($Launch) { & $Launch $Exe } else { Start-Process -FilePath $Exe }
+}
+Log "update (installer): waiting for $AppPid"
+try { Wait-Process -Id $AppPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 500
+try {
+  $p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NOCANCEL","/SP-" -Wait -PassThru
+  Log "installer exit code $($p.ExitCode)"
+} catch {
+  Log "installer failed: $($_.Exception.Message)"
+}
+Start-App
+try { Remove-Item -LiteralPath $Setup -Force } catch {}
 Log "update: done"
 `;
 }

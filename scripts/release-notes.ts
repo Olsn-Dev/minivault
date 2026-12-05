@@ -17,11 +17,11 @@ const download = `${NOTES_END}
 
 ### Download
 
-| System | File |
-|---|---|
-| Windows 10/11 (Intel/AMD) | \`MiniVault-${version}-win-x64.zip\` |
-| Windows 11 on ARM | \`MiniVault-${version}-win-arm64.zip\` |
-| Mac with Apple silicon | \`MiniVault-${version}-mac-arm64.zip\` |
+| System | Installer (recommended) | Zip (no installation) |
+|---|---|---|
+| Windows 10/11 (Intel/AMD) | \`MiniVault-${version}-win-x64-setup.exe\` | \`MiniVault-${version}-win-x64.zip\` |
+| Windows 11 on ARM | \`MiniVault-${version}-win-arm64-setup.exe\` | \`MiniVault-${version}-win-arm64.zip\` |
+| Mac with Apple silicon | | \`MiniVault-${version}-mac-arm64.zip\` |
 
 Already have MiniVault 0.1.1 or later? It offers the update itself. See the [README](https://github.com/Olsn-Dev/minivault#getting-started) for how to open the app the first time.
 `;

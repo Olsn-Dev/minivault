@@ -23,6 +23,7 @@ import {
   parseNotes,
   UpdateError,
   windowsInstallScript,
+  windowsSetupScript,
 } from '../src/core/update.ts';
 
 let root: string;
@@ -46,6 +47,7 @@ function release(tag: string, extra: Record<string, unknown> = {}) {
     assets: [
       { name: `MiniVault-${v}-win-x64.zip`, browser_download_url: `${base}/dl/${v}/win-x64.zip`, size: zipBytes.length },
       { name: `MiniVault-${v}-win-arm64.zip`, browser_download_url: `${base}/dl/${v}/win-arm64.zip`, size: zipBytes.length },
+      { name: `MiniVault-${v}-win-x64-setup.exe`, browser_download_url: `${base}/dl/${v}/win-x64-setup.exe`, size: zipBytes.length },
       { name: `MiniVault-${v}-mac-arm64.zip`, browser_download_url: `${base}/dl/${v}/mac-arm64.zip`, size: zipBytes.length },
       { name: 'SHA256SUMS', browser_download_url: `${base}/dl/${v}/SHA256SUMS`, size: 100 },
     ],
@@ -91,6 +93,8 @@ test('version comparison and asset names', () => {
   assert.equal(assetName('0.1.1', 'win32', 'x64'), 'MiniVault-0.1.1-win-x64.zip');
   assert.equal(assetName('0.1.1', 'darwin', 'arm64'), 'MiniVault-0.1.1-mac-arm64.zip');
   assert.equal(assetName('0.1.1', 'linux', 'x64'), null);
+  assert.equal(assetName('0.1.1', 'win32', 'x64', true), 'MiniVault-0.1.1-win-x64-setup.exe');
+  assert.equal(assetName('0.1.1', 'darwin', 'arm64', true), null);
 });
 
 test('finds newer releases, newest first, ignoring drafts and pre-releases', async () => {
@@ -102,6 +106,14 @@ test('finds newer releases, newest first, ignoring drafts and pre-releases', asy
   assert.equal(plan.checksums?.name, 'SHA256SUMS');
   assert.equal(lastAuth, 'Bearer tok');
   assert.equal(await checkForUpdate({ apiBase: `${base}/repo`, current: '0.2.0', platform: 'darwin', arch: 'arm64' }), null);
+});
+
+test('a copy installed with the Windows installer is updated with the next installer', async () => {
+  const plan = await checkForUpdate({ apiBase: `${base}/repo`, current: '0.1.0', platform: 'win32', arch: 'x64', installer: true });
+  assert.equal(plan?.asset?.name, 'MiniVault-0.2.0-win-x64-setup.exe');
+  // No installer for this architecture in the release: nothing to install, rather than the zip.
+  const arm = await checkForUpdate({ apiBase: `${base}/repo`, current: '0.1.0', platform: 'win32', arch: 'arm64', installer: true });
+  assert.equal(arm?.asset, undefined);
 });
 
 test('a rejected token does not block the update check', async () => {
@@ -224,4 +236,26 @@ test('Windows install script swaps the app folder and starts the new one', { ski
   await waitFor(() => fs.existsSync(path.join(appDir, 'launched.txt')));
   assert.equal((await fsp.readFile(path.join(appDir, 'version.txt'), 'utf8')).trim(), 'new');
   await waitFor(() => !fs.existsSync(`${appDir}.old`) && !fs.existsSync(staging));
+});
+
+test('Windows installer update runs the installer silently and starts the app again', { skip: process.platform !== 'win32' }, async () => {
+  const dir = path.join(root, 'win-setup');
+  await fsp.mkdir(dir, { recursive: true });
+  // A stand-in installer that records its arguments.
+  const setup = path.join(dir, 'setup.cmd');
+  await fsp.writeFile(setup, `@echo %*> "${path.join(dir, 'args.txt')}"\r\n`);
+  const exe = path.join(dir, 'MiniVault.exe');
+  const launcher = path.join(dir, 'launch.cmd');
+  await fsp.writeFile(launcher, `@echo started> "${path.join(dir, 'launched.txt')}"\r\n`);
+  const script = path.join(dir, 'install.ps1');
+  await fsp.writeFile(script, windowsSetupScript());
+
+  const r = await runScript('powershell.exe', [
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
+    '-AppPid', String(fakeApp()), '-Setup', setup, '-Exe', exe, '-Launch', launcher,
+  ]);
+  assert.equal(r.status, 0, r.out);
+  await waitFor(() => fs.existsSync(path.join(dir, 'launched.txt')));
+  assert.match(await fsp.readFile(path.join(dir, 'args.txt'), 'utf8'), /\/VERYSILENT/);
+  await waitFor(() => !fs.existsSync(setup));
 });

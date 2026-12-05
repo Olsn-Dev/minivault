@@ -1,0 +1,99 @@
+; Windows installer for MiniVault, built with Inno Setup 6.
+;
+; Built by the release workflow from the folder electron-builder makes, once per architecture:
+;   ISCC.exe /DAppVersion=0.2.6 /DArch=x64 /DAppFiles=..\..\release\win-unpacked /DOutputDir=..\..\release build\installer\minivault.iss
+;
+; MiniVault is installed for the current user only (%LOCALAPPDATA%\Programs\MiniVault), so it
+; needs no administrator rights and can update itself. Vaults, sign-in and settings live
+; elsewhere and are left alone when the app is uninstalled.
+
+#ifndef AppVersion
+  #error Pass the version: /DAppVersion=x.y.z
+#endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#ifndef AppFiles
+  #error Pass the unpacked app folder: /DAppFiles=...
+#endif
+#ifndef OutputDir
+  #define OutputDir "."
+#endif
+
+[Setup]
+; Never change AppId: Windows uses it to find an earlier installation to upgrade.
+AppId={{6B0B6F61-2D7C-4E52-9C31-5E0A8B7D4F19}
+AppName=MiniVault
+AppVersion={#AppVersion}
+AppVerName=MiniVault {#AppVersion}
+AppPublisher=MiniVault
+AppPublisherURL=https://github.com/Olsn-Dev/minivault
+AppSupportURL=https://github.com/Olsn-Dev/minivault/issues
+AppUpdatesURL=https://github.com/Olsn-Dev/minivault/releases
+AppCopyright=MIT License
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=MiniVault
+VersionInfoDescription=MiniVault installer
+DefaultDirName={autopf}\MiniVault
+DefaultGroupName=MiniVault
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+DisableReadyPage=yes
+PrivilegesRequired=lowest
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+#endif
+MinVersion=10.0.17763
+OutputDir={#OutputDir}
+OutputBaseFilename=MiniVault-{#AppVersion}-win-{#Arch}-setup
+SetupIconFile=icon.ico
+UninstallDisplayIcon={app}\MiniVault.exe
+UninstallDisplayName=MiniVault
+WizardStyle=modern
+WizardSizePercent=100
+WizardImageFile=wizard-100.bmp,wizard-150.bmp,wizard-200.bmp
+WizardSmallImageFile=small-100.bmp,small-150.bmp,small-200.bmp
+WizardImageStretch=no
+ShowLanguageDialog=auto
+Compression=lzma2/max
+SolidCompression=yes
+; Close a running MiniVault before files are replaced, and start it again afterwards.
+CloseApplications=yes
+RestartApplications=no
+; Code signing goes here once there is a certificate, e.g.:
+; SignTool=signtool sign /fd sha256 /tr http://timestamp.example /td sha256 $f
+; SignedUninstaller=yes
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+; The Swedish texts come with Inno Setup itself (none are kept in this repository).
+#if FileExists(AddBackslash(CompilerPath) + "Languages\Swedish.isl")
+Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl"
+#endif
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "{#AppFiles}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; The app folder is replaced as a whole on update, so files of an older version must not linger.
+Type: filesandordirs; Name: "{app}\resources"
+Type: filesandordirs; Name: "{app}\locales"
+
+[Icons]
+Name: "{autoprograms}\MiniVault"; Filename: "{app}\MiniVault.exe"
+Name: "{autodesktop}\MiniVault"; Filename: "{app}\MiniVault.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\MiniVault.exe"; Description: "{cm:LaunchProgram,MiniVault}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Left behind by the in-app updater.
+Type: filesandordirs; Name: "{app}.old"
+Type: filesandordirs; Name: "{app}.update"
