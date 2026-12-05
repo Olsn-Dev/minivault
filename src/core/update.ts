@@ -33,7 +33,7 @@ export interface UpdatePlan {
 }
 
 export class UpdateError extends Error {
-  readonly code: 'network' | 'http' | 'noAsset' | 'checksum' | 'unpack' | 'folder';
+  readonly code: 'network' | 'http' | 'noAsset' | 'checksum' | 'unpack' | 'folder' | 'launch';
   constructor(code: UpdateError['code'], message: string) {
     super(message);
     this.name = 'UpdateError';
@@ -305,32 +305,17 @@ Log "update: done"
 }
 
 /**
- * PowerShell script for a copy installed with the Windows installer: waits until MiniVault has
- * quit, runs the new installer without any windows (it keeps the folder and choices of the
- * first installation), then starts MiniVault again. If the installer fails, the old copy is
- * still in place and is started instead.
+ * Arguments for an installed copy's update: the new installer runs silently, waits until the
+ * app (pid) has quit, closes any MiniVault process still holding a file, writes a log, and starts
+ * MiniVault again when it is done (see build/installer/minivault.iss). No script in between:
+ * the app starts the installer itself.
  */
-export function windowsSetupScript(): string {
-  return `param([int]$AppPid, [string]$Setup, [string]$Exe, [string]$Launch = "")
-$ErrorActionPreference = "Stop"
-$log = Join-Path $env:TEMP "minivault-update.log"
-function Log($m) { Add-Content -Path $log -Value ("{0}  {1}" -f (Get-Date -Format s), $m) }
-function Start-App() {
-  if ($Launch) { & $Launch $Exe } else { Start-Process -FilePath $Exe }
-}
-Log "update (installer): waiting for $AppPid"
-try { Wait-Process -Id $AppPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
-Start-Sleep -Milliseconds 500
-try {
-  $p = Start-Process -FilePath $Setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NOCANCEL","/SP-" -Wait -PassThru
-  Log "installer exit code $($p.ExitCode)"
-} catch {
-  Log "installer failed: $($_.Exception.Message)"
-}
-Start-App
-try { Remove-Item -LiteralPath $Setup -Force } catch {}
-Log "update: done"
-`;
+export function windowsSetupArgs(pid: number, logFile: string): string[] {
+  return [
+    '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL', '/SP-',
+    '/CLOSEAPPLICATIONS', '/FORCECLOSEAPPLICATIONS',
+    '/update=1', `/waitpid=${pid}`, `/LOG=${logFile}`,
+  ];
 }
 
 /** Shell script for macOS: same steps as the Windows script, for MiniVault.app. */

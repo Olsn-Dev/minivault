@@ -92,8 +92,51 @@ Name: "{autodesktop}\MiniVault"; Filename: "{app}\MiniVault.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\MiniVault.exe"; Description: "{cm:LaunchProgram,MiniVault}"; Flags: nowait postinstall skipifsilent
+; In-app update (/update=1): start MiniVault again when the new version is installed.
+Filename: "{app}\MiniVault.exe"; Flags: nowait; Check: IsUpdate
 
 [UninstallDelete]
 ; Left behind by the in-app updater.
 Type: filesandordirs; Name: "{app}.old"
 Type: filesandordirs; Name: "{app}.update"
+
+[Code]
+// The in-app update starts this installer with /update=1 /waitpid=<pid of MiniVault> and then
+// quits. Wait until MiniVault has quit, so its files are free to replace. Any MiniVault process
+// still holding a file after that is closed by Restart Manager (/FORCECLOSEAPPLICATIONS).
+const
+  SYNCHRONIZE = $00100000;
+
+function OpenProcess(dwDesiredAccess: Cardinal; bInheritHandle: LongBool; dwProcessId: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): LongBool;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
+function InitializeSetup(): Boolean;
+var
+  Pid: Cardinal;
+  H: THandle;
+begin
+  Pid := StrToIntDef(ExpandConstant('{param:waitpid|0}'), 0);
+  if Pid <> 0 then
+  begin
+    Log(Format('Waiting for MiniVault (process %d) to quit', [Pid]));
+    H := OpenProcess(SYNCHRONIZE, False, Pid);
+    if H <> 0 then
+    begin
+      WaitForSingleObject(H, 60000);
+      CloseHandle(H);
+    end;
+    // Its helper processes quit right after it.
+    Sleep(1500);
+    Log('MiniVault has quit');
+  end;
+  Result := True;
+end;

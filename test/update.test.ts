@@ -23,7 +23,7 @@ import {
   parseNotes,
   UpdateError,
   windowsInstallScript,
-  windowsSetupScript,
+  windowsSetupArgs,
 } from '../src/core/update.ts';
 
 let root: string;
@@ -238,24 +238,14 @@ test('Windows install script swaps the app folder and starts the new one', { ski
   await waitFor(() => !fs.existsSync(`${appDir}.old`) && !fs.existsSync(staging));
 });
 
-test('Windows installer update runs the installer silently and starts the app again', { skip: process.platform !== 'win32' }, async () => {
-  const dir = path.join(root, 'win-setup');
-  await fsp.mkdir(dir, { recursive: true });
-  // A stand-in installer that records its arguments.
-  const setup = path.join(dir, 'setup.cmd');
-  await fsp.writeFile(setup, `@echo %*> "${path.join(dir, 'args.txt')}"\r\n`);
-  const exe = path.join(dir, 'MiniVault.exe');
-  const launcher = path.join(dir, 'launch.cmd');
-  await fsp.writeFile(launcher, `@echo started> "${path.join(dir, 'launched.txt')}"\r\n`);
-  const script = path.join(dir, 'install.ps1');
-  await fsp.writeFile(script, windowsSetupScript());
-
-  const r = await runScript('powershell.exe', [
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
-    '-AppPid', String(fakeApp()), '-Setup', setup, '-Exe', exe, '-Launch', launcher,
-  ]);
-  assert.equal(r.status, 0, r.out);
-  await waitFor(() => fs.existsSync(path.join(dir, 'launched.txt')));
-  assert.match(await fsp.readFile(path.join(dir, 'args.txt'), 'utf8'), /\/VERYSILENT/);
-  await waitFor(() => !fs.existsSync(setup));
+test('Windows installer update: silent, waits for the app, closes leftovers, logs, starts the app again', () => {
+  const args = windowsSetupArgs(4242, 'C:\\Users\\a b\\AppData\\Roaming\\MiniVault\\updates\\install.log');
+  for (const a of ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/FORCECLOSEAPPLICATIONS', '/update=1', '/waitpid=4242']) {
+    assert.ok(args.includes(a), `${a} missing`);
+  }
+  assert.ok(args.some((a) => a.startsWith('/LOG=') && a.endsWith('install.log')));
+  // The installer only starts MiniVault again when it is an update (see minivault.iss).
+  const iss = fs.readFileSync(path.join(import.meta.dirname, '..', 'build', 'installer', 'minivault.iss'), 'utf8');
+  assert.match(iss, /Check: IsUpdate/);
+  assert.match(iss, /\{param:waitpid\|0\}/);
 });

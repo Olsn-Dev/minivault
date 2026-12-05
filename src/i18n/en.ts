@@ -243,6 +243,7 @@ export const en = {
   'update.err.noAsset': 'There is no update file for this system ({details}).',
   'update.err.checksum': 'The downloaded file was damaged, so nothing was installed. Try again. ({details})',
   'update.err.unpack': 'The update could not be unpacked ({details}).',
+  'update.err.launch': 'The installer could not be started, so MiniVault was not updated. Use the download page instead. ({details})',
   'update.err.folder': 'MiniVault is not in a folder of its own, so it cannot replace itself safely. Move the app into its own folder, or update from the download page. Other files found: {details}',
 
   // ----- GitHub errors -----

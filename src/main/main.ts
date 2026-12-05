@@ -11,7 +11,7 @@ import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadSession, saveSession } from './token-store.ts';
 import { TokenKeeper } from '../core/token-keeper.ts';
-import { checkUpdate, installUpdate, updateProgress } from './updater.ts';
+import { checkUpdate, cleanUpdates, installUpdate, startSetupUpdate, updateProgress } from './updater.ts';
 import { UpdateError } from '../core/update.ts';
 import { csvSeparator, toCsv } from '../core/export.ts';
 import { billOfMaterials, totals } from '../core/structure.ts';
@@ -593,8 +593,26 @@ function createWindow() {
   });
 }
 
+// CI only (MINIVAULT_UPDATE_TEST=1): the installed app updates itself with the given installer,
+// exactly like the in-app update, so the whole path is tested on a real Windows machine.
+const updateTest = process.env.MINIVAULT_UPDATE_TEST === '1'
+  ? process.argv.find((a) => a.startsWith('--test-setup-update='))?.slice('--test-setup-update='.length)
+  : undefined;
+
 if (!process.argv.includes('--selftest')) {
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    createWindow();
+    if (updateTest) {
+      setTimeout(() => {
+        startSetupUpdate(updateTest).then(() => setTimeout(() => app.quit(), 300), (e) => {
+          console.error('UPDATE TEST FAIL', e);
+          app.exit(2);
+        });
+      }, 3000);
+    } else {
+      cleanUpdates();
+    }
+  });
   app.on('window-all-closed', () => app.quit());
 }
 

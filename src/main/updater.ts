@@ -18,7 +18,7 @@ import {
   parseNotes,
   UpdateError,
   windowsInstallScript,
-  windowsSetupScript,
+  windowsSetupArgs,
   type UpdatePlan,
 } from '../core/update.ts';
 import type { MessageKey } from '../i18n/index.ts';
@@ -127,16 +127,9 @@ export async function installUpdate(): Promise<void> {
     progress = { ...progress, phase: 'installing' };
     const scriptDir = path.join(app.getPath('userData'), 'updates');
     if (target.kind === 'winSetup') {
-      const script = path.join(scriptDir, 'install-update.ps1');
-      await fsp.writeFile(script, windowsSetupScript());
-      spawn(
-        'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
-          '-AppPid', String(process.pid), '-Setup', zip, '-Exe', process.execPath],
-        { detached: true, stdio: 'ignore', windowsHide: true },
-      ).unref();
-      // The script deletes the installer when it is done.
-      setTimeout(() => app.quit(), 600);
+      await startSetupUpdate(zip);
+      // The installer waits until MiniVault has quit, and starts it again when it is done.
+      setTimeout(() => app.quit(), 300);
       return;
     }
     if (target.kind === 'win') {
@@ -192,4 +185,45 @@ function findDirWith(root: string, file: string): string | null {
     if (d.isDirectory() && fs.existsSync(path.join(root, d.name, file))) return path.join(root, d.name);
   }
   return null;
+}
+
+/**
+ * Starts the new installer for an installed copy and returns once it is running, so the app can
+ * quit. Throws (and the app stays open) if the installer does not start: better than closing and
+ * never coming back. The installer writes its log next to it in the updates folder.
+ */
+export async function startSetupUpdate(setup: string): Promise<void> {
+  const log = path.join(path.dirname(setup), 'install.log');
+  await fsp.rm(log, { force: true });
+  const child = spawn(setup, windowsSetupArgs(process.pid, log), { detached: true, stdio: 'ignore' });
+  let failure: string | null = null;
+  child.on('error', (e) => (failure = e.message));
+  child.on('exit', (code) => (failure ??= `installer quit early (exit code ${code})`));
+  child.unref();
+  // Inno Setup starts its log as soon as it runs; until then it is only unpacking itself.
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (failure) break;
+    if (fs.existsSync(log)) return;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new UpdateError('launch', failure ?? 'the installer did not start within 30 seconds');
+}
+
+/** Removes installers and logs left in the updates folder by an earlier update. */
+export function cleanUpdates(): void {
+  const dir = path.join(app.getPath('userData'), 'updates');
+  // Later, so a just-finished installer has quit and its file is no longer in use.
+  setTimeout(() => {
+    if (progress.phase === 'downloading' || progress.phase === 'installing') return;
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const n of names.filter((x) => /-setup\.exe$|^install\.log$|^install-update\.ps1$/.test(x))) {
+      fs.rm(path.join(dir, n), { force: true }, () => undefined);
+    }
+  }, 60_000).unref();
 }

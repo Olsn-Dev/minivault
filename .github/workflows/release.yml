@@ -82,6 +82,30 @@ jobs:
           $p = Start-Process -FilePath "$dir\MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Self-test of the installed app failed: $($p.ExitCode)" }
           if (-not (Test-Path "$dir\unins000.exe")) { throw "Uninstaller missing" }
+          # In-app update, end to end: the installed app (window open, helper processes running)
+          # starts the installer on itself and quits; the installer must wait for it, install,
+          # and start MiniVault again.
+          $env:MINIVAULT_UPDATE_TEST = "1"
+          $env:MINIVAULT_USER_DATA = "$env:RUNNER_TEMP\ud-update-test"
+          $updates = "$env:MINIVAULT_USER_DATA\updates"
+          New-Item -ItemType Directory -Force -Path $updates | Out-Null
+          Copy-Item $setup.FullName "$updates\$($setup.Name)"
+          $log = "$updates\install.log"
+          $app = Start-Process -FilePath "$dir\MiniVault.exe" -ArgumentList "--test-setup-update=$updates\$($setup.Name)" -PassThru
+          $null = $app.Handle  # so ExitCode is available after it quits
+          if (-not $app.WaitForExit(90000)) { throw "MiniVault did not quit to let the installer run" }
+          if ($app.ExitCode -ne 0) { throw "MiniVault could not start the installer (exit code $($app.ExitCode))" }
+          $deadline = (Get-Date).AddSeconds(240)
+          do {
+            Start-Sleep -Seconds 2
+            $relaunched = Get-Process MiniVault -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\MiniVault.exe" }
+          } until ($relaunched -or (Get-Date) -gt $deadline)
+          if (Test-Path $log) { Get-Content $log | Select-Object -Last 40 }
+          if (-not $relaunched) { throw "MiniVault was not started again after the update" }
+          if (-not (Select-String -Path $log -Pattern "Installation process succeeded" -Quiet)) { throw "The installer did not succeed" }
+          $relaunched | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          Remove-Item Env:MINIVAULT_UPDATE_TEST, Env:MINIVAULT_USER_DATA
           $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
       - uses: actions/upload-artifact@v7

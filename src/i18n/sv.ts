@@ -234,6 +234,7 @@ export const sv: Record<MessageKey, string> = {
   'update.err.noAsset': 'Det finns ingen uppdateringsfil för det här systemet ({details}).',
   'update.err.checksum': 'Den nedladdade filen var skadad, så inget installerades. Försök igen. ({details})',
   'update.err.unpack': 'Uppdateringen kunde inte packas upp ({details}).',
+  'update.err.launch': 'Installationen kunde inte startas, så MiniVault uppdaterades inte. Använd nedladdningssidan i stället. ({details})',
   'update.err.folder': 'MiniVault ligger inte i en egen mapp, så den kan inte byta ut sig själv på ett säkert sätt. Flytta appen till en egen mapp, eller uppdatera från nedladdningssidan. Andra filer i mappen: {details}',
 
   'gh.expired': 'Koden har gått ut. Börja om inloggningen.',
