@@ -15,7 +15,7 @@ type Screen =
   | { kind: 'loading' }
   | { kind: 'startError'; error: ErrorInfo }
   | { kind: 'notConfigured' }
-  | { kind: 'signIn' }
+  | { kind: 'signIn'; oldSignIn?: boolean }
   | { kind: 'picker'; user: GitHubUser }
   | { kind: 'vault'; user: GitHubUser; vault: VaultRef };
 
@@ -27,8 +27,8 @@ function App({ info }: { info: AppInfo }) {
     setScreen({ kind: 'loading' });
     const r = await mv.currentUser();
     if (!r.ok) return setScreen({ kind: 'startError', error: r.error });
-    const { user, configured } = r.value;
-    if (!user) return setScreen(configured ? { kind: 'signIn' } : { kind: 'notConfigured' });
+    const { user, configured, oldSignIn } = r.value;
+    if (!user) return setScreen(configured ? { kind: 'signIn', oldSignIn } : { kind: 'notConfigured' });
     await afterSignIn(user);
   }
 
@@ -68,7 +68,7 @@ function App({ info }: { info: AppInfo }) {
     case 'notConfigured':
       return <NotConfigured />;
     case 'signIn':
-      return <SignIn onSignedIn={afterSignIn} />;
+      return <SignIn onSignedIn={afterSignIn} oldSignIn={screen.oldSignIn} />;
     case 'picker':
       return <VaultPicker user={screen.user} onOpened={(vault) => setScreen({ kind: 'vault', user: screen.user, vault })} onSignOut={signOut} />;
     case 'vault':

@@ -65,12 +65,15 @@ export interface MiniVaultApi {
   appInfo(): Promise<AppInfo>;
   setLanguage(lang: Lang): Promise<void>;
 
-  currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean }>>;
+  /** oldSignIn: a sign-in from before 0.3.0 was dropped; the user must sign in again. */
+  currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean; oldSignIn?: boolean }>>;
   startSignIn(): Promise<Result<DeviceStart>>;
   /** `remember`: keep the sign-in for the next start (stored in the app's own folder). */
   waitSignIn(remember: boolean): Promise<Result<GitHubUser>>;
   cancelSignIn(): Promise<void>;
   openSignInPage(): Promise<void>;
+  /** Opens the GitHub page where MiniVault is installed and its repositories chosen. */
+  openInstallPage(): Promise<void>;
   signOut(): Promise<void>;
 
   listRepos(): Promise<Result<GitHubRepo[]>>;
@@ -141,7 +144,7 @@ export interface MiniVaultApi {
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
   'appInfo', 'setLanguage',
-  'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'signOut',
+  'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',

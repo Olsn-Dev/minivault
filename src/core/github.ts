@@ -1,5 +1,10 @@
 // Minimal GitHub client: device-flow sign-in, user info and repositories.
 // Uses plain fetch so it runs both in Electron's main process and in tests.
+//
+// MiniVault signs in as a GitHub App (not an OAuth app): each person chooses on GitHub which
+// repositories MiniVault may use, and the token only reaches those. Tokens expire after
+// 8 hours and are renewed with a refresh token; neither step needs a client secret, because
+// the token comes from the device flow.
 
 export interface GitHubEndpoints {
   /** e.g. https://github.com */
@@ -17,6 +22,26 @@ export interface DeviceCode {
   interval: number;
   /** Seconds until the code expires. */
   expiresIn: number;
+}
+
+/** What a sign-in or a refresh gives back. */
+export interface TokenSet {
+  token: string;
+  /** Missing when the app does not use expiring tokens. */
+  refreshToken?: string;
+  /** Milliseconds since 1970 when `token` stops working. */
+  expiresAt?: number;
+  /** Milliseconds since 1970 when `refreshToken` stops working. */
+  refreshExpiresAt?: number;
+}
+
+/** An account (personal or organization) where MiniVault is installed. */
+export interface GitHubInstallation {
+  id: number;
+  account: string;
+  isOrg: boolean;
+  /** True when the account chose "All repositories". */
+  allRepos: boolean;
 }
 
 export interface GitHubUser {
@@ -81,12 +106,6 @@ export interface GitHubOrg {
   avatarUrl: string;
 }
 
-/**
- * Scopes requested at sign-in. Only `repo`: GitHub has no narrower scope for OAuth apps that
- * gives access to private repositories and Git LFS locks. The user's public profile (name)
- * needs no scope. Organizations are found without `read:org` (see listOrgs).
- */
-export const SCOPES = ['repo'];
 
 export type GitHubErrorCode =
   | 'expired'
@@ -121,10 +140,9 @@ export class GitHubClient {
   // ----- Device flow -----
 
   async requestDeviceCode(): Promise<DeviceCode> {
-    if (!this.endpoints.clientId) throw new GitHubError('notConfigured', 'No OAuth client ID configured.');
+    if (!this.endpoints.clientId) throw new GitHubError('notConfigured', 'No GitHub App client ID configured.');
     const body = await this.form(`${this.endpoints.webUrl}/login/device/code`, {
       client_id: this.endpoints.clientId,
-      scope: SCOPES.join(' '),
     });
     if (typeof body.device_code !== 'string') {
       throw new GitHubError('unknown', `Unexpected response: ${JSON.stringify(body)}`);
@@ -139,10 +157,10 @@ export class GitHubClient {
   }
 
   /**
-   * Polls until the user has approved the code in the browser. Resolves with the token.
+   * Polls until the user has approved the code in the browser. Resolves with the tokens.
    * Honors `slow_down`, and rejects with 'expired' / 'denied' / abort.
    */
-  async pollForToken(code: DeviceCode, signal?: AbortSignal, sleep = defaultSleep): Promise<string> {
+  async pollForToken(code: DeviceCode, signal?: AbortSignal, sleep = defaultSleep): Promise<TokenSet> {
     let interval = code.interval;
     const deadline = Date.now() + code.expiresIn * 1000;
     while (Date.now() < deadline) {
@@ -152,7 +170,7 @@ export class GitHubClient {
         device_code: code.deviceCode,
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
       });
-      if (typeof body.access_token === 'string') return body.access_token;
+      if (typeof body.access_token === 'string') return tokenSet(body);
       switch (body.error) {
         case 'authorization_pending':
           continue;
@@ -168,6 +186,28 @@ export class GitHubClient {
       }
     }
     throw new GitHubError('expired', 'The code expired.');
+  }
+
+  /**
+   * Gets a new token with the refresh token. The old token and refresh token stop working.
+   * Rejects with 'unauthorized' when the refresh token is no longer valid (sign in again).
+   */
+  async refresh(refreshToken: string): Promise<TokenSet> {
+    const body = await this.form(`${this.endpoints.webUrl}/login/oauth/access_token`, {
+      client_id: this.endpoints.clientId,
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    if (typeof body.access_token === 'string') return tokenSet(body);
+    if (body.error === 'bad_refresh_token' || body.error === 'unauthorized_client' || body.error === 'incorrect_client_credentials') {
+      throw new GitHubError('unauthorized', String(body.error_description ?? body.error));
+    }
+    throw new GitHubError('unknown', String(body.error_description ?? body.error ?? 'Unknown error'));
+  }
+
+  /** Page on GitHub where people install MiniVault and choose its repositories. */
+  installUrl(slug: string): string {
+    return `${this.endpoints.webUrl}/apps/${encodeURIComponent(slug)}/installations/new`;
   }
 
   // ----- REST API -----
@@ -187,33 +227,43 @@ export class GitHubClient {
     }
   }
 
-  /** Repositories the user can access, most recently updated first. */
-  async listRepos(token: string): Promise<GitHubRepo[]> {
-    const out: GitHubRepo[] = [];
+  /** Accounts where MiniVault is installed and the user has access. */
+  async installations(token: string): Promise<GitHubInstallation[]> {
+    const out: GitHubInstallation[] = [];
     for (let page = 1; page <= 10; page++) {
-      const list = await this.api<RawRepo[]>(
-        token,
-        `/user/repos?per_page=100&page=${page}&sort=updated&affiliation=owner,collaborator,organization_member`,
+      const body = await this.api<{ installations: { id: number; account: { login: string; type?: string }; repository_selection?: string }[] }>(
+        token, `/user/installations?per_page=100&page=${page}`,
       );
-      out.push(...list.map(mapRepo));
-      if (list.length < 100) break;
+      out.push(...body.installations.map((i) => ({
+        id: i.id, account: i.account.login, isOrg: i.account.type === 'Organization', allRepos: i.repository_selection === 'all',
+      })));
+      if (body.installations.length < 100) break;
     }
     return out;
   }
 
   /**
-   * Organizations the user can create a vault in. Without the `read:org` scope GitHub only lists
-   * some memberships, so owners of repositories the user can push to are added as well.
+   * Repositories MiniVault may use, most recently updated first: those of its installations,
+   * not every repository the user can see (public repositories elsewhere are left out).
    */
-  async listOrgs(token: string, me?: string): Promise<GitHubOrg[]> {
-    const list = await this.api<{ login: string; avatar_url: string }[]>(token, '/user/orgs?per_page=100').catch(() => []);
-    const orgs = new Map(list.map((o) => [o.login, { login: o.login, avatarUrl: o.avatar_url }]));
-    if (me) {
-      for (const r of await this.listRepos(token).catch(() => [])) {
-        if (r.ownerIsOrg && r.owner !== me && r.canPush && !orgs.has(r.owner)) orgs.set(r.owner, { login: r.owner, avatarUrl: '' });
+  async listRepos(token: string): Promise<GitHubRepo[]> {
+    const seen = new Map<string, GitHubRepo>();
+    for (const inst of await this.installations(token)) {
+      for (let page = 1; page <= 20; page++) {
+        const body = await this.api<{ repositories: RawRepo[] }>(token, `/user/installations/${inst.id}/repositories?per_page=100&page=${page}`);
+        for (const r of body.repositories) seen.set(r.full_name.toLowerCase(), mapRepo(r));
+        if (body.repositories.length < 100) break;
       }
     }
-    return [...orgs.values()].sort((a, b) => a.login.localeCompare(b.login));
+    return [...seen.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  /** Organizations where MiniVault is installed, so a vault can be created there. */
+  async listOrgs(token: string): Promise<GitHubOrg[]> {
+    return (await this.installations(token))
+      .filter((i) => i.isOrg)
+      .map((i) => ({ login: i.account, avatarUrl: '' }))
+      .sort((a, b) => a.login.localeCompare(b.login));
   }
 
   /** Creates a private repository for the user (org = null) or in an organization. */
@@ -317,7 +367,7 @@ export class GitHubClient {
     } catch (e) {
       throw new GitHubError('network', (e as Error).message);
     }
-    if (res.status === 404) throw new GitHubError('notConfigured', 'Unknown OAuth client ID.', 404);
+    if (res.status === 404) throw new GitHubError('notConfigured', 'Unknown GitHub App client ID.', 404);
     return (await res.json().catch(() => ({}))) as Record<string, unknown>;
   }
 
@@ -363,6 +413,17 @@ interface RawRepo {
   description: string | null;
   updated_at: string;
   permissions?: { push?: boolean };
+}
+
+function tokenSet(body: Record<string, unknown>): TokenSet {
+  const now = Date.now();
+  const secs = (v: unknown) => (typeof v === 'number' && v > 0 ? now + v * 1000 : undefined);
+  return {
+    token: String(body.access_token),
+    refreshToken: typeof body.refresh_token === 'string' && body.refresh_token ? body.refresh_token : undefined,
+    expiresAt: secs(body.expires_in),
+    refreshExpiresAt: secs(body.refresh_token_expires_in),
+  };
 }
 
 function mapRepo(r: RawRepo): GitHubRepo {

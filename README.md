@@ -115,7 +115,7 @@ sequenceDiagram
 | App | Electron + TypeScript + React |
 | Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses |
 | Locks | Git LFS locks (`lockable`) using GitHub's built-in lock service |
-| Sign-in | GitHub device flow with the `repo` scope. "Remember me" keeps the token in a file only your user account can read; otherwise it is kept in memory only |
+| Sign-in | MiniVault is a GitHub App: you choose on GitHub which repositories it may use, and it cannot reach any others. Device flow sign-in; the token lasts 8 hours and renews itself. "Remember me" keeps it in a file only your user account can read; otherwise it is kept in memory only |
 | Updates | Checks GitHub Releases and verifies the download against `SHA256SUMS`. Installed copies run the next installer silently; zip copies swap the app folder. Then it restarts |
 | Revisions | Annotated Git tags `rev/<file>/<letter>` |
 | Languages | English and Swedish, chosen from the system language |
@@ -187,10 +187,11 @@ On Mac, the app must be in a folder you can write to, such as **Applications** (
 ### 3. Sign in and choose a vault
 
 1. Click **Sign in with GitHub**. A GitHub page opens and the code is already copied: paste it and approve MiniVault.
-2. Choose your team's vault under **Connect to an existing vault**, or create a new one.
-3. Choose a normal local folder (not OneDrive, Dropbox or iCloud) and click **Download vault**.
+2. The first time, click **Choose repositories on GitHub**, install MiniVault on your account and pick the vault repositories (**Only select repositories**). MiniVault cannot see anything else. Joining someone else's vault? You only need to accept their invitation.
+3. Choose your team's vault under **Connect to an existing vault**, or create a new one.
+4. Choose a normal local folder (not OneDrive, Dropbox or iCloud) and click **Download vault**.
 
-Setting MiniVault up for a team? The **[setup guide](docs/setup.md)** covers registering the app with GitHub, creating the private repository, inviting members and the first day for a new user.
+Setting MiniVault up for a team? The **[setup guide](docs/setup.md)** covers installing MiniVault on GitHub, creating the private repository, inviting members and the first day for a new user.
 
 ## Your files are safe
 
@@ -257,6 +258,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] History and revisions in the interface
 - [x] [Setup guide for teams](docs/setup.md)
 - [x] Register the official OAuth app and publish the first release
+- [x] GitHub App: choose which repositories MiniVault may use (0.3.0)
 - [x] Update from inside the app, Windows on ARM, folders (0.1.1)
 - [x] Released / changed status, revisions that survive moves, export packages
 - [x] Structure tab, previews, where-used, bill of materials, activity, notifications (0.2.4)
@@ -277,7 +279,7 @@ git clone https://github.com/Olsn-Dev/minivault.git
 cd minivault
 npm install
 npm test        # integration tests (two users against a local LFS test server)
-npm start       # build and start the app (needs a GitHub OAuth client ID, see docs/setup.md)
+npm start       # build and start the app (uses the MiniVault GitHub App; see docs/setup.md for your own)
 npm run dev     # start against a fake GitHub and a local LFS server, no account needed
 npm run dev -- 2  # the same, with two windows for two test users
 ```

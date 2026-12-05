@@ -4,6 +4,15 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+### Changed
+- **MiniVault is now a GitHub App, and you choose which repositories it may use.** Before, signing in gave MiniVault access to every repository you can reach. Now you install MiniVault on GitHub, pick the vault repositories, and its token reaches nothing else. Change the choice at any time under GitHub → Settings → Applications.
+- **Sign in once more** after updating: the old sign-in is dropped on purpose. The first time, click **Choose repositories on GitHub** in the vault list.
+- The sign-in token lasts 8 hours and MiniVault renews it by itself, so you stay signed in as before.
+- A vault created in MiniVault is added to MiniVault's repositories automatically. To create one in an organization, MiniVault must be installed there first.
+- People you invite with **Team** see the vault as soon as they accept, without choosing anything.
+
 ## [0.2.6] - 2026-12-05
 
 ### Added

@@ -18,7 +18,7 @@ export function NotConfigured() {
   );
 }
 
-export function SignIn({ onSignedIn }: { onSignedIn(user: GitHubUser): void }) {
+export function SignIn({ onSignedIn, oldSignIn }: { onSignedIn(user: GitHubUser): void; oldSignIn?: boolean }) {
   const { t, tErr } = useI18n();
   const [device, setDevice] = useState<DeviceStart | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -63,7 +63,9 @@ export function SignIn({ onSignedIn }: { onSignedIn(user: GitHubUser): void }) {
         {!device && (
           <>
             <h2>{t('signin.title')}</h2>
+            {oldSignIn && <div className="infobox">{t('signin.newApp')}</div>}
             <p className="muted">{t('signin.text')}</p>
+            <p className="muted small">{t('signin.access')}</p>
             {error && <div className="warnbox">{tErr(error)}</div>}
             <label className="row" style={{ alignItems: 'flex-start' }}>
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />

@@ -144,12 +144,20 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
                 ))}
               </div>
               {selected && !selected.private && <div className="warnbox">{t('picker.publicWarning')}</div>}
+              <div className="row small">
+                <span className="muted grow">{t('picker.accessHint')}</span>
+                <button onClick={() => mv.openInstallPage()}>{t('picker.chooseRepos')}</button>
+              </div>
             </>
           )}
 
           {tab === 'create' && (
             <div className="stack">
               <p className="muted">{t('picker.createText')}</p>
+              <p className="muted small">
+                {t('picker.orgHint')}{' '}
+                <button className="link" onClick={() => mv.openInstallPage()}>{t('picker.chooseRepos')}</button>
+              </p>
               <div className="row">
                 <select value={newOwner} onChange={(e) => setNewOwner(e.target.value)} aria-label={t('picker.owner')}>
                   <option value="">{user.login}</option>
@@ -160,7 +168,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
                 <span>/</span>
                 <input className="grow" type="text" placeholder={t('picker.namePlaceholder')} value={newName} onChange={(e) => setNewName(e.target.value)} aria-label={t('picker.name')} />
               </div>
-              {newName && !REPO_NAME.test(newName.trim()) && <div className="small" style={{ color: 'var(--danger)' }}>{t('err.invalidRepoName')}</div>}
+              {newName && !REPO_NAME.test(newName.trim()) && <div className="small" style={{ color: 'var(--red)' }}>{t('err.invalidRepoName')}</div>}
               <label className="row small" style={{ gap: 8 }}>
                 <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} />
                 <span>{t('picker.protect')}</span>

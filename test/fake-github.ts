@@ -1,6 +1,8 @@
 // Fake GitHub (device flow + the few REST endpoints MiniVault uses) for tests and
-// for running the app locally without a real OAuth app. Repositories are bare Git
-// repositories on disk.
+// for running the app locally without a real GitHub App. Repositories are bare Git
+// repositories on disk. Like the real MiniVault GitHub App, sign-in gives an expiring token
+// with a refresh token, and MiniVault is "installed" on every account that owns a repository
+// (see `uninstalled` and `hidden` to take that away).
 //
 // Approve a pending sign-in with:  POST /fake/approve  {"userCode": "...", "login": "anna"}
 
@@ -24,6 +26,12 @@ export interface FakeGitHub {
   slowDownOnce: boolean;
   /** Rulesets need a paid plan (like a private repository on GitHub Free). */
   rulesetsNeedPlan: boolean;
+  /** Accounts where MiniVault is not installed. */
+  uninstalled: Set<string>;
+  /** Repositories (owner/name) left out of MiniVault's installation. */
+  hidden: Set<string>;
+  /** Refresh tokens handed out and not yet used. */
+  refreshTokens(): string[];
   approve(userCode: string, login: string): void;
   deny(userCode: string): void;
   pendingCodes(): string[];
@@ -65,6 +73,15 @@ export async function startFakeGitHub(opts: {
   const state = { slowDownOnce: false, rulesetsNeedPlan: false };
   let nextId = 100;
   let counter = 0;
+  const uninstalled = new Set<string>();
+  const hidden = new Set<string>();
+  /** refresh token -> login */
+  const refresh = new Map<string, string>();
+  const tokens = (login: string) => {
+    const r = `ghr-${login}-${++counter}`;
+    refresh.set(r, login);
+    return { access_token: tokenFor(login), token_type: 'bearer', scope: '', expires_in: 28800, refresh_token: r, refresh_token_expires_in: 15897600 };
+  };
 
   // Pick up repositories that already exist on disk (when restarting the dev server).
   if (fs.existsSync(opts.reposDir)) {
@@ -123,6 +140,12 @@ export async function startFakeGitHub(opts: {
       }
       if (req.method === 'POST' && url.pathname === '/login/oauth/access_token') {
         const p = params();
+        if (p.grant_type === 'refresh_token') {
+          const login = refresh.get(p.refresh_token);
+          if (!login || p.client_id !== clientId) return json(200, { error: 'bad_refresh_token', error_description: 'The refresh token passed is incorrect or expired.' });
+          refresh.delete(p.refresh_token);
+          return json(200, tokens(login));
+        }
         const entry = pending.find((e) => e.deviceCode === p.device_code);
         if (!entry) return json(200, { error: 'expired_token' });
         if (state.slowDownOnce) {
@@ -132,7 +155,7 @@ export async function startFakeGitHub(opts: {
         if (entry.denied) return json(200, { error: 'access_denied' });
         if (!entry.approvedFor) return json(200, { error: 'authorization_pending' });
         pending.splice(pending.indexOf(entry), 1);
-        return json(200, { access_token: tokenFor(entry.approvedFor), token_type: 'bearer', scope: 'repo' });
+        return json(200, tokens(entry.approvedFor));
       }
       if (req.method === 'GET' && url.pathname === '/login/device') {
         // A tiny approval page so the dev setup can be used by hand.
@@ -152,6 +175,11 @@ export async function startFakeGitHub(opts: {
           `<!doctype html><title>Fake GitHub</title><body style="font:16px system-ui;margin:40px">` +
             `<h1>Fake GitHub device login</h1>${forms || '<p>No pending codes. Click "Sign in" in MiniVault, then reload.</p>'}`,
         );
+      }
+      if (req.method === 'GET' && /^\/apps\/[^/]+\/installations\/new$/.test(url.pathname)) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end('<!doctype html><title>Fake GitHub</title><body style="font:16px system-ui;margin:40px"><h1>Install MiniVault</h1>' +
+          '<p>In the fake GitHub, MiniVault is installed on every account and repository. Go back to MiniVault.</p>');
       }
       if (req.method === 'POST' && url.pathname === '/fake/approve') {
         const p = params();
@@ -175,19 +203,31 @@ export async function startFakeGitHub(opts: {
         const other = opts.users.find((x) => x.login === decodeURIComponent(userMatch[1]));
         return other ? json(200, { login: other.login, name: other.name }) : json(404, { message: 'Not Found' });
       }
-      if (req.method === 'GET' && url.pathname === '/user/orgs') {
-        return json(200, orgs.map((login) => ({ login, avatar_url: '' })));
-      }
-      if (req.method === 'GET' && url.pathname === '/user/repos') {
-        // Simplification: every fake user is a collaborator on every repository.
+      // Installations: one per account that owns a repository, plus the user's own account and
+      // the organizations (simplification: every fake user is a collaborator on every repository).
+      const accounts = () => [...new Set([u.login, ...orgs, ...repos.map((r) => r.owner)])].filter((a) => !uninstalled.has(a));
+      const installId = (account: string) => 1 + [...new Set([...opts.users.map((x) => x.login), ...orgs, ...repos.map((r) => r.owner)])].indexOf(account);
+      if (req.method === 'GET' && url.pathname === '/user/installations') {
         const page = Number(url.searchParams.get('page') ?? 1);
-        return json(200, page === 1 ? repos.map(repoJson) : []);
+        const list = accounts().map((a) => ({
+          id: installId(a), account: { login: a, type: orgs.includes(a) ? 'Organization' : 'User' }, repository_selection: 'selected',
+        }));
+        return json(200, { total_count: list.length, installations: page === 1 ? list : [] });
+      }
+      const instRepos = url.pathname.match(/^\/user\/installations\/(\d+)\/repositories$/);
+      if (req.method === 'GET' && instRepos) {
+        const account = accounts().find((a) => installId(a) === Number(instRepos[1]));
+        if (!account) return json(404, { message: 'Not Found' });
+        const page = Number(url.searchParams.get('page') ?? 1);
+        const list = repos.filter((r) => r.owner === account && !hidden.has(`${r.owner}/${r.name}`)).map(repoJson);
+        return json(200, { total_count: list.length, repositories: page === 1 ? list : [] });
       }
       const orgMatch = url.pathname.match(/^\/orgs\/([^/]+)\/repos$/);
       if (req.method === 'POST' && (url.pathname === '/user/repos' || orgMatch)) {
         const p = params() as unknown as { name: string; description?: string };
         const owner = orgMatch ? decodeURIComponent(orgMatch[1]) : u.login;
         if (orgMatch && !orgs.includes(owner)) return json(404, { message: 'Not Found' });
+        if (uninstalled.has(owner)) return json(403, { message: 'Resource not accessible by integration' });
         if (repos.some((r) => r.owner === owner && r.name.toLowerCase() === p.name.toLowerCase())) {
           return json(422, { message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] });
         }
@@ -285,6 +325,9 @@ export async function startFakeGitHub(opts: {
     set rulesetsNeedPlan(v) {
       state.rulesetsNeedPlan = v;
     },
+    uninstalled,
+    hidden,
+    refreshTokens: () => [...refresh.keys()],
     approve(userCode, login) {
       const e = pending.find((x) => x.userCode === userCode);
       if (!e) throw new Error(`Unknown user code ${userCode}`);

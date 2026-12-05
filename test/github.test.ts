@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { GitHubClient, GitHubError, isValidRepoName, noreplyEmail } from '../src/core/github.ts';
+import { GitHubClient, GitHubError, isValidRepoName, noreplyEmail, type TokenSet } from '../src/core/github.ts';
+import { TokenKeeper } from '../src/core/token-keeper.ts';
 import { startFakeGitHub, type FakeGitHub } from './fake-github.ts';
 
 let gh: FakeGitHub;
@@ -31,7 +32,7 @@ after(async () => {
   await fsp.rm(root, { recursive: true, force: true });
 });
 
-test('device flow: waits for approval, handles slow_down, returns a token', async () => {
+test('device flow: waits for approval, handles slow_down, returns an expiring token', async () => {
   const code = await client.requestDeviceCode();
   assert.match(code.userCode, /^ABCD-\d+$/);
   assert.ok(code.verificationUri.endsWith('/login/device'));
@@ -41,13 +42,26 @@ test('device flow: waits for approval, handles slow_down, returns a token', asyn
     polls++;
     if (polls === 3) gh.approve(code.userCode, 'anna');
   };
-  const token = await client.pollForToken(code, undefined, sleep);
-  assert.equal(token, 'tok-anna');
+  const got = await client.pollForToken(code, undefined, sleep);
+  assert.equal(got.token, 'tok-anna');
+  assert.ok(got.refreshToken);
+  assert.ok(got.expiresAt && got.expiresAt > Date.now() + 7 * 3600_000 && got.expiresAt <= Date.now() + 8 * 3600_000);
+  assert.ok(got.refreshExpiresAt && got.refreshExpiresAt > got.expiresAt);
   assert.ok(polls >= 3);
-  const user = await client.getUser(token);
+  const user = await client.getUser(got.token);
   assert.equal(user.login, 'anna');
   assert.equal(user.name, 'Anna Andersson');
   assert.equal(noreplyEmail(user), '1+anna@users.noreply.github.com');
+});
+
+test('refresh: a new token without a client secret; a used refresh token is refused', async () => {
+  const code = await client.requestDeviceCode();
+  gh.approve(code.userCode, 'bertil');
+  const first = await client.pollForToken(code, undefined, noSleep);
+  const next = await client.refresh(first.refreshToken!);
+  assert.equal(next.token, 'tok-bertil');
+  assert.notEqual(next.refreshToken, first.refreshToken);
+  await assert.rejects(client.refresh(first.refreshToken!), (e: unknown) => e instanceof GitHubError && e.code === 'unauthorized');
 });
 
 test('device flow: denied and cancelled', async () => {
@@ -85,6 +99,19 @@ test('create and list private repositories, personal and in an organization', as
   const list = await client.listRepos('tok-bertil');
   assert.deepEqual(list.map((x) => x.fullName).sort(), ['anna/cad-vault', 'team/car-2027']);
   assert.deepEqual((await client.listOrgs('tok-anna')).map((x) => x.login), ['team']);
+
+  // Only repositories MiniVault was given are listed.
+  gh.hidden.add('anna/cad-vault');
+  gh.uninstalled.add('team');
+  try {
+    assert.deepEqual((await client.listRepos('tok-bertil')).map((x) => x.fullName), []);
+    assert.deepEqual(await client.listOrgs('tok-anna'), [], 'an organization without MiniVault is not offered');
+    await assert.rejects(client.createRepo('tok-anna', 'team', 'car-2028', ''), (e: unknown) => e instanceof GitHubError && e.code === 'forbidden');
+  } finally {
+    gh.hidden.clear();
+    gh.uninstalled.clear();
+  }
+  assert.equal(client.installUrl('minivault-plm'), `${gh.url}/apps/minivault-plm/installations/new`);
   assert.equal(await client.getDisplayName('tok-anna', 'bertil'), 'Bertil Berg');
   assert.equal(await client.getDisplayName('tok-anna', 'nobody'), 'nobody');
 });
@@ -133,4 +160,29 @@ test('team: invite, list, withdraw and remove; protect released revisions', asyn
   } finally {
     gh.rulesetsNeedPlan = false;
   }
+});
+
+test('token keeper: renews shortly before expiry, once, and signs out when the refresh token is gone', async () => {
+  const code = await client.requestDeviceCode();
+  gh.approve(code.userCode, 'anna');
+  const first = await client.pollForToken(code, undefined, noSleep);
+  const changes: (TokenSet | null)[] = [];
+  let now = Date.now();
+  const keeper = new TokenKeeper(client, (t) => changes.push(t), () => now);
+  keeper.set(first);
+
+  await keeper.ensureFresh();
+  assert.equal(changes.length, 0, 'a fresh token is left alone');
+
+  now = first.expiresAt! - 5 * 60_000; // five minutes left
+  await Promise.all([keeper.ensureFresh(), keeper.ensureFresh(), keeper.ensureFresh()]);
+  assert.equal(changes.length, 1, 'three callers, one renewal');
+  assert.notEqual(changes[0]?.refreshToken, first.refreshToken);
+  assert.equal(keeper.tokens, changes[0]);
+
+  // The refresh token was revoked on GitHub (the app was removed): sign in again.
+  keeper.set({ ...keeper.tokens!, refreshToken: 'ghr-revoked', expiresAt: now });
+  await keeper.ensureFresh();
+  assert.equal(keeper.tokens, null);
+  assert.equal(changes.at(-1), null);
 });

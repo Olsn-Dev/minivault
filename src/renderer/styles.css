@@ -180,6 +180,7 @@ td.check, th.check { width: 44px; }
 .modal li { padding: 8px 12px; border-bottom: 1px solid var(--ink); }
 .modal li:last-child { border-bottom: none; }
 .warnbox { background: var(--red); color: var(--white); border: var(--border); padding: 14px 16px; font-weight: 700; line-height: 1.5; }
+.infobox { background: var(--yellow); color: var(--ink); border: var(--border); padding: 14px 16px; font-weight: 700; line-height: 1.5; }
 .spinner {
   width: 16px; height: 16px; border: 3px solid var(--grey); border-top-color: var(--ink);
   border-radius: 50%; animation: spin 0.7s linear infinite; display: inline-block; vertical-align: middle;

@@ -3,13 +3,14 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } fr
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, GitError } from '../core/git.ts';
-import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode } from '../core/github.ts';
+import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode, type TokenSet } from '../core/github.ts';
 import { Vault, VaultError, type CheckinResult } from '../core/vault.ts';
 import { isLang, t, type MessageKey } from '../i18n/index.ts';
 import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView } from '../shared/api.ts';
 import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
-import { deleteToken, loadToken, saveToken } from './token-store.ts';
+import { deleteToken, loadSession, saveSession } from './token-store.ts';
+import { TokenKeeper } from '../core/token-keeper.ts';
 import { checkUpdate, installUpdate, updateProgress } from './updater.ts';
 import { UpdateError } from '../core/update.ts';
 import { csvSeparator, toCsv } from '../core/export.ts';
@@ -84,7 +85,18 @@ async function outside(what: string, fn: () => unknown): Promise<void> {
 const endpoints = loadEndpoints();
 const github = new GitHubClient(endpoints);
 let settings = loadSettings();
-let token: string | null = null;
+/** "Remember me": keep the tokens on disk, so a renewed token must be saved too. */
+let remember = true;
+/** Shared with every vault, so Git and Git LFS use a renewed token at once. */
+const gitAuth = { token: '', urlPrefix: endpoints.authPrefix };
+const keeper = new TokenKeeper(github, (t) => {
+  if (t) {
+    gitAuth.token = t.token;
+    saveSession(t, remember);
+  } else {
+    forgetSignIn(); // the refresh token is no longer valid: sign in again
+  }
+});
 let user: GitHubUser | null = null;
 let pendingSignIn: { code: DeviceCode; abort: AbortController } | null = null;
 let vault: Vault | null = null;
@@ -103,10 +115,10 @@ function globalGitConfig(): string {
 }
 
 function vaultOptions(owner: string, repo: string) {
-  if (!token || !user) throw new VaultError('err.notSignedIn');
+  if (!keeper.tokens || !user) throw new VaultError('err.notSignedIn');
   return {
     me: user.login,
-    auth: { token, urlPrefix: endpoints.authPrefix },
+    auth: gitAuth,
     identity: { name: user.name || user.login, email: noreplyEmail(user) },
     globalConfigPath: globalGitConfig(),
     lfsUrl: endpoints.lfsTemplate ? fill(endpoints.lfsTemplate, owner, repo) : undefined,
@@ -147,6 +159,7 @@ function toErrorInfo(e: unknown): ErrorInfo {
 
 async function wrap<T>(fn: () => Promise<T>): Promise<Result<T>> {
   try {
+    await ensureFreshToken();
     return { ok: true, value: await fn() };
   } catch (e) {
     console.error(e);
@@ -176,15 +189,20 @@ const api: MiniVaultApi = {
   currentUser: () =>
     wrap(async () => {
       const configured = Boolean(endpoints.clientId);
-      if (!token) token = loadToken();
-      if (!token) return { user: null, configured };
+      if (!keeper.tokens) {
+        const stored = loadSession();
+        if (stored.kind === 'oldSignIn') return { user: null, configured, oldSignIn: true };
+        if (stored.kind === 'none') return { user: null, configured };
+        setTokens(stored.tokens);
+        remember = true;
+        await ensureFreshToken();
+        if (!keeper.tokens) return { user: null, configured };
+      }
       try {
-        user = await github.getUser(token);
+        user = await github.getUser(keeper.tokens.token);
       } catch (e) {
         if (e instanceof GitHubError && e.code === 'unauthorized') {
-          deleteToken();
-          token = null;
-          user = null;
+          forgetSignIn();
           return { user: null, configured };
         }
         throw e;
@@ -199,15 +217,16 @@ const api: MiniVaultApi = {
       await outside('copy code', () => clipboard.writeText(code.userCode));
       return { userCode: code.userCode, verificationUri: code.verificationUri, expiresIn: code.expiresIn };
     }),
-  waitSignIn: (remember) =>
+  waitSignIn: (rememberMe) =>
     wrap(async () => {
       const p = pendingSignIn;
       if (!p) throw new VaultError('err.notSignedIn');
-      const newToken = await github.pollForToken(p.code, p.abort.signal);
-      const u = await github.getUser(newToken);
-      token = newToken;
+      const got = await github.pollForToken(p.code, p.abort.signal);
+      const u = await github.getUser(got.token);
+      setTokens(got);
       user = u;
-      saveToken(newToken, remember !== false);
+      remember = rememberMe !== false;
+      saveSession(got, remember);
       pendingSignIn = null;
       return u;
     }),
@@ -219,17 +238,19 @@ const api: MiniVaultApi = {
     const p = pendingSignIn;
     if (p) await outside(`open ${p.code.verificationUri}`, () => shell.openExternal(p.code.verificationUri));
   },
+  async openInstallPage() {
+    const url = github.installUrl(endpoints.appSlug);
+    await outside(`open ${url}`, () => shell.openExternal(url));
+  },
   async signOut() {
-    deleteToken();
-    token = null;
-    user = null;
+    forgetSignIn();
     vault = null;
     vaultRef = null;
   },
 
   // ----- Repositories -----
   listRepos: () => wrap(async () => github.listRepos(requireToken())),
-  listOrgs: () => wrap(async () => github.listOrgs(requireToken(), user?.login)),
+  listOrgs: () => wrap(async () => github.listOrgs(requireToken())),
   createRepo: (org, name) =>
     wrap(async () => {
       if (!isValidRepoName(name)) throw new VaultError('err.invalidRepoName');
@@ -475,7 +496,7 @@ const api: MiniVaultApi = {
     const v = vault;
     if (v) await outside('show in folder', () => shell.showItemInFolder(path.join(v.dir, p)));
   },
-  checkUpdate: () => wrap(() => checkUpdate(token ?? loadToken())),
+  checkUpdate: () => wrap(() => checkUpdate(keeper.tokens?.token ?? null)),
   installUpdate: () => wrap(() => installUpdate()),
   async updateProgress() {
     return updateProgress();
@@ -488,9 +509,27 @@ const api: MiniVaultApi = {
   },
 };
 
+function setTokens(t: TokenSet) {
+  keeper.set(t);
+  gitAuth.token = t.token;
+}
+
+function forgetSignIn() {
+  deleteToken();
+  keeper.set(null);
+  gitAuth.token = '';
+  user = null;
+}
+
+/** Renews the token shortly before it expires; also called before every request. */
+function ensureFreshToken(): Promise<void> {
+  return keeper.ensureFresh();
+}
+setInterval(() => void ensureFreshToken(), 5 * 60_000).unref?.();
+
 function requireToken(): string {
-  if (!token) throw new VaultError('err.notSignedIn');
-  return token;
+  if (!keeper.tokens) throw new VaultError('err.notSignedIn');
+  return keeper.tokens.token;
 }
 
 for (const name of API_METHODS) {
