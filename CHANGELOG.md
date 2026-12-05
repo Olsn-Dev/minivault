@@ -4,9 +4,14 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-05
+
 ### Added
 - **Windows installer** (`MiniVault-x.y.z-win-x64-setup.exe` and `win-arm64`): installs MiniVault for the current user without administrator rights, adds it to the Start menu (and the desktop if you want) and to **Settings → Apps**, from where it can be uninstalled. Vaults, files and sign-in are kept. The zip files are still there for those who prefer them.
 - An installed MiniVault updates itself by running the next installer silently, so Windows always shows the right version.
+
+### Changed
+- A copy from a zip keeps updating from the zip. To move to the installer, run it once and then delete the old folder; your vaults and sign-in carry over.
 
 ## [0.2.5] - 2026-12-05
 
