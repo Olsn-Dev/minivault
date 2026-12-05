@@ -74,14 +74,46 @@ jobs:
       - name: Test the installer (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        timeout-minutes: 15
         run: |
           $setup = Get-ChildItem release\*-setup.exe | Select-Object -First 1
           $dir = "$env:RUNNER_TEMP\MiniVault-installed"
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Installer failed: $($p.ExitCode)" }
-          $p = Start-Process -FilePath "$dir\MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Self-test of the installed app failed: $($p.ExitCode)" }
+          $logs = "$env:RUNNER_TEMP\installer-logs"
+          New-Item -ItemType Directory -Force -Path $logs | Out-Null
+          function Show-Diagnostics {
+            Get-Process | Where-Object { $_.Path -like "$dir*" -or $_.Name -like "*unins*" -or $_.Name -like "*setup*" -or $_.Name -like "*.tmp" } |
+              Format-Table Id, Name, Path -AutoSize | Out-String | Write-Host
+            Get-ChildItem $logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
+          }
+          # Runs a program and waits at most $seconds (Start-Process -Wait has no limit).
+          function Invoke-Bounded([string]$file, [string[]]$arguments, [int]$seconds) {
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+            $null = $p.Handle  # so ExitCode is available after it quits
+            if (-not $p.WaitForExit($seconds * 1000)) {
+              Show-Diagnostics
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw "$file did not finish within $seconds seconds"
+            }
+            return $p.ExitCode
+          }
+          # Stops every MiniVault process of the installed copy, including helpers started late.
+          function Stop-MiniVault {
+            for ($i = 0; $i -lt 15; $i++) {
+              $left = Get-Process MiniVault -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" }
+              if (-not $left) { return }
+              $left | Stop-Process -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 2
+            }
+            Show-Diagnostics
+            throw "MiniVault processes would not stop"
+          }
+
+          $code = Invoke-Bounded $setup.FullName @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir", "/LOG=$logs\install.log") 300
+          if ($code -ne 0) { Show-Diagnostics; throw "Installer failed: $code" }
+          $code = Invoke-Bounded "$dir\MiniVault.exe" @("--selftest") 120
+          if ($code -ne 0) { throw "Self-test of the installed app failed: $code" }
           if (-not (Test-Path "$dir\unins000.exe")) { throw "Uninstaller missing" }
+
           # In-app update, end to end: the installed app (window open, helper processes running)
           # starts the installer on itself and quits; the installer must wait for it, install,
           # and start MiniVault again.
@@ -91,23 +123,23 @@ jobs:
           New-Item -ItemType Directory -Force -Path $updates | Out-Null
           Copy-Item $setup.FullName "$updates\$($setup.Name)"
           $log = "$updates\install.log"
-          $app = Start-Process -FilePath "$dir\MiniVault.exe" -ArgumentList "--test-setup-update=$updates\$($setup.Name)" -PassThru
-          $null = $app.Handle  # so ExitCode is available after it quits
-          if (-not $app.WaitForExit(90000)) { throw "MiniVault did not quit to let the installer run" }
-          if ($app.ExitCode -ne 0) { throw "MiniVault could not start the installer (exit code $($app.ExitCode))" }
+          $code = Invoke-Bounded "$dir\MiniVault.exe" @("--test-setup-update=$updates\$($setup.Name)") 120
+          if ($code -ne 0) { Show-Diagnostics; throw "MiniVault could not start the installer (exit code $code)" }
           $deadline = (Get-Date).AddSeconds(240)
           do {
             Start-Sleep -Seconds 2
             $relaunched = Get-Process MiniVault -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\MiniVault.exe" }
           } until ($relaunched -or (Get-Date) -gt $deadline)
-          if (Test-Path $log) { Get-Content $log | Select-Object -Last 40 }
-          if (-not $relaunched) { throw "MiniVault was not started again after the update" }
-          if (-not (Select-String -Path $log -Pattern "Installation process succeeded" -Quiet)) { throw "The installer did not succeed" }
-          $relaunched | Stop-Process -Force
-          Start-Sleep -Seconds 3
+          if (Test-Path $log) { Copy-Item $log "$logs\update.log" }
+          if (-not $relaunched) { Show-Diagnostics; throw "MiniVault was not started again after the update" }
+          if (-not (Select-String -Path $log -Pattern "Installation process succeeded" -Quiet)) { Show-Diagnostics; throw "The installer did not succeed" }
+          Write-Host "Update test passed: installed, and MiniVault started again."
+          Start-Sleep -Seconds 5
+          Stop-MiniVault
           Remove-Item Env:MINIVAULT_UPDATE_TEST, Env:MINIVAULT_USER_DATA
-          $p = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Uninstaller failed: $($p.ExitCode)" }
+
+          $code = Invoke-Bounded "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$logs\uninstall.log") 180
+          if ($code -ne 0) { Show-Diagnostics; throw "Uninstaller failed: $code" }
       - uses: actions/upload-artifact@v7
         with:
           name: minivault-${{ runner.os }}-${{ runner.arch }}
