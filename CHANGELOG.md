@@ -4,6 +4,21 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+### Added
+- **Versions.** Every check-in counts up, and the file list shows the version as *B.4*: revision B and the fourth check-in since it was released. Before the first release a file shows *–.3*; a just-released file shows only *B*. Moving a file does not count as a version. The history panel shows the version of every entry, and the CSV file list has a Version column.
+- **Part number, description and material** are read from the SolidWorks custom properties (also configuration-specific ones) without SolidWorks. They show in the file list, the file panel and the BOM CSV, and the search finds them.
+- **Reviews.** Select a file and ask a colleague to review the checked-in version. The reviewer approves or rejects it with a comment; a new check-in makes the review out of date. You can never approve your own request. Under **Settings** (⚙) a vault can require an approved review before a revision is released.
+- **Change orders.** The new **Changes** tab holds numbered change orders (ECO-1, ECO-2 …) with a title, a reason and the files involved. Release all its files in one go; the order closes when every file is released.
+- **To-dos for people**: give a to-do to someone and set a due date. The To-do tab filters *For me* and *Written by me*, sorts by due date and marks late to-dos. Write @name in a comment to mention someone. New to-dos, mentions and review requests aimed at you show a notification.
+- **Compare two versions**: tick two entries in the history panel to see the previews, size, properties and references side by side.
+- **Version and revision in the file (Windows with SolidWorks)**: turn it on under Settings, and MiniVault writes the *Version* and *Revision* custom properties through SolidWorks at check-in and release, so title blocks can show them. Files with unsaved changes in SolidWorks are left alone and reported. Off by default.
+- **PDF and STEP export (Windows with SolidWorks)**: exporting released revisions can also save drawings as PDF and parts and assemblies as STEP.
+
+### Changed
+- The top bar has a settings button (⚙) and wraps on narrow windows.
+
 ## [0.4.2] - 2026-12-05
 
 0.4.1 was never published; its changes ship in 0.4.2.
