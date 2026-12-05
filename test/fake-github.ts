@@ -22,6 +22,8 @@ export interface FakeGitHub {
   users: FakeUser[];
   /** Respond with slow_down on the next token poll. */
   slowDownOnce: boolean;
+  /** Rulesets need a paid plan (like a private repository on GitHub Free). */
+  rulesetsNeedPlan: boolean;
   approve(userCode: string, login: string): void;
   deny(userCode: string): void;
   pendingCodes(): string[];
@@ -40,6 +42,10 @@ interface Repo {
   name: string;
   description: string;
   updatedAt: string;
+  /** login -> role (the owner is always admin). */
+  collaborators?: Map<string, 'admin' | 'write' | 'read'>;
+  invitations?: { id: number; login: string; role: 'write' | 'read' }[];
+  rulesets?: { id: number; name: string; target: string; enforcement: string; conditions: unknown; rules: { type: string }[] }[];
 }
 
 export const tokenFor = (login: string) => `tok-${login}`;
@@ -56,7 +62,8 @@ export async function startFakeGitHub(opts: {
   const pending: Pending[] = [];
   const repos: Repo[] = [];
   const orgs = opts.orgs ?? [];
-  const state = { slowDownOnce: false };
+  const state = { slowDownOnce: false, rulesetsNeedPlan: false };
+  let nextId = 100;
   let counter = 0;
 
   // Pick up repositories that already exist on disk (when restarting the dev server).
@@ -191,6 +198,68 @@ export async function startFakeGitHub(opts: {
         repos.unshift(r);
         return json(201, repoJson(r));
       }
+      // ----- Team and rulesets -----
+      const repoMatch = url.pathname.match(/^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/);
+      const repo = repoMatch && repos.find((r) => r.owner === decodeURIComponent(repoMatch[1]) && r.name === decodeURIComponent(repoMatch[2]));
+      if (repoMatch && repo) {
+        const rest = repoMatch[3] ?? '';
+        repo.collaborators ??= new Map();
+        repo.invitations ??= [];
+        repo.rulesets ??= [];
+        const role = (login: string) => (login === repo.owner || orgs.includes(repo.owner) ? 'admin' : repo.collaborators!.get(login) ?? 'write');
+        const isAdmin = role(u.login) === 'admin';
+        const perms = (r: string) => ({ admin: r === 'admin', maintain: false, push: r !== 'read', pull: true });
+        if (req.method === 'GET' && rest === '') return json(200, { ...repoJson(repo), permissions: perms(role(u.login)) });
+        if (req.method === 'GET' && rest === '/collaborators') {
+          const list = [[repo.owner, 'admin'] as const, ...[...repo.collaborators].filter(([l]) => l !== repo.owner)];
+          return json(200, list.map(([login, r]) => ({ login, role_name: r, permissions: perms(r) })));
+        }
+        if (!isAdmin && rest !== '/collaborators') return json(403, { message: 'Must have admin rights to Repository.' });
+        const collab = rest.match(/^\/collaborators\/([^/]+)$/);
+        if (collab && req.method === 'PUT') {
+          const login = decodeURIComponent(collab[1]);
+          if (!opts.users.some((x) => x.login === login)) return json(404, { message: 'Not Found' });
+          if (repo.collaborators.has(login) || login === repo.owner) {
+            res.writeHead(204);
+            return res.end();
+          }
+          const p = params() as { permission?: string };
+          const inv = { id: nextId++, login, role: p.permission === 'pull' ? ('read' as const) : ('write' as const) };
+          repo.invitations.push(inv);
+          return json(201, { id: inv.id, invitee: { login }, permissions: inv.role });
+        }
+        if (collab && req.method === 'DELETE') {
+          repo.collaborators.delete(decodeURIComponent(collab[1]));
+          res.writeHead(204);
+          return res.end();
+        }
+        if (req.method === 'GET' && rest === '/invitations') {
+          return json(200, repo.invitations.map((i) => ({ id: i.id, invitee: { login: i.login }, permissions: i.role })));
+        }
+        const invMatch = rest.match(/^\/invitations\/(\d+)$/);
+        if (invMatch && req.method === 'DELETE') {
+          repo.invitations = repo.invitations.filter((i) => i.id !== Number(invMatch[1]));
+          res.writeHead(204);
+          return res.end();
+        }
+        if (rest.startsWith('/rulesets') && state.rulesetsNeedPlan) {
+          return json(403, { message: 'Upgrade to GitHub Pro or make this repository public to enable this feature.' });
+        }
+        if (req.method === 'GET' && rest === '/rulesets') {
+          return json(200, repo.rulesets.map(({ id, name, target, enforcement }) => ({ id, name, target, enforcement })));
+        }
+        const rsMatch = rest.match(/^\/rulesets\/(\d+)$/);
+        if (req.method === 'GET' && rsMatch) {
+          const r = repo.rulesets.find((x) => x.id === Number(rsMatch[1]));
+          return r ? json(200, r) : json(404, { message: 'Not Found' });
+        }
+        if (req.method === 'POST' && rest === '/rulesets') {
+          const p = params() as unknown as { name: string; target: string; enforcement: string; conditions: unknown; rules: { type: string }[] };
+          const r = { id: nextId++, ...p };
+          repo.rulesets.push(r);
+          return json(201, r);
+        }
+      }
       json(404, { message: `Not Found: ${req.method} ${url.pathname}` });
     } catch (e) {
       json(500, { message: String(e) });
@@ -209,6 +278,12 @@ export async function startFakeGitHub(opts: {
     },
     set slowDownOnce(v) {
       state.slowDownOnce = v;
+    },
+    get rulesetsNeedPlan() {
+      return state.rulesetsNeedPlan;
+    },
+    set rulesetsNeedPlan(v) {
+      state.rulesetsNeedPlan = v;
     },
     approve(userCode, login) {
       const e = pending.find((x) => x.userCode === userCode);

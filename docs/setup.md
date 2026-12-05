@@ -84,11 +84,29 @@ include a limited LFS quota. See the current numbers under **Settings → Billin
 plans** on GitHub. SolidWorks files are large, and every check-in stores a full new copy,
 so keep an eye on usage for big assemblies.
 
+MiniVault shows an estimate at the bottom of the window (**Storage ≈ … of 10 GB**) and warns at
+80 % and 95 %. Click it to see which files use the most, to change the quota if you have bought
+more, and to remove older versions cached on your own computer. The estimate covers the open
+vault only; GitHub adds up all repositories of the same owner. To use less:
+
+- Check in when something is finished. In between, use **Intermediate…** to save a copy on
+  your own computer only (it is not uploaded and not a backup).
+- Checking in a file you did not change uploads nothing; MiniVault offers to just hand it back.
+- Keep exports (STEP, PDF) that you can make again out of the vault, or add them only for
+  released revisions.
+
 ---
 
 ## 3. Invite the team
 
 Every user needs their own GitHub account (free) with **write** access to the vault.
+
+**The quick way: in MiniVault.** Open the vault and click **Team** at the top. Type each
+person's GitHub username, choose *Can change files* or *Can only read*, and click **Invite**.
+They get an e-mail from GitHub and must accept it. You need administrator rights on the
+repository. For an organization, step 3 below (approving MiniVault) is still needed once.
+
+**Or on GitHub:**
 
 **Repository in an organization**
 
@@ -150,7 +168,12 @@ you save changes to them by mistake.
 
 Each released revision is a Git tag named `rev/<file>/<letter>`. By default, anyone with write
 access could change or delete such a tag with Git outside MiniVault. A GitHub *tag ruleset*
-stops that on the server:
+stops that on the server.
+
+**In MiniVault:** tick *Protect released revisions* when you create a vault, or click **Team →
+Protect** later. This needs administrator rights.
+
+**Or on GitHub:**
 
 1. In the repository, open **Settings → Rules → Rulesets → New ruleset → New tag ruleset**.
 2. Name it, for example, *Released revisions*, and set **Enforcement status** to **Active**.

@@ -118,6 +118,11 @@ function requireVault(): Vault {
   return vault;
 }
 
+function requireRef(): VaultRef {
+  if (!vaultRef) throw new VaultError('err.noVaultOpen');
+  return vaultRef;
+}
+
 function rememberVault(ref: VaultRef) {
   settings = {
     ...settings,
@@ -419,6 +424,40 @@ const api: MiniVaultApi = {
       fs.writeFileSync(target, toCsv(['File', 'Revision', 'Status', 'Checked out by', 'Checked out at'], rows, csvSeparator(app.getSystemLocale())));
       return target;
     }),
+  storage: () => wrap(async () => requireVault().storage()),
+  cleanLocal: () => wrap(async () => requireVault().cleanLocal()),
+  saveSnapshot: (paths, note) => wrap(async () => requireVault().saveSnapshot(paths, note)),
+  snapshots: () => wrap(async () => requireVault().snapshots()),
+  restoreSnapshot: (id, p) => wrap(async () => requireVault().restoreSnapshot(id, p)),
+  deleteSnapshots: (ids) => wrap(async () => requireVault().deleteSnapshots(ids)),
+  team: () =>
+    wrap(async () => {
+      const ref = requireRef();
+      return github.team(requireToken(), ref.owner, ref.repo);
+    }),
+  invite: (login, role) =>
+    wrap(async () => {
+      const ref = requireRef();
+      const name = login.trim().replace(/^@/, '');
+      if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name)) throw new VaultError('err.invalidLogin');
+      try {
+        return await github.invite(requireToken(), ref.owner, ref.repo, name, role);
+      } catch (e) {
+        if (e instanceof GitHubError && e.code === 'notFound') throw new VaultError('err.userNotFound', { login: name });
+        throw e;
+      }
+    }),
+  removeMember: (login) =>
+    wrap(async () => {
+      const ref = requireRef();
+      await github.removeMember(requireToken(), ref.owner, ref.repo, login);
+    }),
+  cancelInvitation: (id) =>
+    wrap(async () => {
+      const ref = requireRef();
+      await github.cancelInvitation(requireToken(), ref.owner, ref.repo, id);
+    }),
+  protectRevisions: (owner, repo) => wrap(async () => github.protectRevisions(requireToken(), owner, repo)),
   folders: () =>
     wrap(async () => {
       const v = requireVault();

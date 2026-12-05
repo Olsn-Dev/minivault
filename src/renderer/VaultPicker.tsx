@@ -20,6 +20,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
   const [parent, setParent] = useState<string | null>(null);
   const [warning, setWarning] = useState<'cloud' | 'notEmpty' | null>(null);
   const [selective, setSelective] = useState(false);
+  const [protect, setProtect] = useState(true);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -78,6 +79,9 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
       }
       owner = c.value.owner;
       name = c.value.name;
+      // Not available on every GitHub plan: a failure does not stop the setup, and the Team
+      // dialog shows whether revisions are protected.
+      if (protect) await mv.protectRevisions(owner, name);
     } else {
       if (!selected) return;
       owner = selected.owner;
@@ -157,6 +161,10 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
                 <input className="grow" type="text" placeholder={t('picker.namePlaceholder')} value={newName} onChange={(e) => setNewName(e.target.value)} aria-label={t('picker.name')} />
               </div>
               {newName && !REPO_NAME.test(newName.trim()) && <div className="small" style={{ color: 'var(--danger)' }}>{t('err.invalidRepoName')}</div>}
+              <label className="row small" style={{ gap: 8 }}>
+                <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} />
+                <span>{t('picker.protect')}</span>
+              </label>
             </div>
           )}
 

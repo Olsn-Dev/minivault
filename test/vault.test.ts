@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { PNG, swFile } from './sw-fixture.ts';
 import { git } from '../src/core/git.ts';
 import { Vault, VaultError, cleanFolder, nextRevision, revisionTag } from '../src/core/vault.ts';
+import { formatBytes, sizeLevel } from '../src/core/limits.ts';
 import type { MessageKey } from '../src/i18n/index.ts';
 import { startLfsServer, type LfsTestServer } from './lfs-server.ts';
 
@@ -526,4 +527,65 @@ test('structure from SolidWorks files, previews, drawings out of date and the ac
   assert.ok(act2.some((e) => e.files.some((f) => f.change === 'moved')), 'moves are listed');
   const rear = act2.filter((e) => e.kind === 'release' && e.files[0].path.startsWith('Parts/Rear/')).map((e) => e.revision);
   assert.deepEqual(rear, ['C'], 'revisions A and B copied by the move are not new releases');
+});
+
+test('storage used in Git LFS, intermediate versions and size limits', async () => {
+  const put = (p: string, data: Buffer) => fsp.mkdir(path.dirname(file(anna, p)), { recursive: true }).then(() => fsp.writeFile(file(anna, p), data));
+  const before = await anna.storage();
+  const a = randomBytes(30_000);
+  await put('Store/Plate.sldprt', a);
+  await put('Store/Copy of plate.sldprt', a); // the same content is stored once
+  await anna.checkin(['Store/Plate.sldprt', 'Store/Copy of plate.sldprt'], 'Plate');
+  let s = await anna.storage();
+  assert.equal(s.lfsBytes - before.lfsBytes, 30_000);
+  assert.equal(s.versions - before.versions, 1);
+
+  await anna.checkout(['Store/Plate.sldprt']);
+  await edit(anna, 'Store/Plate.sldprt', randomBytes(50_000));
+  assert.equal((await stateOf(anna, 'Store/Plate.sldprt')).size, 50_000);
+
+  // Intermediate version: saved on this computer only, then restored.
+  const snap = await anna.saveSnapshot(['Store/Plate.sldprt'], 'Before the holes');
+  assert.deepEqual(snap.files, [{ path: 'Store/Plate.sldprt', size: 50_000 }]);
+  const saved = await read(anna, 'Store/Plate.sldprt');
+  await edit(anna, 'Store/Plate.sldprt', randomBytes(10));
+  const { backupDir } = await anna.restoreSnapshot(snap.id, 'Store/Plate.sldprt');
+  assert.deepEqual(await read(anna, 'Store/Plate.sldprt'), saved);
+  assert.equal(fs.statSync(path.join(backupDir, 'Store/Plate.sldprt')).size, 10);
+  assert.equal((await anna.snapshots())[0].note, 'Before the holes');
+  const snapBytes = (await anna.storage()).snapshotBytes;
+  assert.ok(snapBytes >= 50_000 && snapBytes < 51_000, `snapshot bytes ${snapBytes}`);
+  const other = await Vault.clone(bare, path.join(root, 'cecilia-store'), opts('cecilia'));
+  assert.equal((await other.snapshots()).length, 0, 'not shared');
+  await rejectsWith(other.restoreSnapshot(snap.id, 'Store/Plate.sldprt'), 'err.snapshotMissing');
+  await rejectsWith(anna.saveSnapshot(['Store/nothing.sldprt'], ''), 'err.nothingToSnapshot');
+
+  await anna.checkin(['Store/Plate.sldprt'], 'Holes');
+  s = await anna.storage();
+  assert.equal(s.lfsBytes - before.lfsBytes, 80_000);
+  // Identical content in two files is counted once, under one of them.
+  const store = s.files.filter((f) => f.path.startsWith('Store/'));
+  assert.equal(store.reduce((n, f) => n + f.bytes, 0), 80_000);
+  assert.equal(store.reduce((n, f) => n + f.versions, 0), 2);
+  await rejectsWith(anna.restoreSnapshot(snap.id, 'Store/Plate.sldprt'), 'err.notCheckedOutByYou');
+  await anna.deleteSnapshots(null);
+  assert.equal((await anna.snapshots()).length, 0);
+
+  // Others see the same storage after getting the latest version, and can clean their copies.
+  await other.getLatest();
+  assert.equal((await other.storage()).lfsBytes, s.lfsBytes);
+  assert.ok((await other.cleanLocal()) >= 0);
+  assert.equal((await read(other, 'Store/Plate.sldprt')).length, 50_000, 'the current version stays');
+
+  // Size limits.
+  assert.equal(sizeLevel(200 * 1024 ** 2, true), 'large');
+  assert.equal(sizeLevel(3 * 1024 ** 3, true), 'plan');
+  assert.equal(sizeLevel(6 * 1024 ** 3, true), 'tooLarge');
+  assert.equal(sizeLevel(120 * 1024 ** 2, false), 'tooLarge');
+  assert.equal(formatBytes(1536, ','), '1,50 KB');
+  const big = path.join(root, 'big.zip');
+  await fsp.writeFile(big, '');
+  await fsp.truncate(big, 101 * 1024 ** 2);
+  await rejectsWith(anna.addFiles([big], 'Store'), 'err.fileTooLargeGit');
+  assert.ok(!fs.existsSync(file(anna, 'Store/big.zip')));
 });

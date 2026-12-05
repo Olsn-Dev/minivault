@@ -1,7 +1,7 @@
 // Types shared between the main process and the UI (the IPC contract).
 import type { Lang, MessageKey, Params } from '../i18n/index.ts';
-import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
-import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, VaultStatus } from '../core/vault.ts';
+import type { GitHubOrg, GitHubRepo, GitHubUser, TeamInfo } from '../core/github.ts';
+import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, Snapshot, StorageUsage, VaultStatus } from '../core/vault.ts';
 import type { StructureIndex } from '../core/structure.ts';
 import type { NoteBlock } from '../core/update.ts';
 
@@ -109,6 +109,23 @@ export interface MiniVaultApi {
   /** The preview picture of a SolidWorks file as a data URL, at most `size` pixels wide. */
   preview(path: string, size: number): Promise<Result<string | null>>;
   activity(): Promise<Result<ActivityEntry[]>>;
+  /** Storage used on GitHub (Git LFS) and on this computer. */
+  storage(): Promise<Result<StorageUsage>>;
+  /** Deletes older versions cached on this computer (they stay on GitHub). Returns the bytes freed. */
+  cleanLocal(): Promise<Result<number>>;
+  /** Saves intermediate versions of files on this computer only. */
+  saveSnapshot(paths: string[], note: string): Promise<Result<Snapshot>>;
+  snapshots(): Promise<Result<Snapshot[]>>;
+  restoreSnapshot(id: string, path: string): Promise<Result<{ backupDir: string }>>;
+  /** null = delete all. */
+  deleteSnapshots(ids: string[] | null): Promise<Result<void>>;
+  /** Who has access to the open vault, open invitations, and whether revisions are protected. */
+  team(): Promise<Result<TeamInfo>>;
+  invite(login: string, role: 'write' | 'read'): Promise<Result<'invited' | 'member'>>;
+  removeMember(login: string): Promise<Result<void>>;
+  cancelInvitation(id: number): Promise<Result<void>>;
+  /** Protects released revisions in a repository with a tag ruleset. */
+  protectRevisions(owner: string, repo: string): Promise<Result<void>>;
   folders(): Promise<Result<{ all: string[]; selected: string[] | null }>>;
   setFolders(folders: string[] | null): Promise<Result<void>>;
   openFile(path: string): Promise<Result<void>>;
@@ -129,6 +146,8 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
-  'history', 'saveVersion', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
+  'history', 'saveVersion', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
+  'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
+  'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

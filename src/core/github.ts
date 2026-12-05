@@ -38,6 +38,44 @@ export interface GitHubRepo {
   canPush: boolean;
 }
 
+/** What a person may do in a vault. */
+export type TeamRole = 'admin' | 'write' | 'read';
+
+export interface TeamMember {
+  login: string;
+  role: TeamRole;
+}
+
+export interface TeamInvitation {
+  id: number;
+  login: string;
+  role: TeamRole;
+}
+
+export interface TeamInfo {
+  /** The signed-in user may invite people and change settings. */
+  isAdmin: boolean;
+  members: TeamMember[];
+  invitations: TeamInvitation[];
+  /**
+   * Released revisions are protected by a tag ruleset. null = could not be checked (no admin
+   * rights, or rulesets are not available for this repository on its GitHub plan).
+   */
+  revisionsProtected: boolean | null;
+  /** Rulesets are not available: a private repository on GitHub Free. */
+  planRequired?: boolean;
+}
+
+/** Name of the tag ruleset MiniVault creates. */
+export const RULESET_NAME = 'Released revisions (MiniVault)';
+const REV_TAGS = 'refs/tags/rev/**';
+
+function roleOf(name: string | undefined, perms?: { admin?: boolean; maintain?: boolean; push?: boolean }): TeamRole {
+  if (name === 'admin' || name === 'maintain' || perms?.admin || perms?.maintain) return 'admin';
+  if (name === 'write' || perms?.push) return 'write';
+  return 'read';
+}
+
 export interface GitHubOrg {
   login: string;
   avatarUrl: string;
@@ -58,6 +96,8 @@ export type GitHubErrorCode =
   | 'notConfigured'
   | 'nameTaken'
   | 'forbidden'
+  | 'notFound'
+  | 'planRequired'
   | 'unknown';
 
 export class GitHubError extends Error {
@@ -186,6 +226,83 @@ export class GitHubClient {
     return mapRepo(repo);
   }
 
+  // ----- Team -----
+
+  /** People with access to the repository, open invitations and whether revisions are protected. */
+  async team(token: string, owner: string, repo: string): Promise<TeamInfo> {
+    const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    const info = await this.api<{ permissions?: { admin?: boolean } }>(token, base);
+    const isAdmin = Boolean(info.permissions?.admin);
+    const raw = await this.api<{ login: string; role_name?: string; permissions?: { admin?: boolean; maintain?: boolean; push?: boolean } }[]>(
+      token, `${base}/collaborators?affiliation=all&per_page=100`,
+    ).catch(() => []);
+    const members = raw.map((m) => ({ login: m.login, role: roleOf(m.role_name, m.permissions) }))
+      .sort((a, b) => a.login.localeCompare(b.login));
+    let invitations: TeamInvitation[] = [];
+    let revisionsProtected: boolean | null = null;
+    let planRequired = false;
+    if (isAdmin) {
+      const inv = await this.api<{ id: number; invitee: { login: string } | null; permissions: string }[]>(token, `${base}/invitations?per_page=100`).catch(() => []);
+      invitations = inv.filter((i) => i.invitee).map((i) => ({ id: i.id, login: i.invitee!.login, role: roleOf(i.permissions) }));
+      try {
+        revisionsProtected = await this.revisionsProtected(token, base);
+      } catch (e) {
+        planRequired = e instanceof GitHubError && e.code === 'planRequired';
+      }
+    }
+    return { isAdmin, members, invitations, revisionsProtected, planRequired };
+  }
+
+  private async revisionsProtected(token: string, base: string): Promise<boolean> {
+    const list = await this.api<{ id: number; target: string; enforcement: string }[]>(token, `${base}/rulesets?per_page=100`);
+    for (const r of list.filter((x) => x.target === 'tag' && x.enforcement === 'active')) {
+      const full = await this.api<{ conditions?: { ref_name?: { include?: string[] } }; rules?: { type: string }[] }>(token, `${base}/rulesets/${r.id}`);
+      const include = full.conditions?.ref_name?.include ?? [];
+      const types = new Set((full.rules ?? []).map((x) => x.type));
+      if ((include.includes(REV_TAGS) || include.includes('~ALL')) && types.has('update') && types.has('deletion')) return true;
+    }
+    return false;
+  }
+
+  /** Invites a GitHub user. `role`: may change files (write) or only read them. */
+  async invite(token: string, owner: string, repo: string, login: string, role: 'write' | 'read'): Promise<'invited' | 'member'> {
+    const r = await this.api<unknown>(
+      token,
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(login)}`,
+      { method: 'PUT', body: JSON.stringify({ permission: role === 'write' ? 'push' : 'pull' }) },
+    );
+    // 201 with an invitation; 204 (no body) if the person already had access.
+    return r === undefined ? 'member' : 'invited';
+  }
+
+  async removeMember(token: string, owner: string, repo: string, login: string): Promise<void> {
+    await this.api(token, `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(login)}`, { method: 'DELETE' });
+  }
+
+  async cancelInvitation(token: string, owner: string, repo: string, id: number): Promise<void> {
+    await this.api(token, `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/invitations/${id}`, { method: 'DELETE' });
+  }
+
+  /**
+   * Creates a tag ruleset so released revisions (tags rev/**) cannot be changed or deleted on the
+   * server. Needs admin rights; private repositories need GitHub Pro, Team or Enterprise.
+   */
+  async protectRevisions(token: string, owner: string, repo: string): Promise<void> {
+    const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    if (await this.revisionsProtected(token, base)) return;
+    await this.api(token, `${base}/rulesets`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: RULESET_NAME,
+        target: 'tag',
+        enforcement: 'active',
+        conditions: { ref_name: { include: [REV_TAGS], exclude: [] } },
+        rules: [{ type: 'update' }, { type: 'deletion' }],
+        bypass_actors: [],
+      }),
+    });
+  }
+
   // ----- Helpers -----
 
   private async form(url: string, params: Record<string, string>): Promise<Record<string, unknown>> {
@@ -220,13 +337,19 @@ export class GitHubClient {
     } catch (e) {
       throw new GitHubError('network', (e as Error).message);
     }
-    if (res.ok) return (await res.json()) as T;
+    if (res.ok) {
+      const text = await res.text();
+      return (text ? JSON.parse(text) : undefined) as T;
+    }
     const body = (await res.json().catch(() => ({}))) as { message?: string; errors?: { message?: string }[] };
     const message = body.message ?? `HTTP ${res.status}`;
+    // Rulesets in a private repository on GitHub Free: "Upgrade to GitHub Pro or make this repository public …"
+    if (res.status === 403 && /upgrade/i.test(message)) throw new GitHubError('planRequired', message, 403);
     if (res.status === 401) throw new GitHubError('unauthorized', message, 401);
     if (res.status === 422 && JSON.stringify(body.errors ?? '').includes('already exists')) {
       throw new GitHubError('nameTaken', message, 422);
     }
+    if (res.status === 404 && init.method === 'PUT') throw new GitHubError('notFound', message, 404);
     if (res.status === 403 || res.status === 404) throw new GitHubError('forbidden', message, res.status);
     throw new GitHubError('unknown', message, res.status);
   }

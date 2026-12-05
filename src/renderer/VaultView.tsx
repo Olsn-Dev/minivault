@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ActivityEntry, FileEntry, HistoryEntry } from '../core/vault.ts';
+import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
 import { descendants, type StructureIndex } from '../core/structure.ts';
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
@@ -9,6 +9,7 @@ import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Busy, LanguagePicker, Modal, Toast, basename, dirname } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
+import { SnapshotDialog, SnapshotList, StorageDialog, TeamDialog, quotaBytes, useBytes, useQuota, useSizeNote } from './Storage.tsx';
 
 /** Lock status is refreshed this often; new versions are fetched every FETCH_EVERY polls. */
 const POLL_MS = 30_000;
@@ -69,6 +70,19 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const [structure, setStructure] = useState<StructureIndex | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
   const [myOnly, setMyOnly] = useState(false);
+  const [usage, setUsage] = useState<StorageUsage | null>(null);
+  const [quotaGb, setQuotaGb] = useQuota(vault.owner);
+  const [panel, setPanel] = useState<null | { kind: 'storage' } | { kind: 'team' } | { kind: 'snapshot'; paths: string[] }>(null);
+  const [storageHidden, setStorageHidden] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const close = () => setMoreOpen(false);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [moreOpen]);
+  const bytes = useBytes();
+  const sizeNote = useSizeNote();
   const seenKey = `minivault.activitySeen.${vault.dir}`;
   const [seen, setSeen] = useState<string | null>(() => localStorage.getItem(seenKey));
   const watchKey = `minivault.watch.${vault.dir}`;
@@ -151,6 +165,16 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     mv.structure().then((r) => r.ok && setStructure(r.value)).finally(() => (structureBusy.current = false));
   }, [status?.checkedAt]);
 
+  // Storage: counted from the history, cached by the main process until something changes.
+  const loadUsage = useCallback(() => {
+    mv.storage().then((r) => r.ok && setUsage(r.value));
+  }, []);
+  useEffect(() => {
+    if (status) loadUsage();
+  }, [status?.checkedAt]);
+  const quota = quotaBytes(quotaGb);
+  const usageRatio = usage ? usage.lfsBytes / quota : 0;
+
   // Activity: loaded when new versions are fetched, and when the tab is opened.
   const loadActivity = useCallback(() => {
     mv.activity().then((r) => {
@@ -217,6 +241,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const canCheckout = online && sel.length > 0 && sel.every((f) => f.lockable && f.tracked && f.inWorkspace && f.lockState === 'available');
   const canCheckin = online && sel.length > 0 && sel.every((f) => f.lockState === 'locked-by-me' || (!f.tracked && f.inWorkspace) || (!f.lockable && f.modified));
   const canUndo = online && sel.length > 0 && sel.every((f) => f.lockState === 'locked-by-me' && !f.pendingUpload);
+  const canSnapshot = sel.length > 0 && sel.every((f) => f.inWorkspace && (f.lockState === 'locked-by-me' || !f.tracked));
   const single = sel.length === 1 ? sel[0] : null;
   const canOpen = Boolean(single?.inWorkspace);
   const canHistory = Boolean(single?.tracked);
@@ -475,6 +500,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <div className="spacer" />
         <span className="muted">{user.name || user.login}</span>
         <LanguagePicker />
+        <button onClick={() => setPanel({ kind: 'team' })}>{t('action.team')}</button>
         <button onClick={onClose}>{t('common.switchVault')}</button>
         <button className="link" onClick={onSignOut}>{t('common.signOut')}</button>
       </div>
@@ -519,6 +545,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <div className="banner info">
           <span className="grow">{t('vault.newerText', { count: newer })}</span>
           <button onClick={() => getLatest()}>{t('action.getLatest')}</button>
+        </div>
+      )}
+      {usage && usageRatio >= 0.8 && !storageHidden && (
+        <div className={usageRatio >= 0.95 ? 'banner danger' : 'banner warn'}>
+          <b>{t(usageRatio >= 0.95 ? 'storage.fullTitle' : 'storage.warnTitle')}</b>
+          <span className="grow">{t('storage.warnText', { used: bytes(usage.lfsBytes), quota: bytes(quota), percent: Math.round(usageRatio * 100) })}</span>
+          <button onClick={() => setPanel({ kind: 'storage' })}>{t('storage.details')}</button>
+          <button className="link" onClick={() => setStorageHidden(true)}>{t('common.dismiss')}</button>
         </div>
       )}
       {backupDir && (
@@ -617,6 +651,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
                           {f.pendingUpload && <span className="tag warn">{t('tag.pending')}</span>}
                           {!f.inWorkspace && <span className="tag">{t('tag.notDownloaded')}</span>}
+                          {(() => {
+                            const n = sizeNote(f);
+                            return n && <span className={n.level === 'large' ? 'tag' : 'tag bad'} title={n.text}>{t('tag.size', { size: bytes(f.size!) })}</span>;
+                          })()}
                           {f.revision && (f.changedSinceRevision
                             ? <span className="tag warn">{t('tag.changedSinceRev', { revision: f.revision })}</span>
                             : <span className="tag ok">{t('tag.released')}</span>)}
@@ -635,7 +673,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
             </table>
           )}
         </div>}
-        {historyFor && <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang} />}
+        {historyFor && (
+          <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang}
+            mine={byPath.get(historyFor)?.lockState === 'locked-by-me'}
+            onRestored={(dir) => { setBackupDir(dir); setToast(t('toast.snapshotRestored')); void refresh(false); }}
+            onError={(error) => setDialog({ kind: 'error', error })} />
+        )}
       </div>
 
       <div className="actionbar">
@@ -644,16 +687,30 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button className="primary" disabled={!canCheckout} onClick={() => startCheckout(sel)}>{t('action.checkout')}</button>
         <button className="primary" disabled={!canCheckin} onClick={openCheckin}>{t('action.checkin')}</button>
         <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
+        <button disabled={!canSnapshot} onClick={() => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) })}>{t('action.snapshot')}</button>
         <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
         <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
-        <button disabled={!canMove} onClick={openMove}>{t('action.move')}</button>
-        <button disabled={!canDelete} onClick={() => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) })}>{t('action.delete')}</button>
         <button disabled={!canRelease} onClick={openRelease}>{t('action.release')}</button>
-        <button className="danger" disabled={!canForce} onClick={() => single && setDialog({ kind: 'forceUnlock', file: single })}>{t('action.forceUnlock')}</button>
+        <div className="menu-wrap">
+          <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canMove && !canDelete && !canForce}
+            onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}>{t('action.more')} ▴</button>
+          {moreOpen && (
+            <div className="menu" role="menu">
+              <button role="menuitem" disabled={!canMove} onClick={() => { setMoreOpen(false); openMove(); }}>{t('action.move')}</button>
+              <button role="menuitem" disabled={!canDelete} onClick={() => { setMoreOpen(false); setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }); }}>{t('action.delete')}</button>
+              <button role="menuitem" className="danger" disabled={!canForce} onClick={() => { setMoreOpen(false); if (single) setDialog({ kind: 'forceUnlock', file: single }); }}>{t('action.forceUnlock')}</button>
+            </div>
+          )}
+        </div>
       </div>
       <div className="statusbar">
         {status && <span>{t('vault.lastChecked', { time: new Date(status.checkedAt).toLocaleTimeString(lang === 'sv' ? 'sv-SE' : 'en-GB') })}</span>}
         <span>{t('vault.fileCount', { count: fileCount })}</span>
+        {usage && (
+          <button className={`link${usageRatio >= 0.8 ? ' danger-text' : ''}`} onClick={() => setPanel({ kind: 'storage' })}>
+            {t('storage.footer', { used: bytes(usage.lfsBytes), quota: bytes(quota) })}
+          </button>
+        )}
         <span className="spacer" />
         <span>{t('update.appVersion', { version: update.version })}</span>
         <button className="link" onClick={update.checkNow}>{t('update.check')}</button>
@@ -664,7 +721,19 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
           onNewFolder={createFolder} onMove={moveFiles} onDelete={deleteFiles}
           onCheckout={(paths) => { setDialog(null); void checkout(paths); }} onExportRevisions={exportRevisions} onExportList={exportList}
-          onExportBom={exportBom} />
+          onExportBom={exportBom} usage={usage} quota={quota} />
+      )}
+      {panel?.kind === 'storage' && (
+        <StorageDialog usage={usage} quotaGb={quotaGb} setQuotaGb={setQuotaGb} onClose={() => setPanel(null)} onChanged={loadUsage}
+          onError={(error) => setDialog({ kind: 'error', error })} onToast={setToast} />
+      )}
+      {panel?.kind === 'team' && (
+        <TeamDialog owner={vault.owner} repo={vault.repo} me={user.login} onClose={() => setPanel(null)} onToast={setToast} />
+      )}
+      {panel?.kind === 'snapshot' && (
+        <SnapshotDialog paths={panel.paths} onClose={() => setPanel(null)}
+          onSaved={() => { setPanel(null); setToast(t('toast.snapshotSaved')); loadUsage(); }}
+          onError={(error) => { setPanel(null); setDialog({ kind: 'error', error }); }} />
       )}
       {busy && <Busy text={busy} />}
       {toast && <Toast text={toast} onDone={() => setToast(null)} />}
@@ -681,7 +750,14 @@ function StatePill({ file, online, name }: { file: FileEntry; online: boolean; n
   return <span className="pill available">● {t('state.available')}</span>;
 }
 
-function HistoryPanel({ path, onClose, lang }: { path: string; onClose(): void; lang: string }) {
+function HistoryPanel({ path, onClose, lang, mine, onRestored, onError }: {
+  path: string;
+  onClose(): void;
+  lang: string;
+  mine: boolean;
+  onRestored(backupDir: string): void;
+  onError(e: ErrorInfo): void;
+}) {
   const { t, tErr } = useI18n();
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -711,6 +787,7 @@ function HistoryPanel({ path, onClose, lang }: { path: string; onClose(): void; 
       <div className="body">
         {error && <div className="warnbox" style={{ margin: 10 }}>{tErr(error)}</div>}
         {saved && <div className="banner info" style={{ margin: 10 }}>{t('history.saved', { file: saved })}</div>}
+        <SnapshotList path={path} mine={mine} onRestored={onRestored} onError={onError} lang={lang} />
         {!entries && !error && <div className="empty"><span className="spinner" /></div>}
         {entries?.map((e, i) => (
           <div className="hist" key={e.commit}>
@@ -752,8 +829,12 @@ function Dialogs(props: {
   onExportRevisions(paths: string[]): void;
   onExportList(): void;
   onExportBom(root: string, summed: boolean): void;
+  usage: StorageUsage | null;
+  quota: number;
 }) {
   const { t, tErr } = useI18n();
+  const bytes = useBytes();
+  const sizeNote = useSizeNote();
   const { dialog: d, close } = props;
   const [text, setText] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -824,19 +905,42 @@ function Dialogs(props: {
   const withPicked = (paths: string[]) => [...paths, ...extraList.filter((p) => picked.has(p) && !reason(p, extraMode))];
 
   switch (d.kind) {
-    case 'checkin':
+    case 'checkin': {
+      const all = withPicked(d.paths);
+      const changed = (p: string) => { const f = fileOf(p); return Boolean(f && (f.modified || !f.tracked)); };
+      const upload = all.filter(changed).reduce((sum, p) => sum + (fileOf(p)?.size ?? 0), 0);
+      const nothing = all.every((p) => !changed(p));
+      const after = props.usage ? props.usage.lfsBytes + upload : 0;
+      const notes = all.map((p) => fileOf(p)).filter((f): f is FileEntry => Boolean(f && changed(f.path))).map((f) => sizeNote(f)).filter(Boolean);
       return (
         <Modal title={t('dlg.checkinTitle', { count: d.paths.length })} onClose={close}
-          footer={<>{cancel}<button className="primary" disabled={!text.trim()} onClick={() => props.onCheckin(withPicked(d.paths), text)}>{t('action.checkin')}</button></>}>
-          {fileList(d.paths)}
+          footer={<>{cancel}{nothing
+            ? <button className="primary" onClick={() => props.onUndo(all, false)}>{t('checkin.handBack')}</button>
+            : <button className="primary" disabled={!text.trim()} onClick={() => props.onCheckin(all, text)}>{t('action.checkin')}</button>}</>}>
+          <ul>
+            {d.paths.map((p) => (
+              <li key={p}><code>{p}</code>{' '}
+                <span className="muted small">({changed(p) ? t('checkin.upload', { size: bytes(fileOf(p)?.size ?? 0) }) : t('checkin.unchanged')})</span>
+              </li>
+            ))}
+          </ul>
           {picker(t('dlg.checkinAlso'))}
-          <label className="stack" style={{ gap: 6 }}>
-            <b>{t('dlg.comment')}</b>
-            <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.commentPlaceholder')} />
-          </label>
-          <p className="muted small">{t('dlg.checkinHint')}</p>
+          {nothing && <p>{t('checkin.allUnchanged')}</p>}
+          {!nothing && <p className="small">{t('checkin.total', { size: bytes(upload) })}</p>}
+          {notes.map((n, i) => <p key={i} className={n!.level === 'large' ? 'muted small' : 'warnbox small'}>{n!.text}</p>)}
+          {!nothing && props.usage && after / props.quota >= 0.8 && (
+            <p className="warnbox small">{t('checkin.quota', { used: bytes(after), quota: bytes(props.quota) })}</p>
+          )}
+          {!nothing && <>
+            <label className="stack" style={{ gap: 6 }}>
+              <b>{t('dlg.comment')}</b>
+              <textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={t('dlg.commentPlaceholder')} />
+            </label>
+            <p className="muted small">{t('dlg.checkinHint')}</p>
+          </>}
         </Modal>
       );
+    }
     case 'overwrite':
       return (
         <Modal title={t('dlg.overwriteTitle')} onClose={close}

@@ -96,3 +96,41 @@ test('repository name validation', () => {
   assert.ok(!isValidRepoName(''));
   assert.ok(!isValidRepoName('..'));
 });
+
+test('team: invite, list, withdraw and remove; protect released revisions', async () => {
+  await client.createRepo('tok-anna', null, 'team-vault', '');
+  let team = await client.team('tok-anna', 'anna', 'team-vault');
+  assert.equal(team.isAdmin, true);
+  assert.deepEqual(team.members, [{ login: 'anna', role: 'admin' }]);
+  assert.equal(team.revisionsProtected, false);
+
+  assert.equal(await client.invite('tok-anna', 'anna', 'team-vault', 'bertil', 'read'), 'invited');
+  team = await client.team('tok-anna', 'anna', 'team-vault');
+  assert.deepEqual(team.invitations.map((i) => [i.login, i.role]), [['bertil', 'read']]);
+  await assert.rejects(client.invite('tok-anna', 'anna', 'team-vault', 'nobody', 'write'), (e: unknown) => e instanceof GitHubError && e.code === 'notFound');
+  assert.equal(await client.invite('tok-anna', 'anna', 'team-vault', 'anna', 'write'), 'member', 'the owner already has access');
+  await client.cancelInvitation('tok-anna', 'anna', 'team-vault', team.invitations[0].id);
+  assert.deepEqual((await client.team('tok-anna', 'anna', 'team-vault')).invitations, []);
+
+  // Someone without admin rights sees the members but cannot change anything.
+  const asBertil = await client.team('tok-bertil', 'anna', 'team-vault');
+  assert.equal(asBertil.isAdmin, false);
+  assert.equal(asBertil.revisionsProtected, null);
+
+  await client.protectRevisions('tok-anna', 'anna', 'team-vault');
+  await client.protectRevisions('tok-anna', 'anna', 'team-vault'); // a second time changes nothing
+  team = await client.team('tok-anna', 'anna', 'team-vault');
+  assert.equal(team.revisionsProtected, true);
+
+  // A private repository on GitHub Free has no rulesets.
+  gh.rulesetsNeedPlan = true;
+  try {
+    await client.createRepo('tok-anna', null, 'free-vault', '');
+    const free = await client.team('tok-anna', 'anna', 'free-vault');
+    assert.equal(free.revisionsProtected, null);
+    assert.equal(free.planRequired, true);
+    await assert.rejects(client.protectRevisions('tok-anna', 'anna', 'free-vault'), (e: unknown) => e instanceof GitHubError && e.code === 'planRequired');
+  } finally {
+    gh.rulesetsNeedPlan = false;
+  }
+});

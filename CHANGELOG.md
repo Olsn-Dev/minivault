@@ -4,6 +4,19 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-05
+
+### Added
+- **Storage**: the bottom bar shows about how much of the GitHub LFS quota the vault uses. Click it to see the files that use the most (with all their versions), change the quota if you have bought more, and remove older versions cached on this computer. A bar warns at 80 % and 95 %.
+- Check-in shows how much each file uploads and the total. Files you did not change are marked, and if nothing changed MiniVault offers to hand the files back instead, without a comment and without uploading anything.
+- **Intermediate…** saves a copy of the selected files on this computer only. Nothing is uploaded. Restore it from the history panel. It is clearly marked as not being a backup.
+- Files GitHub would refuse are stopped before they are added or checked in: other files than CAD, STEP and PDF above 100 MB, and any file above 5 GB. Large files get a note with their size, and files above 2 GB a warning that only GitHub Team and Enterprise accept them.
+- **Team** button: see who has access, invite people by GitHub username (can change files or only read), withdraw invitations and remove people.
+- Protect released revisions with one click (**Team → Protect**, or when creating a vault): a tag ruleset on GitHub stops revisions from being changed or deleted.
+
+### Changed
+- **Move…**, **Delete…** and **Force unlock** are under **More** in the bottom bar, so the bar still fits on one row.
+
 ## [0.2.4] - 2026-12-05
 
 ### Added

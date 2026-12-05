@@ -21,6 +21,7 @@ import type { ExportRow } from './export.ts';
 import { createHash } from 'node:crypto';
 import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
 import { buildStructure, type StructureIndex } from './structure.ts';
+import { formatBytes, sizeLevel } from './limits.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
@@ -55,6 +56,8 @@ export interface FileEntry {
   revision?: string;
   /** The file has been changed since its latest revision was released (work towards the next one). */
   changedSinceRevision?: boolean;
+  /** Size in bytes of the file on this computer (files in the workspace only). */
+  size?: number;
 }
 
 export interface VaultStatus {
@@ -109,6 +112,28 @@ export interface ActivityEntry {
   files: { path: string; change: 'added' | 'changed' | 'deleted' | 'moved'; from?: string }[];
   revision?: string;
   commit: string;
+}
+
+/** How much this vault uses of the Git LFS storage on GitHub, and of the disk on this computer. */
+export interface StorageUsage {
+  /** Every version of every file in Git LFS, each counted once (what GitHub counts as storage). */
+  lfsBytes: number;
+  /** Number of stored versions. */
+  versions: number;
+  /** The files that use the most storage, with all their versions. Largest first. */
+  files: { path: string; bytes: number; versions: number }[];
+  /** Copies of Git LFS files on this computer. */
+  localBytes: number;
+  /** Local intermediate versions on this computer. */
+  snapshotBytes: number;
+}
+
+/** An intermediate version saved on this computer only (never uploaded). */
+export interface Snapshot {
+  id: string;
+  date: string;
+  note: string;
+  files: { path: string; size: number }[];
 }
 
 interface SwCacheEntry {
@@ -221,6 +246,16 @@ async function exists(p: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Total size of the files in a folder (0 if it does not exist). */
+async function dirSize(dir: string): Promise<number> {
+  let total = 0;
+  const entries = await fsp.readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
+  for (const e of entries) {
+    if (e.isFile()) total += await fsp.stat(path.join(e.parentPath, e.name)).then((st) => st.size, () => 0);
+  }
+  return total;
 }
 
 function toPosix(p: string): string {
@@ -529,6 +564,9 @@ export class Vault {
     for (const l of locks) add(l.path, true, false);
 
     await this.markChangedSinceRevision(files, revs);
+    await Promise.all(files.filter((f) => f.inWorkspace).map(async (f) => {
+      f.size = await fsp.stat(path.join(this.dir, f.path)).then((st) => st.size, () => undefined);
+    }));
     files.sort((a, b) => a.path.localeCompare(b.path));
     return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders() };
   }
@@ -775,6 +813,8 @@ export class Vault {
         if (modified.has(p) || isNew) toCommit.push(p);
       }
 
+      await this.checkSizes(toCommit.map((p) => path.join(this.dir, p)), toCommit);
+
       // Journal first: if anything is interrupted we know what to unlock later.
       await this.writeJournal({ unlock: toUnlock, startedAt: new Date().toISOString() });
 
@@ -934,6 +974,8 @@ export class Vault {
         const dst = path.join(targetDir, name);
         if (await exists(dst)) throw new VaultError('err.fileExists', { path: toPosix(path.relative(this.dir, dst)) });
       }
+      const kept = sources.filter((src) => !path.basename(src).startsWith('~$'));
+      await this.checkSizes(kept, kept.map((src) => path.basename(src)));
       for (const src of sources) {
         const name = path.basename(src);
         if (name.startsWith('~$')) continue;
@@ -1400,6 +1442,152 @@ export class Vault {
   // ----- Selective download -----
 
   /** null = download everything. Otherwise only these folders (root files are always included). */
+  // ----- Sizes and storage -----
+
+  /** Refuses files GitHub would not accept. `names` = how to name each file in the error. */
+  private async checkSizes(files: string[], names: string[]): Promise<void> {
+    for (let i = 0; i < files.length; i++) {
+      const size = await fsp.stat(files[i]).then((st) => st.size, () => 0);
+      if (sizeLevel(size, isLockable(files[i])) === 'tooLarge') {
+        throw new VaultError(isLockable(files[i]) ? 'err.fileTooLargeLfs' : 'err.fileTooLargeGit', { path: names[i], size: formatBytes(size) });
+      }
+    }
+  }
+
+  private storageCache: { key: string; value: Omit<StorageUsage, 'localBytes' | 'snapshotBytes'> } | null = null;
+
+  /**
+   * Storage used in Git LFS, counted from the history: each version is a small pointer file in Git
+   * that holds the size of the real file, so nothing needs to be downloaded.
+   */
+  storage(): Promise<StorageUsage> {
+    return this.serial(async () => {
+      const refs = (await this.g(['for-each-ref', '--format=%(objectname)'], true)).stdout;
+      const head = (await this.g(['rev-parse', '--verify', '--quiet', 'HEAD'], true)).stdout;
+      const key = createHash('sha1').update(refs + head).digest('hex');
+      if (this.storageCache?.key !== key) {
+        const value = head.trim() ? await this.countLfs() : { lfsBytes: 0, versions: 0, files: [] };
+        this.storageCache = { key, value };
+      }
+      const [localBytes, snapshotBytes] = await Promise.all([
+        dirSize(path.join(this.dir, '.git', 'lfs', 'objects')),
+        dirSize(path.join(this.dir, '.git', 'minivault', 'snapshots')),
+      ]);
+      return { ...this.storageCache.value, localBytes, snapshotBytes };
+    });
+  }
+
+  private async countLfs(): Promise<Omit<StorageUsage, 'localBytes' | 'snapshotBytes'>> {
+    const specs = LOCKABLE_EXTENSIONS.map((e) => `:(icase)*.${e}`);
+    const r = await this.g(['log', '--all', '--format=', '-p', '-U0', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-filter=AM', '--', ...specs]);
+    const seen = new Map<string, { size: number; path: string }>();
+    let file = '';
+    let oid = '';
+    for (const line of r.stdout.split('\n')) {
+      if (line.startsWith('+++ ')) {
+        file = line.slice(4).replace(/^b\//, '').replace(/\t$/, '');
+        oid = '';
+      } else if (line.startsWith('+oid sha256:')) {
+        oid = line.slice(12).trim();
+      } else if (line.startsWith('+size ') && oid) {
+        if (!seen.has(oid)) seen.set(oid, { size: Number(line.slice(6)), path: file });
+        oid = '';
+      }
+    }
+    const byFile = new Map<string, { path: string; bytes: number; versions: number }>();
+    let lfsBytes = 0;
+    for (const { size, path: p } of seen.values()) {
+      lfsBytes += size;
+      const e = byFile.get(p) ?? { path: p, bytes: 0, versions: 0 };
+      e.bytes += size;
+      e.versions++;
+      byFile.set(p, e);
+    }
+    const files = [...byFile.values()].sort((a, b) => b.bytes - a.bytes).slice(0, 12);
+    return { lfsBytes, versions: seen.size, files };
+  }
+
+  /**
+   * Deletes copies of older versions from this computer (Git LFS prune). Only versions that are
+   * on the server are deleted; the current versions stay. Returns the bytes freed.
+   */
+  cleanLocal(): Promise<number> {
+    return this.serial(async () => {
+      const dir = path.join(this.dir, '.git', 'lfs', 'objects');
+      const before = await dirSize(dir);
+      const r = await this.g(['lfs', 'prune', '--verify-remote'], true);
+      if (r.exitCode !== 0) {
+        // Nothing is deleted when a version is not on the server (e.g. a check-in waiting for upload).
+        if (/missing on remote/i.test(r.stderr + r.stdout)) throw new VaultError('err.cleanNotOnServer');
+        throw new GitError(['lfs', 'prune'], r.exitCode, r.stdout, r.stderr);
+      }
+      return Math.max(0, before - (await dirSize(dir)));
+    });
+  }
+
+  // ----- Intermediate versions (this computer only) -----
+
+  private snapshotDir(id = ''): string {
+    return path.join(this.dir, '.git', 'minivault', 'snapshots', id);
+  }
+
+  /** Saves a copy of the files on this computer only. Nothing is uploaded. */
+  saveSnapshot(paths: string[], note: string): Promise<Snapshot> {
+    return this.serial(async () => {
+      const id = new Date().toISOString().replace(/[:.]/g, '-');
+      const files: Snapshot['files'] = [];
+      for (const p of paths) {
+        const src = path.join(this.dir, p);
+        if (!(await exists(src))) continue;
+        const dst = path.join(this.snapshotDir(id), 'files', p);
+        await fsp.mkdir(path.dirname(dst), { recursive: true });
+        await fsp.copyFile(src, dst);
+        files.push({ path: p, size: (await fsp.stat(dst)).size });
+      }
+      if (!files.length) throw new VaultError('err.nothingToSnapshot');
+      const snap: Snapshot = { id, date: new Date().toISOString(), note: note.trim(), files };
+      await fsp.writeFile(path.join(this.snapshotDir(id), 'snapshot.json'), JSON.stringify(snap, null, 2));
+      return snap;
+    });
+  }
+
+  /** Intermediate versions, newest first. */
+  async snapshots(): Promise<Snapshot[]> {
+    const out: Snapshot[] = [];
+    for (const id of await fsp.readdir(this.snapshotDir()).catch(() => [] as string[])) {
+      try {
+        out.push(JSON.parse(await fsp.readFile(path.join(this.snapshotDir(id), 'snapshot.json'), 'utf8')) as Snapshot);
+      } catch {
+        // not a snapshot folder
+      }
+    }
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  /**
+   * Puts a file back as it was in an intermediate version. The file must be checked out by me;
+   * the current file is backed up first.
+   */
+  restoreSnapshot(id: string, p: string): Promise<{ backupDir: string }> {
+    return this.serial(async () => {
+      const src = path.join(this.snapshotDir(path.basename(id)), 'files', p);
+      if (!(await exists(src))) throw new VaultError('err.snapshotMissing');
+      const lock = (await this.locks()).find((l) => l.path === p);
+      if (!lock || lock.owner !== this.opts.me) throw new VaultError('err.notCheckedOutByYou', { path: p });
+      const backupDir = await this.backup([p]);
+      const dst = path.join(this.dir, p);
+      await fsp.mkdir(path.dirname(dst), { recursive: true });
+      await fsp.copyFile(src, dst);
+      return { backupDir };
+    });
+  }
+
+  /** Deletes intermediate versions (all of them when `ids` is null). */
+  async deleteSnapshots(ids: string[] | null): Promise<void> {
+    const list = ids ?? (await fsp.readdir(this.snapshotDir()).catch(() => [] as string[]));
+    for (const id of list) await fsp.rm(this.snapshotDir(path.basename(id)), { recursive: true, force: true });
+  }
+
   setFolders(folders: string[] | null): Promise<void> {
     return this.serial(async () => {
       if (folders === null || folders.length === 0) {

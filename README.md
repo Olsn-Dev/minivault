@@ -68,6 +68,11 @@ MiniVault does the simplest thing that works:
 | **My check-outs** filter, and a reminder when you quit with files still checked out | ✅ Done |
 | *Notify me* when a file someone else has checked out becomes available (system notification) | ✅ Done |
 | **Activity** tab: who checked in, released, added, moved or deleted what, grouped by day | ✅ Done |
+| Storage at a glance: how much of the GitHub LFS quota the vault uses, which files use the most, and warnings at 80 % and 95 % | ✅ Done |
+| Check-in shows how much each file uploads; unchanged files are handed back without uploading anything | ✅ Done |
+| Intermediate versions saved on your own computer only, restored from the history panel | ✅ Done |
+| Files GitHub would refuse (too large) are stopped before they are added or checked in | ✅ Done |
+| **Team**: invite people, withdraw invitations and remove access; protect released revisions with one click | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |
 | Download only selected folders (saves bandwidth) | ✅ Done |
 | Organize in folders: create folders, move and delete files | ✅ Done |
@@ -224,7 +229,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - The revision letter is stored in MiniVault and on GitHub, but is not written into the SolidWorks file properties or title block.
 - References are read from SolidWorks 2015 and later files and matched to vault files **by file name** (the same folder first). If two files in the vault share a name, the closest one is used and marked *Several files have this name*. Older files show as *Could not be read*. Files you have not downloaded cannot be read, so their contents are not shown.
 - Drawings have not yet been tested with many real SolidWorks drawings. Part numbers, descriptions and materials are not read yet.
-- Anyone who can push to the repository can release a revision. To stop revisions from being changed or deleted afterwards, or to choose who may release, see [Protect released revisions](docs/setup.md#5-protect-released-revisions-recommended).
+- Anyone who can push to the repository can release a revision. To stop revisions from being changed or deleted afterwards, or to choose who may release, use **Team → Protect** in the app (GitHub Pro, Team or Enterprise for private repositories) or see [Protect released revisions](docs/setup.md#5-protect-released-revisions-recommended).
 
 ## Roadmap
 
@@ -241,6 +246,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Update from inside the app, Windows on ARM, folders (0.1.1)
 - [x] Released / changed status, revisions that survive moves, export packages
 - [x] Structure tab, previews, where-used, bill of materials, activity, notifications (0.2.4)
+- [x] Storage overview, intermediate versions, team invitations, revision protection (0.2.5)
 - [ ] Safe moves that update references, custom properties (part number, description) in the BOM
 - [ ] Part numbers and properties per item, change requests (ECR/ECO) with approval
 - [ ] Testing with real users and SolidWorks on Windows
