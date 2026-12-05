@@ -94,7 +94,7 @@ MiniVault shows an estimate at the bottom of the window (**Storage ≈ … of 10
 more, and to remove older versions cached on your own computer. The estimate covers the open
 vault only; GitHub adds up all repositories of the same owner. To use less:
 
-- Check in when something is finished. In between, use **Intermediate…** to save a copy on
+- Check in when something is finished. In between, use **Save locally…** to keep a save point on
   your own computer only (it is not uploaded and not a backup).
 - Checking in a file you did not change uploads nothing; MiniVault offers to just hand it back.
 - Keep exports (STEP, PDF) that you can make again out of the vault, or add them only for

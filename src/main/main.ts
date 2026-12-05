@@ -1,5 +1,5 @@
 // Electron main process: owns the GitHub session and the open vault, and answers the UI over IPC.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, GitError } from '../core/git.ts';
@@ -85,6 +85,8 @@ async function outside(what: string, fn: () => unknown): Promise<void> {
 const endpoints = loadEndpoints();
 const github = new GitHubClient(endpoints);
 let settings = loadSettings();
+// The interface follows prefers-color-scheme, which Electron takes from this.
+nativeTheme.themeSource = settings.theme;
 /** "Remember me": keep the tokens on disk, so a renewed token must be saved too. */
 let remember = true;
 /** Shared with every vault, so Git and Git LFS use a renewed token at once. */
@@ -177,7 +179,17 @@ const CLOUD_FOLDER = /onedrive|dropbox|google ?drive|icloud|mobile documents|box
 
 const api: MiniVaultApi = {
   async appInfo() {
-    return { platform: process.platform, version: app.getVersion(), language: settings.language };
+    return { platform: process.platform, version: app.getVersion(), language: settings.language, theme: settings.theme, tutorialSeen: settings.tutorialSeen };
+  },
+  async setTheme(theme) {
+    if (theme !== 'system' && theme !== 'light' && theme !== 'dark') return;
+    nativeTheme.themeSource = theme;
+    settings = { ...settings, theme };
+    saveSettings(settings);
+  },
+  async setTutorialSeen() {
+    settings = { ...settings, tutorialSeen: true };
+    saveSettings(settings);
   },
   async setLanguage(lang) {
     if (!isLang(lang)) return;
@@ -451,6 +463,10 @@ const api: MiniVaultApi = {
   snapshots: () => wrap(async () => requireVault().snapshots()),
   restoreSnapshot: (id, p) => wrap(async () => requireVault().restoreSnapshot(id, p)),
   deleteSnapshots: (ids) => wrap(async () => requireVault().deleteSnapshots(ids)),
+  notes: () => wrap(async () => requireVault().notes()),
+  addNote: (p, text, todo) => wrap(async () => requireVault().addNote(String(p), String(text), todo === true)),
+  setNoteDone: (id, done) => wrap(async () => requireVault().setNoteDone(String(id), done === true)),
+  deleteNote: (id) => wrap(async () => requireVault().deleteNote(String(id))),
   team: () =>
     wrap(async () => {
       const ref = requireRef();
@@ -546,7 +562,7 @@ function createWindow() {
     minWidth: 820,
     minHeight: 520,
     title: 'MiniVault',
-    backgroundColor: '#f6f8fb',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#151515' : '#ececec',
     webPreferences: {
       preload: path.join(import.meta.dirname, 'preload.cjs'),
       contextIsolation: true,

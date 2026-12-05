@@ -4,6 +4,19 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+### Added
+- **Comments and to-dos on files.** Select a file and click **Comments** to write to the team. Tick **Make it a to-do** and it stays open until someone marks it done. Anyone with the vault can mark a to-do done; only the author can delete a comment. Files with comments get a tag in the file list.
+- **To-do** tab: every to-do in the vault, grouped by file, with Open, Done and All, and a filter for the ones you wrote. The tab shows how many are open.
+- Comments are stored in the vault's repository on a branch of their own (`minivault-notes`), so they never appear among the files, never mix with check-ins, and two people commenting at once never conflict.
+- **Dark mode.** Choose Light, Dark or System (follows your computer) at the top of the window.
+- **Guide**: a short walk-through of how MiniVault works opens the first time you start the app, and again any time from the **Guide** button.
+
+### Changed
+- **Intermediate…** is now called **Save locally…**, and what it keeps are called *save points*.
+- The file panel shows comments and history together.
+
 ## [0.3.0] - 2026-12-05
 
 ### Changed

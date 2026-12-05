@@ -1,0 +1,162 @@
+// Theme choice and the getting-started guide, available on every screen.
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import type { MessageKey } from '../i18n/index.ts';
+import type { Theme } from '../shared/api.ts';
+import { mv } from './api.ts';
+import { useI18n } from './i18n.tsx';
+import { Modal } from './ui.tsx';
+
+interface Prefs {
+  theme: Theme;
+  setTheme(theme: Theme): void;
+  openGuide(): void;
+}
+
+const Ctx = createContext<Prefs | null>(null);
+
+export function PrefsProvider({ initialTheme, showGuide, children }: { initialTheme: Theme; showGuide: boolean; children: ReactNode }) {
+  const [theme, setThemeState] = useState<Theme>(initialTheme);
+  const [guide, setGuide] = useState(showGuide);
+  const value: Prefs = {
+    theme,
+    setTheme(next) {
+      setThemeState(next);
+      void mv.setTheme(next);
+    },
+    openGuide: () => setGuide(true),
+  };
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {guide && <Guide onClose={() => { setGuide(false); void mv.setTutorialSeen(); }} />}
+    </Ctx.Provider>
+  );
+}
+
+export function usePrefs(): Prefs {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error('usePrefs must be used inside PrefsProvider');
+  return ctx;
+}
+
+const THEME_ICON: Record<Theme, string> = { light: '☀', dark: '☾', system: '◐' };
+
+export function ThemePicker() {
+  const { t } = useI18n();
+  const { theme, setTheme } = usePrefs();
+  return (
+    <select aria-label={t('settings.theme')} title={t('settings.theme')} value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+      {(['light', 'dark', 'system'] as const).map((k) => (
+        <option key={k} value={k}>{THEME_ICON[k]} {t(`theme.${k}`)}</option>
+      ))}
+    </select>
+  );
+}
+
+export function GuideButton() {
+  const { t } = useI18n();
+  const { openGuide } = usePrefs();
+  return <button onClick={openGuide} title={t('guide.title')}>? {t('guide.button')}</button>;
+}
+
+// ----- The guide -----
+
+type StepKey = 'welcome' | 'vault' | 'latest' | 'checkout' | 'save' | 'checkin' | 'notes' | 'release' | 'more';
+
+function StepVisual({ step }: { step: StepKey }) {
+  const { t } = useI18n();
+  switch (step) {
+    case 'welcome':
+      return <img className="guide-logo" src="logo-mono.svg" alt="" />;
+    case 'vault':
+      return (
+        <div className="tabs guide-wide">
+          <button className="active" tabIndex={-1}>{t('picker.connectTab')}</button>
+          <button tabIndex={-1}>{t('picker.createTab')}</button>
+        </div>
+      );
+    case 'latest':
+      return (
+        <div className="row">
+          <button className="primary" tabIndex={-1}>{t('action.getLatest')}</button>
+          <span className="tag info">{t('tag.newer')}</span>
+        </div>
+      );
+    case 'checkout':
+      return (
+        <div className="guide-pills">
+          <span className="pill available">● {t('state.available')}</span>
+          <span className="pill mine">● {t('state.lockedByMe')}</span>
+          <span className="pill other">● {t('state.lockedByOther', { owner: 'Alex' })}</span>
+        </div>
+      );
+    case 'save':
+      return (
+        <div className="row">
+          <button tabIndex={-1}>{t('action.snapshot')}</button>
+          <span className="muted small">→ {t('history.snapshots')}</span>
+        </div>
+      );
+    case 'checkin':
+      return (
+        <div className="row">
+          <button className="primary" tabIndex={-1}>{t('action.checkin')}</button>
+          <span className="tag warn">{t('tag.modified')}</span>
+          <span>→</span>
+          <span className="pill available">● {t('state.available')}</span>
+        </div>
+      );
+    case 'notes':
+      return (
+        <div className="note todo guide-wide">
+          <div className="row note-head">
+            <input type="checkbox" readOnly tabIndex={-1} />
+            <b>Alex</b>
+            <span className="tag info">{t('notes.todo')}</span>
+          </div>
+          <div className="note-text">{t('guide.notes.example')}</div>
+        </div>
+      );
+    case 'release':
+      return (
+        <div className="row guide-revs">
+          <span className="rev">A</span><span>→</span><span className="rev">B</span><span>→</span><span className="rev">C</span>
+          <span className="tag ok">{t('tag.released')}</span>
+        </div>
+      );
+    case 'more':
+      return (
+        <div className="vault-tabs guide-tabs">
+          {(['files', 'structure', 'todo', 'activity'] as const).map((k, i) => (
+            <button key={k} className={i === 1 ? 'tab on' : 'tab'} tabIndex={-1}>{t(`tab.${k}`)}</button>
+          ))}
+        </div>
+      );
+  }
+}
+
+const STEPS: StepKey[] = ['welcome', 'vault', 'latest', 'checkout', 'save', 'checkin', 'notes', 'release', 'more'];
+
+export function Guide({ onClose }: { onClose(): void }) {
+  const { t } = useI18n();
+  const [i, setI] = useState(0);
+  const step = STEPS[i];
+  const last = i === STEPS.length - 1;
+  return (
+    <Modal title={t(`guide.${step}.title` as MessageKey)} onClose={onClose} wide
+      footer={
+        <>
+          <span className="muted small grow">{t('guide.step', { n: i + 1, total: STEPS.length })}</span>
+          {!last && <button className="link" onClick={onClose}>{t('guide.skip')}</button>}
+          {i > 0 && <button onClick={() => setI(i - 1)}>{t('guide.back')}</button>}
+          <button className="primary" autoFocus onClick={() => (last ? onClose() : setI(i + 1))}>{last ? t('guide.done') : t('guide.next')}</button>
+        </>
+      }>
+      <div className="guide-visual"><StepVisual step={step} /></div>
+      <p className="guide-text">{t(`guide.${step}.text` as MessageKey)}</p>
+      <div className="guide-dots" aria-hidden="true">
+        {STEPS.map((k, n) => <button key={k} className={n === i ? 'on' : ''} tabIndex={-1} onClick={() => setI(n)} />)}
+      </div>
+    </Modal>
+  );
+}

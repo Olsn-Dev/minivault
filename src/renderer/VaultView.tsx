@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
 import { descendants, type StructureIndex } from '../core/structure.ts';
 import { ActivityTab } from './Activity.tsx';
@@ -9,6 +9,9 @@ import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Busy, LanguagePicker, Modal, Toast, basename, dirname } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
+import { NoteList, TodoTab, type NoteActions } from './Notes.tsx';
+import { GuideButton, ThemePicker } from './Prefs.tsx';
+import type { Note } from '../core/notes.ts';
 import { SnapshotDialog, SnapshotList, StorageDialog, TeamDialog, quotaBytes, useBytes, useQuota, useSizeNote } from './Storage.tsx';
 
 /** Lock status is refreshed this often; new versions are fetched every FETCH_EVERY polls. */
@@ -66,7 +69,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const [toast, setToast] = useState<string | null>(null);
   const [backupDir, setBackupDir] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
-  const [tab, setTab] = useState<'files' | 'structure' | 'activity'>('files');
+  const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'activity'>('files');
+  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [notesOffline, setNotesOffline] = useState(false);
   const [structure, setStructure] = useState<StructureIndex | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
   const [myOnly, setMyOnly] = useState(false);
@@ -200,6 +205,60 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       setSeen(now);
     };
   }, [tab, activity]);
+  // Comments and to-dos: loaded with new versions, and when the To-do tab or a file panel opens.
+  const loadNotes = useCallback(async () => {
+    const r = await mv.notes();
+    if (r.ok) {
+      setNotes(r.value.notes);
+      setNotesOffline(r.value.offline);
+    } else {
+      setNotes((n) => n ?? []);
+      setNotesOffline(true);
+    }
+  }, []);
+  useEffect(() => {
+    if (status && (notes === null || tab === 'todo' || polls.current % FETCH_EVERY === 0)) void loadNotes();
+  }, [status?.checkedAt, tab]);
+  useEffect(() => {
+    if (historyFor) void loadNotes();
+  }, [historyFor]);
+  const noteActions: NoteActions = {
+    me: user.login,
+    name: (login) => status?.names[login] ?? (login === user.login ? user.name || login : login),
+    async onAdd(path, text, todo) {
+      const r = await mv.addNote(path, text, todo);
+      if (!r.ok) {
+        setDialog({ kind: 'error', error: r.error });
+        return false;
+      }
+      setNotes((n) => [...(n ?? []), r.value]);
+      return true;
+    },
+    async onDone(id, done) {
+      setNotes((n) => n?.map((x) => (x.id === id ? { ...x, done, doneBy: done ? user.login : undefined, doneAt: done ? new Date().toISOString() : undefined } : x)) ?? n);
+      const r = await mv.setNoteDone(id, done);
+      if (!r.ok) setDialog({ kind: 'error', error: r.error });
+      void loadNotes();
+    },
+    async onDelete(id) {
+      if (!window.confirm(t('notes.deleteConfirm'))) return;
+      const r = await mv.deleteNote(id);
+      if (!r.ok) setDialog({ kind: 'error', error: r.error });
+      else setNotes((n) => n?.filter((x) => x.id !== id) ?? n);
+    },
+  };
+  const openTodos = (notes ?? []).filter((n) => n.todo && !n.done).length;
+  const notesByPath = useMemo(() => {
+    const m = new Map<string, { comments: number; todos: number }>();
+    for (const n of notes ?? []) {
+      const c = m.get(n.path) ?? { comments: 0, todos: 0 };
+      c.comments++;
+      if (n.todo && !n.done) c.todos++;
+      m.set(n.path, c);
+    }
+    return m;
+  }, [notes]);
+
   const me = user.name || user.login;
   const unseen = activity && seen ? activity.filter((e) => e.author !== me && Date.parse(e.date) > Date.parse(seen)).length : 0;
 
@@ -499,6 +558,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         </div>
         <div className="spacer" />
         <span className="muted">{user.name || user.login}</span>
+        <GuideButton />
+        <ThemePicker />
         <LanguagePicker />
         <button onClick={() => setPanel({ kind: 'team' })}>{t('action.team')}</button>
         <button onClick={onClose}>{t('common.switchVault')}</button>
@@ -564,9 +625,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       )}
 
       <div className="vault-tabs" role="tablist">
-        {(['files', 'structure', 'activity'] as const).map((k) => (
+        {(['files', 'structure', 'todo', 'activity'] as const).map((k) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
             {t(`tab.${k}`)}{k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
+            {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
           </button>
         ))}
       </div>
@@ -578,6 +640,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
               onToggle={toggle} onSelectMany={(ps) => setSelected(new Set(ps))} onOpen={(p) => { const f = byPath.get(p); if (f) void open(f); }}
               onOpenMany={openMany} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
               onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} />
+          </div>
+        )}
+        {tab === 'todo' && (
+          <div className="table-wrap">
+            <TodoTab notes={notes} offline={notesOffline} byPath={byPath} filter={filter} actions={noteActions}
+              onFile={(p) => { showFile(p); setHistoryFor(p); }} />
           </div>
         )}
         {tab === 'activity' && (
@@ -658,6 +726,15 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {f.revision && (f.changedSinceRevision
                             ? <span className="tag warn">{t('tag.changedSinceRev', { revision: f.revision })}</span>
                             : <span className="tag ok">{t('tag.released')}</span>)}
+                          {(() => {
+                            const c = notesByPath.get(f.path);
+                            if (!c) return null;
+                            return (
+                              <button className={c.todos > 0 ? 'tag info link-tag' : 'tag link-tag'} onClick={(e) => { e.stopPropagation(); setSelected(new Set([f.path])); setHistoryFor(f.path); }}>
+                                {c.todos > 0 ? t('tag.todos', { count: c.todos }) : t('tag.comments', { count: c.comments })}
+                              </button>
+                            );
+                          })()}
                           {structure?.staleDrawings[f.path] && <span className="tag warn" title={structure.staleDrawings[f.path].join('\n')}>{t('structure.drawingStale')}</span>}
                           {(structure?.usedIn[f.path]?.length ?? 0) > 0 && (
                             <button className="tag link-tag" onClick={(e) => { e.stopPropagation(); setSelected(new Set([f.path])); setTab('structure'); }}>
@@ -675,6 +752,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         </div>}
         {historyFor && (
           <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang}
+            tracked={Boolean(byPath.get(historyFor)?.tracked)}
+            notes={<NoteList path={historyFor} notes={notes} offline={notesOffline} actions={noteActions} />}
             mine={byPath.get(historyFor)?.lockState === 'locked-by-me'}
             onRestored={(dir) => { setBackupDir(dir); setToast(t('toast.snapshotRestored')); void refresh(false); }}
             onError={(error) => setDialog({ kind: 'error', error })} />
@@ -689,6 +768,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
         <button disabled={!canSnapshot} onClick={() => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) })}>{t('action.snapshot')}</button>
         <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
+        <button disabled={!single} onClick={() => single && setHistoryFor(single.path)}>{t('action.comments')}</button>
         <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
         <button disabled={!canRelease} onClick={openRelease}>{t('action.release')}</button>
         <div className="menu-wrap">
@@ -750,8 +830,10 @@ function StatePill({ file, online, name }: { file: FileEntry; online: boolean; n
   return <span className="pill available">● {t('state.available')}</span>;
 }
 
-function HistoryPanel({ path, onClose, lang, mine, onRestored, onError }: {
+function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, tracked }: {
   path: string;
+  notes: ReactNode;
+  tracked: boolean;
   onClose(): void;
   lang: string;
   mine: boolean;
@@ -765,8 +847,10 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError }: {
 
   useEffect(() => {
     setEntries(null);
+    setError(null);
+    if (!tracked) return setEntries([]);
     mv.history(path).then((r) => (r.ok ? setEntries(r.value) : setError(r.error)));
-  }, [path]);
+  }, [path, tracked]);
 
   async function save(e: HistoryEntry, index: number) {
     const label = e.revisions.length ? `rev${e.revisions[e.revisions.length - 1]}` : `v${entries!.length - index}`;
@@ -779,15 +863,17 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError }: {
     <aside className="side" aria-label={t('history.title')}>
       <header>
         <div className="grow">
-          <h3>{t('history.title')}</h3>
-          <div className="muted small">{basename(path)}</div>
+          <h3>{basename(path)}</h3>
+          <div className="muted small">{t('panel.subtitle')}</div>
         </div>
         <button onClick={onClose} aria-label={t('common.close')}>✕</button>
       </header>
       <div className="body">
         {error && <div className="warnbox" style={{ margin: 10 }}>{tErr(error)}</div>}
         {saved && <div className="banner info" style={{ margin: 10 }}>{t('history.saved', { file: saved })}</div>}
+        {notes}
         <SnapshotList path={path} mine={mine} onRestored={onRestored} onError={onError} lang={lang} />
+        {tracked && <div className="hist-head">{t('history.title')}</div>}
         {!entries && !error && <div className="empty"><span className="spinner" /></div>}
         {entries?.map((e, i) => (
           <div className="hist" key={e.commit}>

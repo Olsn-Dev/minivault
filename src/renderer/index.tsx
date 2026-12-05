@@ -10,6 +10,7 @@ import { VaultPicker } from './VaultPicker.tsx';
 import { VaultView } from './VaultView.tsx';
 import { Brand } from './ui.tsx';
 import { UpdateProvider } from './Update.tsx';
+import { PrefsProvider } from './Prefs.tsx';
 
 type Screen =
   | { kind: 'loading' }
@@ -103,9 +104,11 @@ function Root() {
   if (!info) return null;
   return (
     <I18nProvider lang={lang} setLang={(l) => { setLang(l); mv.setLanguage(l); }}>
-      <UpdateProvider version={info.version}>
-        <App info={info} />
-      </UpdateProvider>
+      <PrefsProvider initialTheme={info.theme} showGuide={!info.tutorialSeen}>
+        <UpdateProvider version={info.version}>
+          <App info={info} />
+        </UpdateProvider>
+      </PrefsProvider>
     </I18nProvider>
   );
 }

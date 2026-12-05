@@ -3,6 +3,7 @@ import type { Lang, MessageKey, Params } from '../i18n/index.ts';
 import type { GitHubOrg, GitHubRepo, GitHubUser, TeamInfo } from '../core/github.ts';
 import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, Snapshot, StorageUsage, VaultStatus } from '../core/vault.ts';
 import type { StructureIndex } from '../core/structure.ts';
+import type { Note } from '../core/notes.ts';
 import type { NoteBlock } from '../core/update.ts';
 
 export interface ErrorInfo {
@@ -12,10 +13,15 @@ export interface ErrorInfo {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: ErrorInfo };
 
+export type Theme = 'system' | 'light' | 'dark';
+
 export interface AppInfo {
   platform: NodeJS.Platform;
   version: string;
   language: Lang;
+  theme: Theme;
+  /** False until the getting-started guide has been shown once. */
+  tutorialSeen: boolean;
 }
 
 export interface VaultRef {
@@ -64,6 +70,8 @@ export interface UpdateProgress {
 export interface MiniVaultApi {
   appInfo(): Promise<AppInfo>;
   setLanguage(lang: Lang): Promise<void>;
+  setTheme(theme: Theme): Promise<void>;
+  setTutorialSeen(): Promise<void>;
 
   /** oldSignIn: a sign-in from before 0.3.0 was dropped; the user must sign in again. */
   currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean; oldSignIn?: boolean }>>;
@@ -116,12 +124,18 @@ export interface MiniVaultApi {
   storage(): Promise<Result<StorageUsage>>;
   /** Deletes older versions cached on this computer (they stay on GitHub). Returns the bytes freed. */
   cleanLocal(): Promise<Result<number>>;
-  /** Saves intermediate versions of files on this computer only. */
+  /** Saves save points (local copies) of files on this computer only. */
   saveSnapshot(paths: string[], note: string): Promise<Result<Snapshot>>;
   snapshots(): Promise<Result<Snapshot[]>>;
   restoreSnapshot(id: string, path: string): Promise<Result<{ backupDir: string }>>;
   /** null = delete all. */
   deleteSnapshots(ids: string[] | null): Promise<Result<void>>;
+  /** Comments and to-dos on files, shared through the vault. offline: shown from the last download. */
+  notes(): Promise<Result<{ notes: Note[]; offline: boolean }>>;
+  addNote(path: string, text: string, todo: boolean): Promise<Result<Note>>;
+  setNoteDone(id: string, done: boolean): Promise<Result<void>>;
+  /** Only the author can delete a comment. */
+  deleteNote(id: string): Promise<Result<void>>;
   /** Who has access to the open vault, open invitations, and whether revisions are protected. */
   team(): Promise<Result<TeamInfo>>;
   invite(login: string, role: 'write' | 'read'): Promise<Result<'invited' | 'member'>>;
@@ -143,7 +157,7 @@ export interface MiniVaultApi {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
@@ -151,6 +165,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
+  'notes', 'addNote', 'setNoteDone', 'deleteNote',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

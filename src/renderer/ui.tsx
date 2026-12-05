@@ -2,6 +2,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
+import { GuideButton, ThemePicker } from './Prefs.tsx';
 
 export function Modal(props: { title: string; children: ReactNode; footer: ReactNode; onClose?: () => void; wide?: boolean }) {
   useEffect(() => {
@@ -60,7 +61,11 @@ export function Brand({ subtitle }: { subtitle?: string }) {
         {subtitle && <div className="muted">{subtitle}</div>}
       </div>
       <div className="spacer" />
-      <LanguagePicker />
+      <div className="brand-tools">
+        <GuideButton />
+        <ThemePicker />
+        <LanguagePicker />
+      </div>
     </div>
   );
 }

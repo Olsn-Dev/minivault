@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
 import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
+import { Notes, NotesError, type Note } from './notes.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
@@ -1588,6 +1589,43 @@ export class Vault {
     for (const id of list) await fsp.rm(this.snapshotDir(path.basename(id)), { recursive: true, force: true });
   }
 
+  // ----- Comments and to-dos (on their own branch, see notes.ts) -----
+
+  private notesStore?: Notes;
+  private get notesApi(): Notes {
+    this.notesStore ??= new Notes((args, o) => git(args, this.dir, this.opts, o), path.join(this.dir, '.git'), this.opts.me);
+    return this.notesStore;
+  }
+
+  /** All comments; offline: true when they come from the last download. */
+  notes(): Promise<{ notes: Note[]; offline: boolean }> {
+    return this.notesApi.list();
+  }
+
+  async addNote(filePath: string, text: string, todo: boolean): Promise<Note> {
+    try {
+      return await this.notesApi.add(filePath, text, todo);
+    } catch (e) {
+      throw noteError(e);
+    }
+  }
+
+  async setNoteDone(id: string, done: boolean): Promise<void> {
+    try {
+      await this.notesApi.setDone(id, done);
+    } catch (e) {
+      throw noteError(e);
+    }
+  }
+
+  async deleteNote(id: string): Promise<void> {
+    try {
+      await this.notesApi.remove(id);
+    } catch (e) {
+      throw noteError(e);
+    }
+  }
+
   setFolders(folders: string[] | null): Promise<void> {
     return this.serial(async () => {
       if (folders === null || folders.length === 0) {
@@ -1610,6 +1648,16 @@ export class Vault {
     const r = await this.g(['ls-tree', '-r', '-d', '--name-only', '-z', ref]);
     return splitZ(r.stdout);
   }
+}
+
+/** Turns errors from the comments store into messages the user can read. */
+function noteError(e: unknown): VaultError {
+  if (e instanceof VaultError) return e;
+  if (e instanceof NotesError) {
+    const key = ({ empty: 'err.noteEmpty', notYours: 'err.noteNotYours', notFound: 'err.noteNotFound', conflict: 'err.noteConflict' } as const)[e.key];
+    return new VaultError(key);
+  }
+  return new VaultError('err.notesOffline', { details: (e as Error).message });
 }
 
 function toVaultError(e: unknown): VaultError {

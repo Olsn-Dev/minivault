@@ -589,3 +589,38 @@ test('storage used in Git LFS, intermediate versions and size limits', async () 
   await rejectsWith(anna.addFiles([big], 'Store'), 'err.fileTooLargeGit');
   assert.ok(!fs.existsSync(file(anna, 'Store/big.zip')));
 });
+
+test('comments and to-dos are shared, kept off the file list, and survive concurrent writers', async () => {
+  // No comments yet: the branch does not exist on the server.
+  assert.deepEqual(await anna.notes(), { notes: [], offline: false });
+
+  const a = await anna.addNote(P, '  Check the hole tolerance  ', true);
+  assert.equal(a.text, 'Check the hole tolerance');
+  // Two people commenting at the same moment: both comments must survive.
+  const [b, c] = await Promise.all([bertil.addNote(P, 'Looks good', false), anna.addNote(Q, 'Shorten by 2 mm', true)]);
+  await rejectsWith(anna.addNote(P, '   ', false), 'err.noteEmpty');
+
+  let { notes } = await bertil.notes();
+  assert.deepEqual(notes.map((n) => n.id).sort(), [a.id, b.id, c.id].sort());
+  assert.equal(notes.find((n) => n.id === b.id)!.author, 'bertil');
+
+  // Anyone can mark a to-do done; only the author can delete.
+  await bertil.setNoteDone(a.id, true);
+  notes = (await anna.notes()).notes;
+  const done = notes.find((n) => n.id === a.id)!;
+  assert.equal(done.done, true);
+  assert.equal(done.doneBy, 'bertil');
+  await anna.setNoteDone(a.id, false);
+  assert.equal((await bertil.notes()).notes.find((n) => n.id === a.id)!.doneBy, undefined);
+  await rejectsWith(anna.deleteNote(b.id), 'err.noteNotYours');
+  await bertil.deleteNote(b.id);
+  assert.equal((await anna.notes()).notes.length, 2);
+
+  // The comments live on their own branch: not among the files, not in the main history.
+  const s = await anna.status();
+  assert.ok(!s.files.some((f) => f.path.includes('notes')));
+  const log = await git(['log', '--format=%s', 'main'], bare, {});
+  assert.ok(!/Comment on/.test(log.stdout));
+  await anna.getLatest();
+  assert.ok(!(await anna.status()).pending);
+});

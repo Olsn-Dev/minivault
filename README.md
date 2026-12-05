@@ -70,7 +70,9 @@ MiniVault does the simplest thing that works:
 | **Activity** tab: who checked in, released, added, moved or deleted what, grouped by day | ✅ Done |
 | Storage at a glance: how much of the GitHub LFS quota the vault uses, which files use the most, and warnings at 80 % and 95 % | ✅ Done |
 | Check-in shows how much each file uploads; unchanged files are handed back without uploading anything | ✅ Done |
-| Intermediate versions saved on your own computer only, restored from the history panel | ✅ Done |
+| Save points ("Save locally…") kept on your own computer only, restored from the history panel | ✅ Done |
+| **Comments and to-dos** on files, shared with the team, and a **To-do** tab with everything that is left | ✅ Done |
+| Dark mode (light, dark or follow the system) and a built-in guide for new users | ✅ Done |
 | Files GitHub would refuse (too large) are stopped before they are added or checked in | ✅ Done |
 | **Team**: invite people, withdraw invitations and remove access; protect released revisions with one click | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |
@@ -263,6 +265,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Released / changed status, revisions that survive moves, export packages
 - [x] Structure tab, previews, where-used, bill of materials, activity, notifications (0.2.4)
 - [x] Storage overview, intermediate versions, team invitations, revision protection (0.2.5)
+- [x] Comments and to-dos, To-do tab, dark mode, built-in guide (0.4.0)
 - [ ] Safe moves that update references, custom properties (part number, description) in the BOM
 - [ ] Part numbers and properties per item, change requests (ECR/ECO) with approval
 - [ ] Testing with real users and SolidWorks on Windows

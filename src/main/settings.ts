@@ -3,12 +3,16 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { detectLanguage, isLang, type Lang } from '../i18n/index.ts';
-import type { VaultRef } from '../shared/api.ts';
+import type { Theme, VaultRef } from '../shared/api.ts';
 
 export interface Settings {
   language: Lang;
   vaults: VaultRef[];
   lastVault?: string;
+  /** Light, dark, or follow the operating system. */
+  theme: Theme;
+  /** The getting-started guide has been shown once. */
+  tutorialSeen: boolean;
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -24,6 +28,8 @@ export function loadSettings(): Settings {
     language: isLang(stored.language) ? stored.language : detectLanguage(app.getPreferredSystemLanguages()[0] ?? app.getLocale()),
     vaults: Array.isArray(stored.vaults) ? stored.vaults.filter((v) => v && typeof v.dir === 'string') : [],
     lastVault: typeof stored.lastVault === 'string' ? stored.lastVault : undefined,
+    theme: stored.theme === 'light' || stored.theme === 'dark' ? stored.theme : 'system',
+    tutorialSeen: stored.tutorialSeen === true,
   };
 }
 

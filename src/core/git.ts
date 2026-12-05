@@ -44,6 +44,8 @@ export interface RunOptions {
   allowFail?: boolean;
   env?: Record<string, string>;
   encoding?: 'buffer';
+  /** Written to Git's standard input. */
+  input?: string;
 }
 
 export interface RunResult {
@@ -86,7 +88,7 @@ function buildEnv(ctx: GitContext, extra?: Record<string, string>): Record<strin
 }
 
 export async function git(args: string[], cwd: string, ctx: GitContext, opts: RunOptions = {}): Promise<RunResult> {
-  const r = await exec(args, cwd, { env: buildEnv(ctx, opts.env) });
+  const r = await exec(args, cwd, { env: buildEnv(ctx, opts.env), ...(opts.input !== undefined ? { stdin: opts.input } : {}) });
   const res = { stdout: r.stdout as string, stderr: r.stderr as string, exitCode: r.exitCode };
   if (res.exitCode !== 0 && !opts.allowFail) throw new GitError(args, res.exitCode, res.stdout, res.stderr);
   return res;
