@@ -73,6 +73,14 @@ MiniVault does the simplest thing that works:
 | Save points ("Save locally…") kept on your own computer only, restored from the history panel | ✅ Done |
 | **Comments and to-dos** on files, shared with the team, and a **To-do** tab with everything that is left | ✅ Done |
 | Dark mode (light, dark or follow the system) and a built-in guide for new users | ✅ Done |
+| **Versions**: every check-in counts up, shown as *B.4* (revision B, fourth check-in since); moves do not count | ✅ Done |
+| Part number, description and material read from the SolidWorks custom properties: in the file list, the search, the panel and the BOM | ✅ Done |
+| **Reviews**: ask a colleague to review a file, approve or reject with a comment; optionally require an approved review before release | ✅ Done |
+| **Change orders** (ECO-1, ECO-2 …) in the **Changes** tab: a reason, the files involved, release them together and close the order | ✅ Done |
+| To-dos with a person and a due date, *For me* filter, @mentions and notifications | ✅ Done |
+| Compare two versions of a file: previews, properties and references side by side | ✅ Done |
+| Write *Version* and *Revision* into the file's custom properties at check-in and release, so title blocks show them (needs SolidWorks on Windows, off by default) | ✅ Done, not yet tested with SolidWorks |
+| Export released drawings as PDF and models as STEP (needs SolidWorks on Windows) | ✅ Done, not yet tested with SolidWorks |
 | Files GitHub would refuse (too large) are stopped before they are added or checked in | ✅ Done |
 | **Team**: invite people, withdraw invitations and remove access; protect released revisions with one click | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |
@@ -266,8 +274,8 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Structure tab, previews, where-used, bill of materials, activity, notifications (0.2.4)
 - [x] Storage overview, intermediate versions, team invitations, revision protection (0.2.5)
 - [x] Comments and to-dos, To-do tab, dark mode, built-in guide (0.4.0)
-- [ ] Safe moves that update references, custom properties (part number, description) in the BOM
-- [ ] Part numbers and properties per item, change requests (ECR/ECO) with approval
+- [x] Versions, part numbers and properties in the BOM, reviews, change orders, compare (0.5.0)
+- [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)
 

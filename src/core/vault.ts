@@ -22,7 +22,8 @@ import { createHash } from 'node:crypto';
 import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
 import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
-import { Notes, NotesError, type Note } from './notes.ts';
+import { Notes, NotesError, reviewState, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
+import { PROP_REVISION, PROP_VERSION, versionLabel } from './labels.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
@@ -59,6 +60,10 @@ export interface FileEntry {
   changedSinceRevision?: boolean;
   /** Size in bytes of the file on this computer (files in the workspace only). */
   size?: number;
+  /** Check-ins since the latest released revision (or since the file was added, if never released). */
+  version?: number;
+  /** Content id (Git blob) of the version on the server. */
+  blob?: string;
 }
 
 export interface VaultStatus {
@@ -82,9 +87,28 @@ export type GetLatestResult =
   | { ok: false; reason: 'local-changes'; conflicts: string[] }
   | { ok: false; reason: 'files-in-use'; inUse: string[] };
 
+/** Files whose version and revision could not be written into the file (see PropertyWriter). */
+export type PropertyProblem = { path: string; error: string };
+
 export type CheckinResult =
-  | { status: 'done'; commit?: string }
+  | { status: 'done'; commit?: string; propertyProblems?: PropertyProblem[] }
   | { status: 'pending'; uploaded: boolean; error: VaultError };
+
+/**
+ * Writes custom properties into SolidWorks files (done through SolidWorks itself, see
+ * src/main/solidworks-bridge.ts). Gets absolute paths; returns an error text for each file that
+ * could not be written. Files that were written are saved in place.
+ */
+export type PropertyWriter = (files: { file: string; properties: Record<string, string> }[]) => Promise<{ file: string; error?: string }[]>;
+
+/** What a SolidWorks file held in one version (for comparing versions). */
+export interface VersionInfo {
+  readable: boolean;
+  references: SwReference[];
+  properties: Record<string, string>;
+  preview?: Buffer;
+  size: number;
+}
 
 export interface CheckoutResult {
   locked: string[];
@@ -101,6 +125,10 @@ export interface HistoryEntry {
   revisions: string[];
   /** Where the file was in this version (differs from today's path if it was moved). */
   path: string;
+  /** The version as shown, e.g. "B.2" (see versionLabel). */
+  label: string;
+  /** Only moved in this version; the content did not change. */
+  moved?: boolean;
 }
 
 /** One entry in the activity list: a check-in (or move, delete, new folder) or a released revision. */
@@ -142,7 +170,12 @@ interface SwCacheEntry {
   readable: boolean;
   references: SwReference[];
   preview: boolean;
+  properties?: Record<string, string>;
+  /** Cache format; entries without it are read again (older ones have no properties). */
+  v?: number;
 }
+
+const SW_CACHE_VERSION = 2;
 
 export class VaultError extends Error {
   readonly key: MessageKey;
@@ -270,6 +303,8 @@ export interface VaultOptions extends GitContext {
   me: string;
   /** Tests only: explicit LFS URL (derived automatically on GitHub). */
   lfsUrl?: string;
+  /** Writes the version and revision into SolidWorks files at check-in and release. Off when not set. */
+  writeProperties?: PropertyWriter;
 }
 
 export class Vault {
@@ -565,6 +600,15 @@ export class Vault {
     for (const l of locks) add(l.path, true, false);
 
     await this.markChangedSinceRevision(files, revs);
+    if (files.some((f) => f.tracked)) {
+      const ref = UPSTREAM_OR_HEAD(await this.hasUpstream());
+      const [blobs, versions] = await Promise.all([this.allBlobs(ref), this.versionCounts(ref, revs)]);
+      for (const f of files) {
+        if (!f.tracked) continue;
+        f.blob = blobs.get(f.path);
+        if (f.blob) f.version = versions.get(f.path) ?? 0;
+      }
+    }
     await Promise.all(files.filter((f) => f.inWorkspace).map(async (f) => {
       f.size = await fsp.stat(path.join(this.dir, f.path)).then((st) => st.size, () => undefined);
     }));
@@ -582,6 +626,64 @@ export class Vault {
       if (m) out.set(m[2], m[1]);
     }
     return out;
+  }
+
+  /** Content id of every file in `ref`. */
+  private async allBlobs(ref: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const r = await this.g(['ls-tree', '-r', '-z', ref], true);
+    for (const e of splitZ(r.stdout)) {
+      const m = e.match(/^\d+ blob ([0-9a-f]+)\t(.*)$/s);
+      if (m) out.set(m[2], m[1]);
+    }
+    return out;
+  }
+
+  private versionCache: { key: string; counts: Map<string, number> } | null = null;
+
+  /**
+   * For every file: the number of check-ins that changed it since its latest released revision
+   * (all of them if it was never released). Read from the whole history in one go, following
+   * moves; a move alone does not count as a new version.
+   */
+  private async versionCounts(ref: string, revs: Map<string, { letter: string; commit: string }[]>): Promise<Map<string, number>> {
+    const head = (await this.g(['rev-parse', '--verify', '--quiet', ref], true)).stdout.trim();
+    const stop = new Map<string, string>();
+    for (const [p, list] of revs) {
+      const l = latestLetter(list.map((x) => x.letter));
+      stop.set(p, list.find((x) => x.letter === l)!.commit);
+    }
+    const key = head + JSON.stringify([...stop]);
+    if (this.versionCache?.key === key) return this.versionCache.counts;
+    const counts = new Map<string, number>();
+    if (head) {
+      const r = await this.g(['-c', 'core.quotepath=off', 'log', ref, '--name-status', '-M', '--format=%x1e%H'], true);
+      const alias = new Map<string, string>();
+      const done = new Set<string>();
+      for (const rec of r.stdout.split('\x1e')) {
+        const lines = rec.split('\n');
+        const commit = lines[0].trim();
+        if (!commit) continue;
+        for (const line of lines.slice(1)) {
+          const parts = line.split('\t');
+          if (parts.length < 2) continue;
+          const code = parts[0];
+          if (code[0] === 'D') continue;
+          const p = parts[parts.length - 1];
+          const cur = alias.get(p) ?? p;
+          if (code[0] === 'R') alias.set(parts[1], cur);
+          if (done.has(cur)) continue;
+          if (stop.get(cur) === commit) {
+            done.add(cur);
+            continue;
+          }
+          if (code === 'R100') continue;
+          counts.set(cur, (counts.get(cur) ?? 0) + 1);
+        }
+      }
+    }
+    this.versionCache = { key, counts };
+    return counts;
   }
 
   /** Compares each released file with its latest revision, by content (so a move alone is no change). */
@@ -816,6 +918,20 @@ export class Vault {
 
       await this.checkSizes(toCommit.map((p) => path.join(this.dir, p)), toCommit);
 
+      // Version and revision into the SolidWorks files, before they are added.
+      let propertyProblems: PropertyProblem[] | undefined;
+      const sw = toCommit.filter((p) => kindOf(p));
+      if (this.opts.writeProperties && sw.length) {
+        const ref = UPSTREAM_OR_HEAD(await this.hasUpstream());
+        const revs = await this.revisions();
+        const counts = await this.versionCounts(ref, revs);
+        propertyProblems = await this.writeProps(sw.map((p) => {
+          const list = revs.get(p) ?? [];
+          const letter = list.length ? latestLetter(list.map((r) => r.letter)) : undefined;
+          return { path: p, properties: { [PROP_VERSION]: versionLabel(letter, (counts.get(p) ?? 0) + 1), [PROP_REVISION]: letter ?? '' } };
+        }));
+      }
+
       // Journal first: if anything is interrupted we know what to unlock later.
       await this.writeJournal({ unlock: toUnlock, startedAt: new Date().toISOString() });
 
@@ -831,8 +947,24 @@ export class Vault {
         }
       }
       const r = await this.pushAndUnlock();
-      return r.status === 'done' ? { status: 'done', commit } : r;
+      return r.status === 'done' ? { status: 'done', commit, propertyProblems: propertyProblems?.length ? propertyProblems : undefined } : r;
     });
+  }
+
+  /** Runs the property writer; a writer that fails as a whole is reported for every file. */
+  private async writeProps(list: { path: string; properties: Record<string, string> }[]): Promise<PropertyProblem[]> {
+    const writer = this.opts.writeProperties;
+    if (!writer || !list.length) return [];
+    const abs = (p: string) => path.join(this.dir, p);
+    try {
+      const res = await writer(list.map((x) => ({ file: abs(x.path), properties: x.properties })));
+      const byFile = new Map(res.map((r) => [path.resolve(r.file), r.error]));
+      return list
+        .map((x) => ({ path: x.path, error: byFile.has(path.resolve(abs(x.path))) ? byFile.get(path.resolve(abs(x.path))) : 'no answer' }))
+        .filter((x): x is PropertyProblem => Boolean(x.error));
+    } catch (e) {
+      return list.map((x) => ({ path: x.path, error: (e as Error).message }));
+    }
   }
 
   /** Resumes an interrupted check-in (upload + unlock). */
@@ -1139,14 +1271,31 @@ export class Vault {
   history(p: string): Promise<HistoryEntry[]> {
     return this.serial(async () => {
       const revs = (await this.revisions()).get(p) ?? [];
-      return (await this.log(p)).map((e) => ({ ...e, revisions: revs.filter((x) => x.commit === e.commit).map((x) => x.letter) }));
+      const entries = (await this.log(p)).map((e) => ({ ...e, revisions: revs.filter((x) => x.commit === e.commit).map((x) => x.letter), label: '' }));
+      // Labels from the oldest version up: a released version is its letter, later ones count from it.
+      let letter: string | undefined;
+      let n = 0;
+      let last = '';
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const e = entries[i];
+        if (e.revisions.length) {
+          letter = latestLetter(e.revisions);
+          n = 0;
+          last = letter;
+        } else if (!e.moved || !last) {
+          n++;
+          last = versionLabel(letter, n);
+        }
+        e.label = last;
+      }
+      return entries;
     });
   }
 
   /** Every version of a file, newest first, following it through moves. */
-  private async log(p: string): Promise<Omit<HistoryEntry, 'revisions'>[]> {
+  private async log(p: string): Promise<Omit<HistoryEntry, 'revisions' | 'label'>[]> {
     const r = await this.g([
-      '-c', 'core.quotepath=off', 'log', UPSTREAM_OR_HEAD(await this.hasUpstream()), '--follow', '--name-only',
+      '-c', 'core.quotepath=off', 'log', UPSTREAM_OR_HEAD(await this.hasUpstream()), '--follow', '--name-status',
       '--format=%x1e%H%x1f%an%x1f%aI%x1f%B%x1d', '--', p,
     ]);
     return r.stdout
@@ -1155,7 +1304,11 @@ export class Vault {
       .map((rec) => {
         const [head, names] = rec.split('\x1d');
         const [commit, author, date, msg] = head.split('\x1f');
-        return { commit, author, date, message: msg.trim(), path: names.trim().split('\n').pop() || p };
+        const line = names.trim().split('\n').pop() ?? '';
+        const parts = line.split('\t');
+        const entry: Omit<HistoryEntry, 'revisions' | 'label'> = { commit, author, date, message: msg.trim(), path: parts[parts.length - 1] || p };
+        if (parts[0] === 'R100') entry.moved = true;
+        return entry;
       });
   }
 
@@ -1184,6 +1337,27 @@ export class Vault {
     }
   }
 
+  /** What a SolidWorks file held in one version: references, properties and preview. */
+  versionInfo(p: string, commit: string): Promise<VersionInfo> {
+    return this.serial(async () => {
+      const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'minivault-v-'));
+      try {
+        const file = path.join(tmp, path.posix.basename(p));
+        await this.extract(p, commit, file);
+        const buf = await fsp.readFile(file);
+        let info: ReturnType<typeof readSolidWorks> = { readable: false, references: [] };
+        try {
+          if (kindOf(p)) info = readSolidWorks(buf, p);
+        } catch {
+          // unreadable: compared by size only
+        }
+        return { readable: info.readable, references: info.references, properties: info.properties ?? {}, preview: info.preview, size: buf.length };
+      } finally {
+        await rmrf(tmp);
+      }
+    });
+  }
+
   /** Saves an older version of the file as a copy (never overwrites). */
   saveVersion(p: string, commit: string, destFile: string): Promise<string> {
     return this.serial(async () => {
@@ -1206,10 +1380,22 @@ export class Vault {
 
   // ----- Revisions -----
 
-  /** Releases the next revision of each file. The files must be checked in and uploaded. */
-  release(paths: string[], message: string): Promise<{ path: string; revision: string }[]> {
+  /**
+   * Releases the next revision of each file. The files must be checked in and uploaded, and,
+   * when the vault requires it, approved by someone else in their current version. With a
+   * property writer, the revision letter is written into the SolidWorks files first and checked
+   * in (the files are checked out for that and handed back afterwards).
+   */
+  release(paths: string[], message: string): Promise<{ path: string; revision: string }[] & { propertyProblems?: PropertyProblem[] }> {
     return this.serial(async () => {
       await this.fetch();
+      const board = await this.notesApi.board();
+      if (board.settings.requireReview) {
+        for (const p of paths) {
+          const blob = (await this.g(['rev-parse', `${UPSTREAM}:${p}`], true)).stdout.trim();
+          if (reviewState(board.reviews, p, blob).state !== 'approved') throw new VaultError('err.notApproved', { path: p });
+        }
+      }
       const { modified, untracked } = await this.dirtyFiles();
       const pending = new Set(await this.changedLocallyCommitted());
       const upstream = new Set(await this.changedUpstream());
@@ -1236,6 +1422,7 @@ export class Vault {
         const letter = nextRevision(existing.map((x) => x.letter));
         tags.push({ path: p, revision: letter, tag: revisionTag(p, letter), commit });
       }
+      const propertyProblems = await this.writeRevisionProps(tags, message);
       for (const t of tags) {
         const body = `Revision ${t.revision}: ${t.path}\n\n${message.trim()}`;
         await this.g(['tag', '-a', t.tag, '-m', body, t.commit]);
@@ -1245,8 +1432,57 @@ export class Vault {
         for (const t of tags) await this.g(['tag', '-d', t.tag], true);
         throw new VaultError('err.releaseFailed', { details: r.stderr.trim() });
       }
-      return tags.map(({ path, revision }) => ({ path, revision }));
+      const out = tags.map(({ path, revision }) => ({ path, revision })) as { path: string; revision: string }[] & { propertyProblems?: PropertyProblem[] };
+      if (propertyProblems.length) out.propertyProblems = propertyProblems;
+      return out;
     });
+  }
+
+  /**
+   * Writes the new revision letters into the SolidWorks files being released and checks them in,
+   * so the release points at a version that carries its own letter. Updates `tags` to the new
+   * commit. Files checked out by someone else stop the release; files not downloaded are skipped.
+   */
+  private async writeRevisionProps(tags: { path: string; revision: string; tag: string; commit: string }[], message: string): Promise<PropertyProblem[]> {
+    if (!this.opts.writeProperties) return [];
+    const sw = tags.filter((t) => kindOf(t.path) && fs.existsSync(path.join(this.dir, t.path)));
+    if (!sw.length) return [];
+    const locks = await this.locks();
+    const lockedNow: string[] = [];
+    for (const t of sw) {
+      const lock = locks.find((l) => l.path === t.path);
+      if (lock && lock.owner !== this.opts.me) throw new VaultError('err.lockedByOther', { path: t.path, owner: lock.owner });
+      if (lock) continue;
+      const r = await this.g(['lfs', 'lock', '--json', t.path], true);
+      if (r.exitCode !== 0) {
+        for (const p of lockedNow) await this.g(['lfs', 'unlock', p], true);
+        throw new VaultError('err.checkoutFailed', { details: r.stderr.trim() });
+      }
+      lockedNow.push(t.path);
+    }
+    await this.enforceReadOnly();
+    const problems = await this.writeProps(sw.map((t) => ({ path: t.path, properties: { [PROP_REVISION]: t.revision, [PROP_VERSION]: t.revision } })));
+    const { modified } = await this.dirtyFiles();
+    const changed = sw.filter((t) => modified.has(t.path)).map((t) => t.path);
+    if (!changed.length) {
+      for (const p of lockedNow) await this.g(['lfs', 'unlock', p], true);
+      await this.enforceReadOnly();
+      return problems;
+    }
+    await this.writeJournal({ unlock: lockedNow, startedAt: new Date().toISOString() });
+    try {
+      await this.g(['add', '--', ...changed]);
+      const letters = [...new Set(sw.filter((t) => changed.includes(t.path)).map((t) => t.revision))].join(', ');
+      await this.g(['commit', '-m', `Release ${letters}: ${message.trim()}`, '--', ...changed]);
+    } catch (e) {
+      await this.writeJournal(null);
+      throw e;
+    }
+    const r = await this.pushAndUnlock();
+    if (r.status !== 'done') throw r.error;
+    const head = (await this.g(['rev-parse', 'HEAD'])).stdout.trim();
+    for (const t of tags) if (changed.includes(t.path)) t.commit = head;
+    return problems;
   }
 
   /** Who released a revision, when, and with what comment (the tag message without its title). */
@@ -1312,7 +1548,7 @@ export class Vault {
       }
     }
     const hit = this.swCache[p];
-    if (hit?.key === key) return hit;
+    if (hit?.key === key && hit.v === SW_CACHE_VERSION) return hit;
     let info: ReturnType<typeof readSolidWorks>;
     try {
       info = readSolidWorks(await fsp.readFile(abs), p);
@@ -1325,7 +1561,7 @@ export class Vault {
       await fsp.writeFile(pp, info.preview);
     }
     if (hit && hit.preview) await fsp.rm(this.previewPath(p, hit.key), { force: true });
-    const entry = { key, readable: info.readable, references: info.references, preview: Boolean(info.preview) };
+    const entry: SwCacheEntry = { key, readable: info.readable, references: info.references, preview: Boolean(info.preview), properties: info.properties, v: SW_CACHE_VERSION };
     this.swCache[p] = entry;
     return entry;
   }
@@ -1602,28 +1838,70 @@ export class Vault {
     return this.notesApi.list();
   }
 
-  async addNote(filePath: string, text: string, todo: boolean): Promise<Note> {
+  /** Comments, to-dos, reviews, change orders and vault settings. */
+  board(): Promise<Board> {
+    return this.notesApi.board();
+  }
+
+  private async onBoard<T>(fn: () => Promise<T>): Promise<T> {
     try {
-      return await this.notesApi.add(filePath, text, todo);
+      return await fn();
     } catch (e) {
       throw noteError(e);
     }
   }
 
-  async setNoteDone(id: string, done: boolean): Promise<void> {
-    try {
-      await this.notesApi.setDone(id, done);
-    } catch (e) {
-      throw noteError(e);
-    }
+  addNote(filePath: string, text: string, todo: boolean, extra: { assignee?: string; due?: string } = {}): Promise<Note> {
+    return this.onBoard(() => this.notesApi.add(filePath, text, todo, extra));
   }
 
-  async deleteNote(id: string): Promise<void> {
-    try {
-      await this.notesApi.remove(id);
-    } catch (e) {
-      throw noteError(e);
-    }
+  setNoteDone(id: string, done: boolean): Promise<void> {
+    return this.onBoard(() => this.notesApi.setDone(id, done));
+  }
+
+  updateTodo(id: string, patch: { assignee?: string | null; due?: string | null }): Promise<void> {
+    return this.onBoard(() => this.notesApi.updateTodo(id, patch));
+  }
+
+  deleteNote(id: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.remove(id));
+  }
+
+  /** Asks someone to review the version of `p` on the server. It must be checked in and uploaded. */
+  requestReview(p: string, message: string, reviewer?: string): Promise<Review> {
+    return this.onBoard(async () => {
+      const blob = await this.serial(async () => {
+        await this.fetch().catch(() => undefined);
+        const { modified, untracked } = await this.dirtyFiles();
+        if (untracked.has(p)) throw new VaultError('err.notCheckedIn', { path: p });
+        if (modified.has(p)) throw new VaultError('err.uncommittedChanges', { path: p });
+        if ((await this.changedLocallyCommitted()).includes(p)) throw new VaultError('err.waitingForUpload', { paths: p });
+        const b = (await this.g(['rev-parse', `${UPSTREAM_OR_HEAD(await this.hasUpstream())}:${p}`], true)).stdout.trim();
+        if (!b) throw new VaultError('err.notOnServer', { path: p });
+        return b;
+      });
+      return this.notesApi.requestReview(p, blob, message, reviewer);
+    });
+  }
+
+  decideReview(id: string, approve: boolean, comment: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.decideReview(id, approve, comment));
+  }
+
+  withdrawReview(id: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.withdrawReview(id));
+  }
+
+  addChange(title: string, reason: string, files: string[]): Promise<Change> {
+    return this.onBoard(() => this.notesApi.addChange(title, reason, files));
+  }
+
+  updateChange(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<void> {
+    return this.onBoard(() => this.notesApi.updateChange(id, patch));
+  }
+
+  setBoardSettings(patch: Partial<BoardSettings>): Promise<void> {
+    return this.onBoard(() => this.notesApi.setSettings(patch));
   }
 
   setFolders(folders: string[] | null): Promise<void> {
@@ -1654,7 +1932,10 @@ export class Vault {
 function noteError(e: unknown): VaultError {
   if (e instanceof VaultError) return e;
   if (e instanceof NotesError) {
-    const key = ({ empty: 'err.noteEmpty', notYours: 'err.noteNotYours', notFound: 'err.noteNotFound', conflict: 'err.noteConflict' } as const)[e.key];
+    const key = ({
+      empty: 'err.noteEmpty', notYours: 'err.noteNotYours', notFound: 'err.noteNotFound', conflict: 'err.noteConflict',
+      ownReview: 'err.ownReview', reviewClosed: 'err.reviewClosed', notReviewer: 'err.notReviewer',
+    } as const)[e.key];
     return new VaultError(key);
   }
   return new VaultError('err.notesOffline', { details: (e as Error).message });

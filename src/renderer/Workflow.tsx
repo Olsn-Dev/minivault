@@ -1,0 +1,493 @@
+// Review before release, change orders (ECO), comparing two versions, file properties and
+// the settings dialog.
+import { useEffect, useState } from 'react';
+import type { FileEntry, HistoryEntry } from '../core/vault.ts';
+import type { BoardSettings, Change, ChangeStatus } from '../core/notes.ts';
+import { reviewState, type Review } from '../core/workflow.ts';
+import { description, partNumber, versionLabel } from '../core/labels.ts';
+import type { ErrorInfo, VersionView } from '../shared/api.ts';
+import { mv } from './api.ts';
+import { useI18n } from './i18n.tsx';
+import { Modal, basename, dirname } from './ui.tsx';
+import { PersonSelect, WithMentions, useWhen, type Person } from './Notes.tsx';
+
+// ----- Review -----
+
+export type ReviewInfo = ReturnType<typeof reviewState>;
+
+/** The tag shown in the file list for a file's review state (nothing while it is in work). */
+export function ReviewTag({ info }: { info: ReviewInfo }) {
+  const { t } = useI18n();
+  if (info.state === 'open') return <span className="tag info">{t('review.stateOpen')}</span>;
+  if (info.state === 'approved') return <span className="tag ok">{t('review.stateApproved')}</span>;
+  if (info.state === 'rejected') return <span className="tag bad">{t('review.stateRejected')}</span>;
+  return null;
+}
+
+export interface ReviewActions {
+  me: string;
+  name(login: string): string;
+  people: Person[];
+  onRequest(path: string, message: string, reviewer?: string): Promise<boolean>;
+  onDecide(id: string, approve: boolean, comment: string): Promise<boolean>;
+  onWithdraw(id: string): void;
+}
+
+/** True when `me` may approve or reject this request. */
+export function canDecide(r: Review, me: string): boolean {
+  return r.state === 'open' && r.requestedBy !== me && (!r.reviewer || r.reviewer.toLowerCase() === me.toLowerCase());
+}
+
+/** Review section of the file panel: the state of the current version and what can be done. */
+export function ReviewBox({ file, reviews, requireReview, actions }: {
+  file: FileEntry;
+  reviews: Review[];
+  requireReview: boolean;
+  actions: ReviewActions;
+}) {
+  const { t } = useI18n();
+  const when = useWhen();
+  const [asking, setAsking] = useState(false);
+  const [message, setMessage] = useState('');
+  const [reviewer, setReviewer] = useState('');
+  const [comment, setComment] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!file.tracked || !file.lockable) return null;
+  const info = reviewState(reviews, file.path, file.blob);
+  const r = info.review;
+  const canAsk = !file.modified && !file.pendingUpload && !file.newerOnServer && info.state !== 'open' && info.state !== 'approved';
+  const version = versionLabel(file.revision, file.version);
+
+  async function ask() {
+    setBusy(true);
+    if (await actions.onRequest(file.path, message, reviewer || undefined)) {
+      setAsking(false);
+      setMessage('');
+      setReviewer('');
+    }
+    setBusy(false);
+  }
+  async function decide(approve: boolean) {
+    if (!r) return;
+    setBusy(true);
+    if (await actions.onDecide(r.id, approve, comment)) setComment('');
+    setBusy(false);
+  }
+
+  return (
+    <section className="notes-section">
+      <div className="hist-head">{t('review.title')}</div>
+      <div className="notes-pad stack" style={{ gap: 6 }}>
+        <div className="row wrap">
+          <span>{t('review.version', { version })}</span>
+          {info.state === 'work' && <span className="tag">{t('review.stateWork')}</span>}
+          <ReviewTag info={info} />
+        </div>
+        {r && info.state !== 'work' && (
+          <div className="muted small">
+            {t('review.requested', { name: actions.name(r.requestedBy), when: when(r.requestedAt) })}
+            {r.reviewer ? ` · ${t('review.askedOf', { name: actions.name(r.reviewer) })}` : ''}
+          </div>
+        )}
+        {r?.message && info.state !== 'work' && <div className="note-text"><WithMentions text={r.message} me={actions.me} /></div>}
+        {r?.decidedBy && (info.state === 'approved' || info.state === 'rejected') && (
+          <div className="small">
+            {t(info.state === 'approved' ? 'review.approvedBy' : 'review.rejectedBy', { name: actions.name(r.decidedBy), when: when(r.decidedAt ?? r.requestedAt) })}
+            {r.decision && <div className="note-text">{r.decision}</div>}
+          </div>
+        )}
+        {r && info.state === 'open' && canDecide(r, actions.me) && (
+          <div className="stack" style={{ gap: 6 }}>
+            <textarea value={comment} onChange={(e) => setComment(e.target.value)} placeholder={t('review.commentPlaceholder')} maxLength={4000} />
+            <div className="row">
+              <button className="primary" disabled={busy} onClick={() => decide(true)}>{t('review.approve')}</button>
+              <button className="danger" disabled={busy || !comment.trim()} title={t('review.rejectHint')} onClick={() => decide(false)}>{t('review.reject')}</button>
+            </div>
+          </div>
+        )}
+        {r && info.state === 'open' && r.requestedBy === actions.me && (
+          <div><button className="link small" onClick={() => actions.onWithdraw(r.id)}>{t('review.withdraw')}</button></div>
+        )}
+        {r && info.state === 'open' && r.requestedBy !== actions.me && !canDecide(r, actions.me) && (
+          <div className="muted small">{t('review.notYours')}</div>
+        )}
+        {!asking && canAsk && <div><button onClick={() => setAsking(true)}>{t('review.ask')}</button></div>}
+        {!canAsk && info.state === 'work' && (file.modified || file.pendingUpload) && <div className="muted small">{t('review.checkInFirst')}</div>}
+        {asking && (
+          <div className="stack" style={{ gap: 6 }}>
+            <label className="row small">{t('review.who')}
+              <PersonSelect value={reviewer} people={actions.people.filter((p) => p.login !== actions.me)} label={t('review.who')} empty={t('review.anyone')} onChange={setReviewer} />
+            </label>
+            <textarea autoFocus value={message} onChange={(e) => setMessage(e.target.value)} placeholder={t('review.askPlaceholder')} maxLength={4000} />
+            <div className="row">
+              <button className="primary" disabled={busy} onClick={ask}>{t('review.send')}</button>
+              <button onClick={() => setAsking(false)}>{t('common.cancel')}</button>
+            </div>
+          </div>
+        )}
+        {requireReview && <div className="muted small">{t('review.required')}</div>}
+      </div>
+    </section>
+  );
+}
+
+/** Top of the To-do tab: requests waiting for me, and my own requests still open. */
+export function ReviewQueue({ reviews, byPath, actions, onFile }: {
+  reviews: Review[];
+  byPath: Map<string, FileEntry>;
+  actions: ReviewActions;
+  onFile(path: string): void;
+}) {
+  const { t } = useI18n();
+  const when = useWhen();
+  const current = reviews.filter((r) => r.state === 'open' && byPath.get(r.path)?.blob === r.blob);
+  const forMe = current.filter((r) => canDecide(r, actions.me));
+  const mine = current.filter((r) => r.requestedBy === actions.me);
+  if (!forMe.length && !mine.length) return null;
+  const row = (r: Review) => (
+    <div key={r.id} className="note todo">
+      <div className="row note-head">
+        <button className="link" onClick={() => onFile(r.path)}>{basename(r.path)}</button>
+        <span className="muted small">{dirname(r.path)}</span>
+        <span className="spacer" />
+        <span className="muted small">{t('review.requested', { name: actions.name(r.requestedBy), when: when(r.requestedAt) })}</span>
+      </div>
+      {r.message && <div className="note-text"><WithMentions text={r.message} me={actions.me} /></div>}
+    </div>
+  );
+  return (
+    <div className="review-queue">
+      {forMe.length > 0 && <>
+        <div className="todo-file">{t('review.waitingForYou', { count: forMe.length })}</div>
+        {forMe.map(row)}
+      </>}
+      {mine.length > 0 && <>
+        <div className="todo-file">{t('review.yourRequests', { count: mine.length })}</div>
+        {mine.map(row)}
+      </>}
+    </div>
+  );
+}
+
+// ----- Change orders -----
+
+export interface ChangeActions {
+  onCreate(title: string, reason: string, files: string[]): Promise<boolean>;
+  onUpdate(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<boolean>;
+  onRelease(files: string[], change: Change): void;
+  onShowFiles(files: string[]): void;
+}
+
+export const ecoName = (c: Change) => `ECO-${c.number}`;
+
+/** The Changes tab: change orders, open ones first. */
+export function ChangesTab({ changes, byPath, selected, reviews, offline, filter, name, actions }: {
+  changes: Change[] | null;
+  byPath: Map<string, FileEntry>;
+  selected: string[];
+  reviews: Review[];
+  offline: boolean;
+  filter: string;
+  name(login: string): string;
+  actions: ChangeActions;
+}) {
+  const { t } = useI18n();
+  const when = useWhen();
+  const [show, setShow] = useState<'open' | 'closed'>('open');
+  const [editing, setEditing] = useState<Change | 'new' | null>(null);
+  if (!changes) return <div className="empty"><span className="spinner" /></div>;
+  const q = filter.trim().toLowerCase();
+  const list = changes
+    .filter((c) => (show === 'open' ? c.status === 'open' : c.status !== 'open'))
+    .filter((c) => !q || ecoName(c).toLowerCase().includes(q) || c.title.toLowerCase().includes(q) || c.files.some((f) => f.toLowerCase().includes(q)))
+    .sort((a, b) => b.number - a.number);
+  const open = changes.filter((c) => c.status === 'open').length;
+
+  return (
+    <div className="todo-tab">
+      <div className="structure-bar">
+        <div className="seg" role="radiogroup">
+          {(['open', 'closed'] as const).map((k) => (
+            <button key={k} role="radio" aria-checked={show === k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{t(`eco.show.${k}`)}</button>
+          ))}
+        </div>
+        <span className="spacer" />
+        <span className="muted small">{t('eco.summary', { open, total: changes.length })}</span>
+        <button className="primary" disabled={offline} onClick={() => setEditing('new')}>{t('eco.new')}</button>
+      </div>
+      {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
+      {list.length === 0 && <div className="empty">{t(changes.length ? 'eco.emptyShown' : 'eco.empty')}</div>}
+      {list.map((c) => {
+        const releasable = c.files.filter((p) => byPath.get(p)?.tracked);
+        const allReleased = releasable.length > 0 && releasable.every((p) => {
+          const f = byPath.get(p)!;
+          return f.revision && !f.changedSinceRevision;
+        });
+        const addable = selected.filter((p) => !c.files.includes(p) && byPath.get(p));
+        return (
+          <div key={c.id} className={`eco ${c.status}`}>
+            <div className="row eco-head">
+              <b>{ecoName(c)}</b>
+              <span className="eco-title">{c.title}</span>
+              <span className={c.status === 'open' ? 'tag info' : c.status === 'done' ? 'tag ok' : 'tag'}>{t(`eco.status.${c.status}`)}</span>
+              <span className="spacer" />
+              <span className="muted small">{name(c.author)} · {when(c.createdAt)}</span>
+            </div>
+            {c.reason && <div className="note-text">{c.reason}</div>}
+            {c.closedBy && <div className="muted small">{t(c.status === 'done' ? 'eco.closedBy' : 'eco.cancelledBy', { name: name(c.closedBy), when: when(c.closedAt ?? c.createdAt) })}</div>}
+            <ul className="eco-files">
+              {c.files.length === 0 && <li className="muted small">{t('eco.noFiles')}</li>}
+              {c.files.map((p) => {
+                const f = byPath.get(p);
+                return (
+                  <li key={p} className="row">
+                    <code className="grow">{p}</code>
+                    {f ? <>
+                      {f.tracked && <span className="rev">{versionLabel(f.revision, f.version)}</span>}
+                      {f.revision && !f.changedSinceRevision && <span className="tag ok">{t('tag.released')}</span>}
+                      <ReviewTag info={reviewState(reviews, p, f.blob)} />
+                      {f.lockState === 'locked-by-other' && <span className="tag">{t('state.lockedByOther', { owner: name(f.lock!.owner) })}</span>}
+                      {f.modified && <span className="tag warn">{t('tag.modified')}</span>}
+                    </> : <span className="muted small">({t('todo.fileGone')})</span>}
+                    {c.status === 'open' && (
+                      <button className="link small" onClick={() => actions.onUpdate(c.id, { files: c.files.filter((x) => x !== p) })}>{t('eco.removeFile')}</button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="row wrap">
+              {c.files.length > 0 && <button onClick={() => actions.onShowFiles(c.files.filter((p) => byPath.has(p)))}>{t('eco.showFiles')}</button>}
+              {c.status === 'open' && <>
+                <button disabled={!addable.length || offline} title={addable.length ? '' : t('eco.addHint')}
+                  onClick={() => actions.onUpdate(c.id, { files: [...c.files, ...addable] })}>{t('eco.addSelected', { count: addable.length })}</button>
+                <button className="primary" disabled={!releasable.length || offline} onClick={() => actions.onRelease(releasable, c)}>{t('eco.release')}</button>
+                <button disabled={offline} onClick={() => setEditing(c)}>{t('eco.edit')}</button>
+                <span className="spacer" />
+                <button className={allReleased ? 'primary' : ''} disabled={offline} onClick={() => actions.onUpdate(c.id, { status: 'done' })}>{t('eco.markDone')}</button>
+                <button className="link small" disabled={offline} onClick={() => actions.onUpdate(c.id, { status: 'cancelled' })}>{t('eco.cancel')}</button>
+              </>}
+              {c.status !== 'open' && <button className="link small" disabled={offline} onClick={() => actions.onUpdate(c.id, { status: 'open' })}>{t('eco.reopen')}</button>}
+            </div>
+          </div>
+        );
+      })}
+      {editing && (
+        <ChangeDialog change={editing === 'new' ? null : editing} files={editing === 'new' ? selected.filter((p) => byPath.has(p)) : editing.files}
+          onClose={() => setEditing(null)}
+          onSave={async (title, reason) => {
+            const ok = editing === 'new'
+              ? await actions.onCreate(title, reason, selected.filter((p) => byPath.has(p)))
+              : await actions.onUpdate(editing.id, { title, reason });
+            if (ok) setEditing(null);
+          }} />
+      )}
+    </div>
+  );
+}
+
+function ChangeDialog({ change, files, onClose, onSave }: { change: Change | null; files: string[]; onClose(): void; onSave(title: string, reason: string): void }) {
+  const { t } = useI18n();
+  const [title, setTitle] = useState(change?.title ?? '');
+  const [reason, setReason] = useState(change?.reason ?? '');
+  return (
+    <Modal title={change ? `${ecoName(change)}: ${t('eco.edit')}` : t('eco.newTitle')} onClose={onClose}
+      footer={<><button onClick={onClose}>{t('common.cancel')}</button><button className="primary" disabled={!title.trim()} onClick={() => onSave(title, reason)}>{t('common.save')}</button></>}>
+      <label className="stack" style={{ gap: 6 }}>
+        <b>{t('eco.titleLabel')}</b>
+        <input type="text" autoFocus value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder={t('eco.titlePlaceholder')} />
+      </label>
+      <label className="stack" style={{ gap: 6, marginTop: 10 }}>
+        <b>{t('eco.reasonLabel')}</b>
+        <textarea value={reason} maxLength={4000} onChange={(e) => setReason(e.target.value)} placeholder={t('eco.reasonPlaceholder')} />
+      </label>
+      {!change && (
+        <div className="stack" style={{ gap: 6, marginTop: 10 }}>
+          <b>{t('eco.files', { count: files.length })}</b>
+          {files.length ? <ul>{files.map((p) => <li key={p}><code>{p}</code></li>)}</ul> : <p className="muted small">{t('eco.filesHint')}</p>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ----- Properties -----
+
+/** The custom properties read from a SolidWorks file. */
+export function PropertiesBox({ properties }: { properties?: Record<string, string> }) {
+  const { t } = useI18n();
+  const entries = Object.entries(properties ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
+  if (!entries.length) return null;
+  return (
+    <section className="notes-section">
+      <div className="hist-head">{t('props.title')}</div>
+      <table className="props">
+        <tbody>{entries.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody>
+      </table>
+    </section>
+  );
+}
+
+/** Part number and description for the file list. */
+export function PartCell({ properties }: { properties?: Record<string, string> }) {
+  const pn = partNumber(properties);
+  const desc = description(properties);
+  if (!pn && !desc) return <span className="muted">–</span>;
+  return (
+    <div className="part-cell">
+      {pn && <b>{pn}</b>}
+      {desc && <span className="muted small">{desc}</span>}
+    </div>
+  );
+}
+
+export function propertyText(properties?: Record<string, string>): string {
+  return Object.values(properties ?? {}).join(' ').toLowerCase();
+}
+
+// ----- Comparing versions -----
+
+/** Two versions of a file side by side: preview, size, properties and (assemblies, drawings) what they use. */
+export function CompareDialog({ path, a, b, onClose }: { path: string; a: HistoryEntry; b: HistoryEntry; onClose(): void }) {
+  const { t } = useI18n();
+  const when = useWhen();
+  const [older, newer] = Date.parse(a.date) <= Date.parse(b.date) ? [a, b] : [b, a];
+  const [left, setLeft] = useState<VersionView | null>(null);
+  const [right, setRight] = useState<VersionView | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+  const { tErr } = useI18n();
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const l = await mv.versionInfo(path, older.commit);
+      if (!live) return;
+      if (!l.ok) return setError(l.error);
+      setLeft(l.value);
+      const r = await mv.versionInfo(path, newer.commit);
+      if (!live) return;
+      if (!r.ok) return setError(r.error);
+      setRight(r.value);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [path, older.commit, newer.commit]);
+
+  const kb = (n: number) => `${Math.max(1, Math.round(n / 1024)).toLocaleString()} kB`;
+  const propKeys = left && right ? [...new Set([...Object.keys(left.properties), ...Object.keys(right.properties)])].sort() : [];
+  const refDiff = () => {
+    if (!left || !right) return [];
+    const m = new Map<string, { name: string; before: number | null; after: number | null }>();
+    for (const r of left.references) m.set(r.name.toLowerCase(), { name: r.name, before: r.quantity, after: null });
+    for (const r of right.references) {
+      const k = r.name.toLowerCase();
+      m.set(k, { name: r.name, before: m.get(k)?.before ?? null, after: r.quantity });
+    }
+    return [...m.values()].filter((x) => x.before !== x.after).sort((x, y) => x.name.localeCompare(y.name));
+  };
+  const diff = refDiff();
+  const side = (e: HistoryEntry, v: VersionView | null) => (
+    <div className="compare-side">
+      <div className="row"><span className="rev">{e.label}</span><span className="muted small">{e.author} · {when(e.date)}</span></div>
+      <div className="msg small">{e.message}</div>
+      <div className="compare-img">
+        {!v ? <span className="spinner" /> : v.preview ? <img src={v.preview} alt="" /> : <span className="muted small">{t('compare.noPreview')}</span>}
+      </div>
+      {v && <div className="muted small">{kb(v.size)}</div>}
+    </div>
+  );
+
+  return (
+    <Modal title={t('compare.title', { file: basename(path) })} onClose={onClose} wide footer={<button onClick={onClose}>{t('common.close')}</button>}>
+      {error && <div className="warnbox">{tErr(error)}</div>}
+      <div className="compare">
+        {side(older, left)}
+        {side(newer, right)}
+      </div>
+      {left && right && (
+        <div className="stack" style={{ gap: 8, marginTop: 12 }}>
+          {propKeys.length > 0 && (
+            <table className="props compare-props">
+              <thead><tr><th>{t('props.title')}</th><th>{older.label}</th><th>{newer.label}</th></tr></thead>
+              <tbody>
+                {propKeys.map((k) => {
+                  const x = left.properties[k] ?? '';
+                  const y = right.properties[k] ?? '';
+                  return <tr key={k} className={x !== y ? 'changed' : ''}><th>{k}</th><td>{x || '–'}</td><td>{y || '–'}</td></tr>;
+                })}
+              </tbody>
+            </table>
+          )}
+          {(left.references.length > 0 || right.references.length > 0) && (
+            <div className="stack" style={{ gap: 4 }}>
+              <b>{t('compare.uses')}</b>
+              {diff.length === 0 && <span className="muted small">{t('compare.sameRefs')}</span>}
+              <ul className="compare-refs">
+                {diff.map((d) => (
+                  <li key={d.name}>
+                    <code>{d.name}</code>{' '}
+                    {d.before === null ? <span className="tag ok">{t('compare.added', { count: d.after ?? 0 })}</span>
+                      : d.after === null ? <span className="tag bad">{t('compare.removed')}</span>
+                        : <span className="tag warn">{t('compare.quantity', { before: d.before, after: d.after })}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {!left.readable && !right.readable && <p className="muted small">{t('compare.unreadable')}</p>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ----- Settings -----
+
+export function SettingsDialog({ board, offline, isWindows, onClose, onBoard }: {
+  board: BoardSettings | null;
+  offline: boolean;
+  isWindows: boolean;
+  onClose(): void;
+  onBoard(patch: Partial<BoardSettings>): Promise<boolean>;
+}) {
+  const { t } = useI18n();
+  const [sw, setSw] = useState<{ installed: boolean; on: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    void mv.appInfo().then((i) => setSw({ installed: i.solidWorks, on: i.writeProperties }));
+  }, []);
+  return (
+    <Modal title={t('settings.title')} onClose={onClose} footer={<button className="primary" onClick={onClose}>{t('common.close')}</button>}>
+      <div className="stack" style={{ gap: 6 }}>
+        <b>{t('settings.vault')}</b>
+        <label className="row">
+          <input type="checkbox" disabled={!board || offline || saving} checked={Boolean(board?.requireReview)} onChange={async (e) => {
+            setSaving(true);
+            await onBoard({ requireReview: e.target.checked });
+            setSaving(false);
+          }} />
+          {t('settings.requireReview')}
+        </label>
+        <p className="muted small">{t('settings.requireReviewHint')}</p>
+      </div>
+      <hr />
+      <div className="stack" style={{ gap: 6 }}>
+        <b>{t('settings.solidworks')}</b>
+        {!isWindows && <p className="muted small">{t('settings.swWindowsOnly')}</p>}
+        {isWindows && sw && !sw.installed && <p className="muted small">{t('settings.swNotFound')}</p>}
+        {isWindows && (
+          <label className="row">
+            <input type="checkbox" disabled={!sw?.installed} checked={Boolean(sw?.on)} onChange={async (e) => {
+              const on = e.target.checked;
+              await mv.setWriteProperties(on);
+              setSw((s) => (s ? { ...s, on } : s));
+            }} />
+            {t('settings.writeProps')}
+          </label>
+        )}
+        <p className="muted small">{t('settings.writePropsHint')}</p>
+      </div>
+    </Modal>
+  );
+}

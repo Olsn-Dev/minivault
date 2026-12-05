@@ -343,6 +343,48 @@ table.compact td.num { text-align: right; white-space: nowrap; }
 .guide-dots button.on { background: var(--ink); }
 .guide-dots button:hover:not(:disabled), .guide-dots button:active:not(:disabled) { transform: none; box-shadow: none; }
 
+/* ----- Versions, properties, reviews, change orders, comparing ----- */
+.topbar { flex-wrap: wrap; row-gap: 8px; }
+.topbar > div:nth-child(2) { min-width: 0; max-width: 20vw; }
+.topbar > div:nth-child(2) .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar > div:nth-child(2) .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar button.icon { font-size: 18px; padding: 6px 10px; line-height: 1; }
+.rev.work { color: var(--muted); }
+.part-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.part-cell b { font-weight: 700; white-space: nowrap; }
+.part-cell .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.row.wrap { flex-wrap: wrap; row-gap: 8px; }
+.mention { font-weight: 700; }
+.mention.me { background: var(--yellow); color: var(--on-accent); padding: 0 2px; }
+.note.forme { box-shadow: inset 4px 0 0 var(--yellow); }
+.note-edit { margin-top: 8px; gap: 8px; flex-wrap: wrap; }
+.note-edit select, .note-edit input, .note-compose select, .note-compose input[type=date] { padding: 4px 6px; font-size: 12px; }
+.review-queue { border-bottom: var(--border); padding-bottom: 6px; background: var(--paper); }
+.eco { padding: 14px 16px; border-bottom: var(--thin); display: flex; flex-direction: column; gap: 8px; }
+.eco.done, .eco.cancelled { opacity: 0.75; }
+.eco-head { gap: 10px; flex-wrap: wrap; }
+.eco-head b { font-family: var(--display); font-size: 20px; font-weight: 400; }
+.eco-title { font-weight: 700; }
+.eco-files { list-style: none; margin: 0; padding: 0; border: var(--thin); }
+.eco-files li { padding: 6px 10px; gap: 8px; border-bottom: 1px solid var(--grey); flex-wrap: wrap; }
+.eco-files li:last-child { border-bottom: none; }
+.eco-files .rev { font-size: 16px; }
+.eco button { padding: 5px 12px; font-size: 11px; box-shadow: 3px 3px 0 var(--edge); }
+.eco button.link { box-shadow: none; padding: 0; }
+table.props { width: calc(100% - 32px); margin: 4px 16px 10px; border-collapse: collapse; font-size: 12px; }
+table.props th, table.props td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--grey); vertical-align: top; overflow-wrap: anywhere; }
+table.props th { font-weight: 700; width: 40%; }
+table.props thead th { font-family: var(--display); font-weight: 400; text-transform: uppercase; }
+table.props tr.changed td { background: var(--yellow); color: var(--on-accent); }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.compare-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.compare-img { min-height: 200px; display: flex; align-items: center; justify-content: center; border: var(--thin); background: #ffffff; }
+.compare-img img { max-width: 100%; max-height: 280px; }
+.compare-props { width: 100%; margin: 0; }
+.compare-refs { margin: 0; padding-left: 18px; }
+.hist-head.row { gap: 8px; padding-right: 16px; }
+.hist-head button { font-family: var(--mono); font-size: 10px; padding: 3px 8px; box-shadow: 2px 2px 0 var(--edge); text-transform: none; }
+
 /* ----- Dark theme: follows the operating system, or the choice in the app (nativeTheme) ----- */
 @media (prefers-color-scheme: dark) {
   :root {
@@ -371,4 +413,5 @@ table.compact td.num { text-align: right; white-space: nowrap; }
   .thumb, .big-preview { background: #ffffff; }
   .vault-tabs .tab { color: var(--muted); }
   .vault-tabs .tab.on, .vault-tabs .tab.on:hover:not(:disabled) { color: var(--white); }
+  .compare-img { background: #ffffff; }
 }

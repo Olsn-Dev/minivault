@@ -1,9 +1,10 @@
 // Types shared between the main process and the UI (the IPC contract).
 import type { Lang, MessageKey, Params } from '../i18n/index.ts';
 import type { GitHubOrg, GitHubRepo, GitHubUser, TeamInfo } from '../core/github.ts';
-import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, Snapshot, StorageUsage, VaultStatus } from '../core/vault.ts';
+import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, PropertyProblem, Snapshot, StorageUsage, VaultStatus } from '../core/vault.ts';
 import type { StructureIndex } from '../core/structure.ts';
-import type { Note } from '../core/notes.ts';
+import type { Board, BoardSettings, Change, ChangeStatus, Note, Review } from '../core/notes.ts';
+import type { SwReference } from '../core/solidworks.ts';
 import type { NoteBlock } from '../core/update.ts';
 
 export interface ErrorInfo {
@@ -22,6 +23,10 @@ export interface AppInfo {
   theme: Theme;
   /** False until the getting-started guide has been shown once. */
   tutorialSeen: boolean;
+  /** SolidWorks is installed on this computer (Windows only). */
+  solidWorks: boolean;
+  /** Write the version and revision into SolidWorks files at check-in and release. */
+  writeProperties: boolean;
 }
 
 export interface VaultRef {
@@ -46,7 +51,17 @@ export interface StatusView extends VaultStatus {
 export type CheckoutView = Omit<CheckoutResult, 'failed'> & {
   failed: { path: string; owner?: string; error: ErrorInfo }[];
 };
-export type CheckinView = { status: 'done' } | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
+export type CheckinView = { status: 'done'; propertyProblems?: PropertyProblem[] } | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
+
+/** One version of a SolidWorks file, for comparing versions. */
+export interface VersionView {
+  readable: boolean;
+  references: SwReference[];
+  properties: Record<string, string>;
+  /** Data URL of the preview picture, or null. */
+  preview: string | null;
+  size: number;
+}
 
 export interface UpdateView {
   current: string;
@@ -72,6 +87,7 @@ export interface MiniVaultApi {
   setLanguage(lang: Lang): Promise<void>;
   setTheme(theme: Theme): Promise<void>;
   setTutorialSeen(): Promise<void>;
+  setWriteProperties(on: boolean): Promise<void>;
 
   /** oldSignIn: a sign-in from before 0.3.0 was dropped; the user must sign in again. */
   currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean; oldSignIn?: boolean }>>;
@@ -109,9 +125,14 @@ export interface MiniVaultApi {
   deleteFiles(paths: string[], message: string): Promise<Result<CheckinView & { backupDir?: string }>>;
   history(path: string): Promise<Result<HistoryEntry[]>>;
   saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
-  release(paths: string[], message: string): Promise<Result<{ path: string; revision: string }[]>>;
-  /** Saves the latest released revision of each file in a new folder, with manifest.csv. null = cancelled. */
-  exportRevisions(paths: string[]): Promise<Result<{ dir: string; count: number } | null>>;
+  release(paths: string[], message: string): Promise<Result<{ released: { path: string; revision: string }[]; propertyProblems?: PropertyProblem[] }>>;
+  /**
+   * Saves the latest released revision of each file in a new folder, with manifest.csv. null = cancelled.
+   * `convert`: also save drawings as PDF and models as STEP (needs SolidWorks on Windows).
+   */
+  exportRevisions(paths: string[], convert: boolean): Promise<Result<{ dir: string; count: number; converted: number; failed: PropertyProblem[] } | null>>;
+  /** What a SolidWorks file held in one version (preview, references, properties). */
+  versionInfo(path: string, commit: string): Promise<Result<VersionView>>;
   /** Saves a CSV list of all files. null = cancelled. */
   exportList(): Promise<Result<string | null>>;
   /** Bill of materials of an assembly as CSV: indented, or one row per file with the total. null = cancelled. */
@@ -132,8 +153,20 @@ export interface MiniVaultApi {
   deleteSnapshots(ids: string[] | null): Promise<Result<void>>;
   /** Comments and to-dos on files, shared through the vault. offline: shown from the last download. */
   notes(): Promise<Result<{ notes: Note[]; offline: boolean }>>;
-  addNote(path: string, text: string, todo: boolean): Promise<Result<Note>>;
+  addNote(path: string, text: string, todo: boolean, assignee?: string, due?: string): Promise<Result<Note>>;
   setNoteDone(id: string, done: boolean): Promise<Result<void>>;
+  /** Who a to-do is for and when it is due; null clears. */
+  updateTodo(id: string, patch: { assignee?: string | null; due?: string | null }): Promise<Result<void>>;
+  /** Comments, to-dos, review requests, change orders and vault settings. */
+  board(): Promise<Result<Board>>;
+  requestReview(path: string, message: string, reviewer?: string): Promise<Result<Review>>;
+  decideReview(id: string, approve: boolean, comment: string): Promise<Result<void>>;
+  withdrawReview(id: string): Promise<Result<void>>;
+  addChange(title: string, reason: string, files: string[]): Promise<Result<Change>>;
+  updateChange(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<Result<void>>;
+  setBoardSettings(patch: Partial<BoardSettings>): Promise<Result<void>>;
+  /** Display names of GitHub users (login -> name). */
+  names(logins: string[]): Promise<Result<Record<string, string>>>;
   /** Only the author can delete a comment. */
   deleteNote(id: string): Promise<Result<void>>;
   /** Who has access to the open vault, open invitations, and whether revisions are protected. */
@@ -157,15 +190,16 @@ export interface MiniVaultApi {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
-  'history', 'saveVersion', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
+  'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
-  'notes', 'addNote', 'setNoteDone', 'deleteNote',
+  'notes', 'addNote', 'setNoteDone', 'updateTodo', 'deleteNote',
+  'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings', 'names',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

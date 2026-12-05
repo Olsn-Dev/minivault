@@ -15,6 +15,8 @@ import { checkUpdate, cleanUpdates, installUpdate, startSetupUpdate, updateProgr
 import { UpdateError } from '../core/update.ts';
 import { csvSeparator, toCsv } from '../core/export.ts';
 import { billOfMaterials, totals } from '../core/structure.ts';
+import { description, material, partNumber, versionLabel } from '../core/labels.ts';
+import { exportFiles, exportTarget, solidWorksAvailable, writeProperties } from './solidworks-bridge.ts';
 
 // Point dugite at the bundled Git folder. In the packaged app it lives in resources/git.
 process.env.LOCAL_GIT_DIRECTORY = app.isPackaged
@@ -124,7 +126,13 @@ function vaultOptions(owner: string, repo: string) {
     identity: { name: user.name || user.login, email: noreplyEmail(user) },
     globalConfigPath: globalGitConfig(),
     lfsUrl: endpoints.lfsTemplate ? fill(endpoints.lfsTemplate, owner, repo) : undefined,
+    writeProperties: propertyWriter(),
   };
+}
+
+/** The property writer for vaults, when the user turned it on and SolidWorks can be used. */
+function propertyWriter() {
+  return process.platform === 'win32' && settings.writeProperties ? writeProperties : undefined;
 }
 
 function requireVault(): Vault {
@@ -170,7 +178,9 @@ async function wrap<T>(fn: () => Promise<T>): Promise<Result<T>> {
 }
 
 function checkinView(r: CheckinResult): CheckinView {
-  return r.status === 'done' ? { status: 'done' } : { status: 'pending', uploaded: r.uploaded, error: toErrorInfo(r.error) };
+  return r.status === 'done'
+    ? { status: 'done', propertyProblems: r.propertyProblems }
+    : { status: 'pending', uploaded: r.uploaded, error: toErrorInfo(r.error) };
 }
 
 const CLOUD_FOLDER = /onedrive|dropbox|google ?drive|icloud|mobile documents|box sync|\/box\//i;
@@ -179,7 +189,15 @@ const CLOUD_FOLDER = /onedrive|dropbox|google ?drive|icloud|mobile documents|box
 
 const api: MiniVaultApi = {
   async appInfo() {
-    return { platform: process.platform, version: app.getVersion(), language: settings.language, theme: settings.theme, tutorialSeen: settings.tutorialSeen };
+    return {
+      platform: process.platform, version: app.getVersion(), language: settings.language, theme: settings.theme,
+      tutorialSeen: settings.tutorialSeen, solidWorks: await solidWorksAvailable(), writeProperties: settings.writeProperties,
+    };
+  },
+  async setWriteProperties(on) {
+    settings = { ...settings, writeProperties: on === true };
+    saveSettings(settings);
+    if (vault) vault.opts.writeProperties = propertyWriter();
   },
   async setTheme(theme) {
     if (theme !== 'system' && theme !== 'light' && theme !== 'dark') return;
@@ -381,8 +399,22 @@ const api: MiniVaultApi = {
       await outside('show saved copy', () => shell.showItemInFolder(target));
       return target;
     }),
-  release: (paths, message) => wrap(() => requireVault().release(paths, message)),
-  exportRevisions: (paths) =>
+  release: (paths, message) =>
+    wrap(async () => {
+      const r = await requireVault().release(paths, message);
+      return { released: r.map(({ path: p, revision }) => ({ path: p, revision })), propertyProblems: r.propertyProblems };
+    }),
+  versionInfo: (p, commit) =>
+    wrap(async () => {
+      const info = await requireVault().versionInfo(String(p), String(commit));
+      let preview: string | null = null;
+      if (info.preview) {
+        const img = nativeImage.createFromBuffer(info.preview);
+        if (!img.isEmpty()) preview = (img.getSize().width > 480 ? img.resize({ width: 480, quality: 'good' }) : img).toDataURL();
+      }
+      return { readable: info.readable, references: info.references, properties: info.properties, preview, size: info.size };
+    }),
+  exportRevisions: (paths, convert) =>
     wrap(async () => {
       const v = requireVault();
       const [parent] = await openDialog({ properties: ['openDirectory', 'createDirectory'], defaultPath: app.getPath('documents') });
@@ -399,8 +431,18 @@ const api: MiniVaultApi = {
         csvSeparator(app.getSystemLocale()),
       );
       fs.writeFileSync(path.join(dir, 'manifest.csv'), csv);
+      let converted = 0;
+      const failed: { path: string; error: string }[] = [];
+      if (convert === true && process.platform === 'win32') {
+        const jobs = rows
+          .map((r) => ({ path: r.path, file: path.join(dir, ...r.path.split('/')) }))
+          .map((x) => ({ ...x, target: exportTarget(x.file) }))
+          .filter((x): x is { path: string; file: string; target: string } => Boolean(x.target));
+        const res = await exportFiles(jobs.map(({ file, target }) => ({ file, target })));
+        res.forEach((r, i) => (r.error ? failed.push({ path: jobs[i].path, error: r.error }) : converted++));
+      }
       await outside('show export', () => shell.openPath(dir));
-      return { dir, count: rows.length };
+      return { dir, count: rows.length, converted, failed };
     }),
   structure: () => wrap(() => requireVault().structure()),
   preview: (p, size) =>
@@ -425,14 +467,15 @@ const api: MiniVaultApi = {
       const [index, s] = [await v.structure(), await v.status({ remote: false })];
       const byPath = new Map(s.files.map((f) => [f.path, f]));
       const rev = (p: string | null) => (p ? byPath.get(p)?.revision ?? '' : '');
+      const prop = (p: string | null, f: (x?: Record<string, string>) => string | undefined) => (p ? f(index.nodes[p]?.properties) ?? '' : '');
       const kind = (k: string) => (k === 'assembly' ? 'Assembly' : 'Part');
       const rows = billOfMaterials(index, root);
       const sep = csvSeparator(app.getSystemLocale());
       const csv = summed
-        ? toCsv(['File', 'Type', 'Total quantity', 'Revision', 'In vault'],
-          totals(rows).map((r) => [r.path ?? r.name, kind(r.kind), String(r.total), rev(r.path), r.path ? 'Yes' : 'No']), sep)
-        : toCsv(['Level', 'File', 'Type', 'Quantity', 'Total quantity', 'Revision', 'In vault'],
-          rows.map((r) => [String(r.level), r.path ?? r.name, kind(r.kind), String(r.quantity), String(r.total), rev(r.path), r.path ? 'Yes' : 'No']), sep);
+        ? toCsv(['File', 'Part number', 'Description', 'Material', 'Type', 'Total quantity', 'Revision', 'In vault'],
+          totals(rows).map((r) => [r.path ?? r.name, prop(r.path, partNumber), prop(r.path, description), prop(r.path, material), kind(r.kind), String(r.total), rev(r.path), r.path ? 'Yes' : 'No']), sep)
+        : toCsv(['Level', 'File', 'Part number', 'Description', 'Material', 'Type', 'Quantity', 'Total quantity', 'Revision', 'In vault'],
+          rows.map((r) => [String(r.level), r.path ?? r.name, prop(r.path, partNumber), prop(r.path, description), prop(r.path, material), kind(r.kind), String(r.quantity), String(r.total), rev(r.path), r.path ? 'Yes' : 'No']), sep);
       fs.writeFileSync(target, csv);
       return target;
     }),
@@ -450,11 +493,12 @@ const api: MiniVaultApi = {
         .map((f) => [
           f.path,
           f.revision ?? '',
+          f.tracked ? versionLabel(f.revision, f.version) : '',
           !f.revision ? 'In work' : f.changedSinceRevision ? `Changed since ${f.revision}` : 'Released',
           f.lock ? displayNames.get(f.lock.owner) ?? f.lock.owner : '',
           f.lock?.lockedAt ?? '',
         ]);
-      fs.writeFileSync(target, toCsv(['File', 'Revision', 'Status', 'Checked out by', 'Checked out at'], rows, csvSeparator(app.getSystemLocale())));
+      fs.writeFileSync(target, toCsv(['File', 'Revision', 'Version', 'Status', 'Checked out by', 'Checked out at'], rows, csvSeparator(app.getSystemLocale())));
       return target;
     }),
   storage: () => wrap(async () => requireVault().storage()),
@@ -464,8 +508,40 @@ const api: MiniVaultApi = {
   restoreSnapshot: (id, p) => wrap(async () => requireVault().restoreSnapshot(id, p)),
   deleteSnapshots: (ids) => wrap(async () => requireVault().deleteSnapshots(ids)),
   notes: () => wrap(async () => requireVault().notes()),
-  addNote: (p, text, todo) => wrap(async () => requireVault().addNote(String(p), String(text), todo === true)),
+  addNote: (p, text, todo, assignee, due) =>
+    wrap(async () => requireVault().addNote(String(p), String(text), todo === true, {
+      assignee: typeof assignee === 'string' ? assignee : undefined, due: typeof due === 'string' ? due : undefined,
+    })),
   setNoteDone: (id, done) => wrap(async () => requireVault().setNoteDone(String(id), done === true)),
+  updateTodo: (id, patch) => wrap(async () => requireVault().updateTodo(String(id), {
+    assignee: patch?.assignee === null ? null : typeof patch?.assignee === 'string' ? patch.assignee : undefined,
+    due: patch?.due === null ? null : typeof patch?.due === 'string' ? patch.due : undefined,
+  })),
+  board: () => wrap(async () => requireVault().board()),
+  requestReview: (p, message, reviewer) =>
+    wrap(async () => requireVault().requestReview(String(p), String(message ?? ''), typeof reviewer === 'string' ? reviewer : undefined)),
+  decideReview: (id, approve, comment) => wrap(async () => requireVault().decideReview(String(id), approve === true, String(comment ?? ''))),
+  withdrawReview: (id) => wrap(async () => requireVault().withdrawReview(String(id))),
+  addChange: (title, reason, files) =>
+    wrap(async () => requireVault().addChange(String(title), String(reason ?? ''), Array.isArray(files) ? files.map(String) : [])),
+  updateChange: (id, patch) =>
+    wrap(async () => {
+      const clean: { title?: string; reason?: string; files?: string[]; status?: 'open' | 'done' | 'cancelled' } = {};
+      if (typeof patch?.title === 'string') clean.title = patch.title;
+      if (typeof patch?.reason === 'string') clean.reason = patch.reason;
+      if (Array.isArray(patch?.files)) clean.files = patch.files.map(String);
+      if (patch?.status === 'open' || patch?.status === 'done' || patch?.status === 'cancelled') clean.status = patch.status;
+      return requireVault().updateChange(String(id), clean);
+    }),
+  setBoardSettings: (patch) => wrap(async () => requireVault().setBoardSettings({ requireReview: patch?.requireReview === true })),
+  names: (logins) =>
+    wrap(async () => {
+      const list = (Array.isArray(logins) ? logins : []).map(String).filter((l) => /^[A-Za-z0-9-]{1,39}$/.test(l)).slice(0, 100);
+      await Promise.all(list.filter((l) => !displayNames.has(l)).map(async (l) => {
+        displayNames.set(l, await github.getDisplayName(requireToken(), l).catch(() => l));
+      }));
+      return Object.fromEntries(list.map((l) => [l, displayNames.get(l) ?? l]));
+    }),
   deleteNote: (id) => wrap(async () => requireVault().deleteNote(String(id))),
   team: () =>
     wrap(async () => {

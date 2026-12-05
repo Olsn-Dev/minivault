@@ -9,9 +9,16 @@ import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Busy, LanguagePicker, Modal, Toast, basename, dirname } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
-import { NoteList, TodoTab, type NoteActions } from './Notes.tsx';
+import { NoteList, TodoTab, type NoteActions, type Person } from './Notes.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
-import type { Note } from '../core/notes.ts';
+import type { BoardSettings, Change, Note } from '../core/notes.ts';
+import { mentions, reviewState, type Review } from '../core/workflow.ts';
+import { versionLabel } from '../core/labels.ts';
+import type { PropertyProblem } from '../core/vault.ts';
+import {
+  ChangesTab, CompareDialog, PartCell, PropertiesBox, ReviewBox, ReviewQueue, ReviewTag, SettingsDialog,
+  canDecide, ecoName, propertyText, type ChangeActions, type ReviewActions,
+} from './Workflow.tsx';
 import { SnapshotDialog, SnapshotList, StorageDialog, TeamDialog, quotaBytes, useBytes, useQuota, useSizeNote } from './Storage.tsx';
 
 /** Lock status is refreshed this often; new versions are fetched every FETCH_EVERY polls. */
@@ -38,7 +45,7 @@ type Dialog =
   | { kind: 'inUse'; files: string[] }
   | { kind: 'undoModified'; paths: string[]; modified: string[] }
   | { kind: 'forceUnlock'; file: FileEntry }
-  | { kind: 'release'; paths: string[]; extra: string[]; skip: string[] }
+  | { kind: 'release'; paths: string[]; extra: string[]; skip: string[]; change?: Change }
   | { kind: 'releasedCheckout'; paths: string[]; released: string[] }
   | { kind: 'asmCheckout'; paths: string[]; candidates: string[]; released: string[] }
   | { kind: 'export'; paths: string[]; bomRoot: string | null }
@@ -49,6 +56,8 @@ type Dialog =
   | { kind: 'delete'; paths: string[] }
   | { kind: 'folders'; all: string[]; selected: string[] | null }
   | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
+  | { kind: 'propertyProblems'; problems: PropertyProblem[] }
+  | { kind: 'exportProblems'; problems: PropertyProblem[] }
   | { kind: 'error'; error: ErrorInfo };
 
 export function VaultView({ vault, user, platform, onClose, onSignOut }: {
@@ -69,15 +78,20 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const [toast, setToast] = useState<string | null>(null);
   const [backupDir, setBackupDir] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
-  const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'activity'>('files');
+  const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'changes' | 'activity'>('files');
   const [notes, setNotes] = useState<Note[] | null>(null);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [changes, setChanges] = useState<Change[] | null>(null);
+  const [boardSettings, setBoardSettings] = useState<BoardSettings | null>(null);
   const [notesOffline, setNotesOffline] = useState(false);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [solidWorks, setSolidWorks] = useState(false);
   const [structure, setStructure] = useState<StructureIndex | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
   const [myOnly, setMyOnly] = useState(false);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
   const [quotaGb, setQuotaGb] = useQuota(vault.owner);
-  const [panel, setPanel] = useState<null | { kind: 'storage' } | { kind: 'team' } | { kind: 'snapshot'; paths: string[] }>(null);
+  const [panel, setPanel] = useState<null | { kind: 'storage' } | { kind: 'team' } | { kind: 'settings' } | { kind: 'snapshot'; paths: string[] }>(null);
   const [storageHidden, setStorageHidden] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => {
@@ -205,28 +219,85 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       setSeen(now);
     };
   }, [tab, activity]);
-  // Comments and to-dos: loaded with new versions, and when the To-do tab or a file panel opens.
+  // The team board (comments, to-dos, reviews, change orders): loaded with new versions, and
+  // when the To-do or Changes tab or a file panel opens.
+  const boardSeenKey = `minivault.boardSeen.${vault.dir}`;
   const loadNotes = useCallback(async () => {
-    const r = await mv.notes();
+    const r = await mv.board();
     if (r.ok) {
       setNotes(r.value.notes);
+      setReviews(r.value.reviews);
+      setChanges(r.value.changes);
+      setBoardSettings(r.value.settings);
       setNotesOffline(r.value.offline);
+      notifyBoard(r.value.notes, r.value.reviews);
     } else {
       setNotes((n) => n ?? []);
+      setChanges((c) => c ?? []);
       setNotesOffline(true);
     }
   }, []);
   useEffect(() => {
-    if (status && (notes === null || tab === 'todo' || polls.current % FETCH_EVERY === 0)) void loadNotes();
+    if (status && (notes === null || tab === 'todo' || tab === 'changes' || polls.current % FETCH_EVERY === 0)) void loadNotes();
   }, [status?.checkedAt, tab]);
+
+  /** Tells me about new to-dos for me, mentions of me and review requests for me, written by others. */
+  function notifyBoard(list: Note[], revs: Review[]) {
+    const items: { at: string; body: string }[] = [];
+    const meLower = user.login.toLowerCase();
+    for (const n of list) {
+      if (n.author === user.login || n.done) continue;
+      if (n.todo && n.assignee === user.login) items.push({ at: n.createdAt, body: t('notify.todo', { name: n.author, file: basename(n.path) }) });
+      else if (mentions(n.text).includes(meLower)) items.push({ at: n.createdAt, body: t('notify.mention', { name: n.author, file: basename(n.path) }) });
+    }
+    for (const r of revs) if (canDecide(r, user.login)) items.push({ at: r.requestedAt, body: t('notify.review', { name: r.requestedBy, file: basename(r.path) }) });
+    const seenAt = localStorage.getItem(boardSeenKey);
+    const newest = items.reduce((m, i) => (i.at > m ? i.at : m), seenAt ?? '');
+    if (seenAt) {
+      const fresh = items.filter((i) => i.at > seenAt);
+      const shown = fresh.length > 3 ? [{ at: '', body: t('notify.many', { count: fresh.length }) }] : fresh;
+      for (const i of shown) {
+        setToast(i.body);
+        try {
+          new Notification('MiniVault', { body: i.body });
+        } catch {
+          // Notifications are not available; the message in the app is enough.
+        }
+      }
+    }
+    localStorage.setItem(boardSeenKey, newest || new Date().toISOString());
+  }
+
+  // People who can be given to-dos and reviews: the vault's members, with their names.
+  useEffect(() => {
+    void (async () => {
+      const team = await mv.team();
+      const logins = new Set<string>([user.login]);
+      if (team.ok) for (const m of [...team.value.members, ...team.value.invitations]) logins.add(m.login);
+      const names = await mv.names([...logins]);
+      const nameOf = (l: string) => (names.ok ? names.value[l] : undefined) ?? (l === user.login ? user.name || l : l);
+      setPeople([...logins].map((l) => ({ login: l, name: nameOf(l) })).sort((a, b) => a.name.localeCompare(b.name)));
+    })();
+    void mv.appInfo().then((i) => setSolidWorks(i.solidWorks));
+  }, [vault.dir]);
   useEffect(() => {
     if (historyFor) void loadNotes();
   }, [historyFor]);
+  // Everyone who has written on the board counts too (e.g. people with access through an organization team).
+  const everyone = useMemo(() => {
+    const known = new Map(people.map((p) => [p.login, p]));
+    for (const n of notes ?? []) for (const l of [n.author, n.assignee]) if (l && !known.has(l)) known.set(l, { login: l, name: status?.names[l] ?? l });
+    for (const r of reviews) if (!known.has(r.requestedBy)) known.set(r.requestedBy, { login: r.requestedBy, name: r.requestedBy });
+    return [...known.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [people, notes, reviews, status?.names]);
+  const personName = (login: string) =>
+    status?.names[login] ?? people.find((p) => p.login === login)?.name ?? (login === user.login ? user.name || login : login);
   const noteActions: NoteActions = {
     me: user.login,
-    name: (login) => status?.names[login] ?? (login === user.login ? user.name || login : login),
-    async onAdd(path, text, todo) {
-      const r = await mv.addNote(path, text, todo);
+    name: personName,
+    people: everyone,
+    async onAdd(path, text, todo, assignee, due) {
+      const r = await mv.addNote(path, text, todo, assignee, due);
       if (!r.ok) {
         setDialog({ kind: 'error', error: r.error });
         return false;
@@ -240,6 +311,18 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       if (!r.ok) setDialog({ kind: 'error', error: r.error });
       void loadNotes();
     },
+    async onUpdate(id, patch) {
+      setNotes((n) => n?.map((x) => {
+        if (x.id !== id) return x;
+        const next = { ...x };
+        if (patch.assignee !== undefined) next.assignee = patch.assignee ?? undefined;
+        if (patch.due !== undefined) next.due = patch.due ?? undefined;
+        return next;
+      }) ?? n);
+      const r = await mv.updateTodo(id, patch);
+      if (!r.ok) setDialog({ kind: 'error', error: r.error });
+      void loadNotes();
+    },
     async onDelete(id) {
       if (!window.confirm(t('notes.deleteConfirm'))) return;
       const r = await mv.deleteNote(id);
@@ -247,6 +330,75 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       else setNotes((n) => n?.filter((x) => x.id !== id) ?? n);
     },
   };
+  const reviewActions: ReviewActions = {
+    me: user.login,
+    name: personName,
+    people: everyone,
+    async onRequest(path, message, reviewer) {
+      const r = await mv.requestReview(path, message, reviewer);
+      if (!r.ok) {
+        setDialog({ kind: 'error', error: r.error });
+        return false;
+      }
+      setToast(t('toast.reviewRequested', { file: basename(path) }));
+      await loadNotes();
+      return true;
+    },
+    async onDecide(id, approve, comment) {
+      const r = await mv.decideReview(id, approve, comment);
+      if (!r.ok) {
+        setDialog({ kind: 'error', error: r.error });
+        return false;
+      }
+      setToast(t(approve ? 'toast.approved' : 'toast.rejected'));
+      await loadNotes();
+      return true;
+    },
+    async onWithdraw(id) {
+      const r = await mv.withdrawReview(id);
+      if (!r.ok) setDialog({ kind: 'error', error: r.error });
+      await loadNotes();
+    },
+  };
+  const changeActions: ChangeActions = {
+    async onCreate(title, reason, list) {
+      const r = await mv.addChange(title, reason, list);
+      if (!r.ok) {
+        setDialog({ kind: 'error', error: r.error });
+        return false;
+      }
+      setToast(t('toast.ecoCreated', { name: ecoName(r.value) }));
+      await loadNotes();
+      return true;
+    },
+    async onUpdate(id, patch) {
+      const r = await mv.updateChange(id, patch);
+      if (!r.ok) {
+        setDialog({ kind: 'error', error: r.error });
+        return false;
+      }
+      await loadNotes();
+      return true;
+    },
+    onRelease(list, change) {
+      openRelease(list, change);
+    },
+    onShowFiles(list) {
+      setFilter('');
+      setMyOnly(false);
+      setSelected(new Set(list));
+      setTab('files');
+    },
+  };
+  const reviewOf = (f: FileEntry) => reviewState(reviews, f.path, f.blob);
+  const ecosOf = useMemo(() => {
+    const m = new Map<string, Change[]>();
+    for (const c of changes ?? []) if (c.status === 'open') for (const p of c.files) m.set(p, [...(m.get(p) ?? []), c]);
+    return m;
+  }, [changes]);
+  const openChanges = (changes ?? []).filter((c) => c.status === 'open').length;
+  const forMeCount = (notes ?? []).filter((n) => n.todo && !n.done && n.assignee === user.login).length
+    + reviews.filter((r) => canDecide(r, user.login) && status?.files.find((f) => f.path === r.path)?.blob === r.blob).length;
   const openTodos = (notes ?? []).filter((n) => n.todo && !n.done).length;
   const notesByPath = useMemo(() => {
     const m = new Map<string, { comments: number; todos: number }>();
@@ -285,11 +437,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return files
-      .filter((f) => !q || (!isKeep(f.path) && f.path.toLowerCase().includes(q)))
+      .filter((f) => !q || (!isKeep(f.path) && (f.path.toLowerCase().includes(q) || propertyText(structure?.nodes[f.path]?.properties).includes(q))))
       .filter((f) => !myOnly || f.lockState === 'locked-by-me')
       // Group by folder, so a subfolder never splits its parent's files in two.
       .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || a.path.localeCompare(b.path));
-  }, [files, filter, myOnly]);
+  }, [files, filter, myOnly, structure]);
   const mine = files.filter((f) => f.lockState === 'locked-by-me').length;
   const shownFiles = shown.filter((f) => !isKeep(f.path));
   const fileCount = files.filter((f) => !isKeep(f.path)).length;
@@ -305,6 +457,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const canOpen = Boolean(single?.inWorkspace);
   const canHistory = Boolean(single?.tracked);
   const canRelease = online && sel.length > 0 && sel.every((f) => f.tracked && f.lockable && !f.modified && !f.pendingUpload);
+  /** Why a file cannot be released yet because of the review rule (null = it can). */
+  const reviewBlock = (p: string): string | null => {
+    if (!boardSettings?.requireReview) return null;
+    const f = byPath.get(p);
+    if (!f) return null;
+    const st = reviewState(reviews, p, f.blob).state;
+    return st === 'approved' ? null : st === 'open' ? t('reason.waitingReview') : t('reason.notApproved');
+  };
   const canForce = online && single?.lockState === 'locked-by-other';
   const canMove = online && sel.length > 0 && sel.every((f) => f.inWorkspace && !f.pendingUpload);
   const canDelete = canMove;
@@ -361,8 +521,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   }
 
   /** Release: offer what is used in the selection (and its drawings) that changed since its last revision. */
-  function openRelease() {
-    const paths = sel.map((f) => f.path);
+  function openRelease(list?: string[], change?: Change) {
+    const paths = list ?? sel.map((f) => f.path);
     const extra = new Set<string>();
     if (structure) {
       const all = [...paths, ...paths.flatMap((p) => descendants(structure, p))];
@@ -371,7 +531,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         for (const d of structure.drawings[p] ?? []) extra.add(d);
       }
     }
-    const list = [...extra].filter((p) => {
+    const more = [...extra].filter((p) => {
       const f = byPath.get(p);
       return f && !paths.includes(p) && f.tracked && f.lockable && (!f.revision || f.changedSinceRevision);
     }).sort((a, b) => basename(a).localeCompare(basename(b)));
@@ -380,7 +540,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       const f = byPath.get(p);
       return Boolean(f?.revision && !f.changedSinceRevision && !f.modified);
     });
-    setDialog({ kind: 'release', paths, extra: list, skip });
+    setDialog({ kind: 'release', paths, extra: more, skip, change });
   }
 
   function openMove() {
@@ -430,10 +590,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     );
   }
 
-  async function exportRevisions(paths: string[]) {
+  async function exportRevisions(paths: string[], convert: boolean) {
     setDialog(null);
-    await run(t('busy.exporting'), () => mv.exportRevisions(paths), (r) => {
-      if (r) setToast(t('toast.exported', { count: r.count }));
+    await run(convert ? t('busy.converting') : t('busy.exporting'), () => mv.exportRevisions(paths, convert), (r) => {
+      if (!r) return;
+      setToast(convert ? t('toast.exportedConverted', { count: r.count, converted: r.converted }) : t('toast.exported', { count: r.count }));
+      if (r.failed.length) setDialog({ kind: 'exportProblems', problems: r.failed });
     });
   }
 
@@ -450,6 +612,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       if (r.status === 'done') {
         setToast(t('toast.checkedIn', { count: paths.length }));
         setSelected(new Set());
+        if (r.propertyProblems?.length) setDialog({ kind: 'propertyProblems', problems: r.propertyProblems });
       } else {
         setDialog({ kind: 'error', error: r.error });
       }
@@ -477,11 +640,25 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     await run(t('busy.unlocking'), () => mv.forceUnlock(f.path), () => setToast(t('toast.forceUnlocked', { file: basename(f.path) })));
   }
 
-  async function release(paths: string[], message: string) {
+  async function release(paths: string[], message: string, change?: Change) {
     setDialog(null);
-    await run(t('busy.releasing'), () => mv.release(paths, message), (r) =>
-      setToast(r.map((x) => t('toast.released', { file: basename(x.path), revision: x.revision })).join(' · ')),
-    );
+    await run(t('busy.releasing'), () => mv.release(paths, message), async (r) => {
+      setToast(r.released.map((x) => t('toast.released', { file: basename(x.path), revision: x.revision })).join(' · '));
+      if (r.propertyProblems?.length) setDialog({ kind: 'propertyProblems', problems: r.propertyProblems });
+      // A change order is done once every file in it has a released revision.
+      if (change) {
+        const done = new Set(r.released.map((x) => x.path));
+        const all = change.files.filter((p) => byPath.get(p)?.tracked).every((p) => {
+          const f = byPath.get(p)!;
+          return done.has(p) || (f.revision && !f.changedSinceRevision);
+        });
+        if (all) {
+          await mv.updateChange(change.id, { status: 'done' });
+          setToast(t('toast.ecoDone', { name: ecoName(change) }));
+        }
+        void loadNotes();
+      }
+    });
   }
 
   async function addFiles(dest: string) {
@@ -561,6 +738,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <GuideButton />
         <ThemePicker />
         <LanguagePicker />
+        <button className="icon" onClick={() => setPanel({ kind: 'settings' })} title={t('action.settings')} aria-label={t('action.settings')}>⚙</button>
         <button onClick={() => setPanel({ kind: 'team' })}>{t('action.team')}</button>
         <button onClick={onClose}>{t('common.switchVault')}</button>
         <button className="link" onClick={onSignOut}>{t('common.signOut')}</button>
@@ -625,10 +803,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       )}
 
       <div className="vault-tabs" role="tablist">
-        {(['files', 'structure', 'todo', 'activity'] as const).map((k) => (
+        {(['files', 'structure', 'todo', 'changes', 'activity'] as const).map((k) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
             {t(`tab.${k}`)}{k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
+            {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
             {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
+            {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
           </button>
         ))}
       </div>
@@ -645,7 +825,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         {tab === 'todo' && (
           <div className="table-wrap">
             <TodoTab notes={notes} offline={notesOffline} byPath={byPath} filter={filter} actions={noteActions}
-              onFile={(p) => { showFile(p); setHistoryFor(p); }} />
+              onFile={(p) => { showFile(p); setHistoryFor(p); }}
+              top={<ReviewQueue reviews={reviews} byPath={byPath} actions={reviewActions} onFile={(p) => { showFile(p); setHistoryFor(p); }} />} />
+          </div>
+        )}
+        {tab === 'changes' && (
+          <div className="table-wrap">
+            <ChangesTab changes={changes} byPath={byPath} selected={[...selected]} reviews={reviews} offline={notesOffline || !online}
+              filter={filter} name={personName} actions={changeActions} />
           </div>
         )}
         {tab === 'activity' && (
@@ -667,8 +854,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                     />
                   </th>
                   <th>{t('col.name')}</th>
+                  <th>{t('col.part')}</th>
                   <th>{t('col.status')}</th>
-                  <th>{t('col.revision')}</th>
+                  <th title={t('col.versionHint')}>{t('col.version')}</th>
                   <th>{t('col.info')}</th>
                 </tr>
               </thead>
@@ -684,7 +872,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                     <Fragment key={f.path}>
                       {header && (
                         <tr className="folder">
-                          <td colSpan={5}>
+                          <td colSpan={6}>
                             <div className="row">
                               <span>/ {dir || t('vault.rootFolder')}</span>
                               {empty && <span className="muted small">({t('vault.emptyFolder')})</span>}
@@ -711,8 +899,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                             <span>{basename(f.path)}</span>
                           </div>
                         </td>
+                        <td><PartCell properties={structure?.nodes[f.path]?.properties} /></td>
                         <td>{renderStatus(f)}</td>
-                        <td>{f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
+                        <td>{f.tracked && f.version !== undefined
+                          ? <span className={f.revision && f.version === 0 ? 'rev' : 'rev work'} title={t('col.versionHint')}>{versionLabel(f.revision, f.version)}</span>
+                          : f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
                         <td>
                           {!f.tracked && <span className="tag info">{t('tag.new')}</span>}
                           {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
@@ -726,6 +917,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {f.revision && (f.changedSinceRevision
                             ? <span className="tag warn">{t('tag.changedSinceRev', { revision: f.revision })}</span>
                             : <span className="tag ok">{t('tag.released')}</span>)}
+                          {f.tracked && f.lockable && <ReviewTag info={reviewOf(f)} />}
+                          {(ecosOf.get(f.path) ?? []).map((c) => (
+                            <button key={c.id} className="tag info link-tag" title={c.title} onClick={(e) => { e.stopPropagation(); setTab('changes'); }}>{ecoName(c)}</button>
+                          ))}
                           {(() => {
                             const c = notesByPath.get(f.path);
                             if (!c) return null;
@@ -753,7 +948,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         {historyFor && (
           <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang}
             tracked={Boolean(byPath.get(historyFor)?.tracked)}
-            notes={<NoteList path={historyFor} notes={notes} offline={notesOffline} actions={noteActions} />}
+            notes={<>
+              {byPath.get(historyFor) && (
+                <ReviewBox file={byPath.get(historyFor)!} reviews={reviews} requireReview={Boolean(boardSettings?.requireReview)} actions={reviewActions} />
+              )}
+              <PropertiesBox properties={structure?.nodes[historyFor]?.properties} />
+              <NoteList path={historyFor} notes={notes} offline={notesOffline} actions={noteActions} />
+            </>}
             mine={byPath.get(historyFor)?.lockState === 'locked-by-me'}
             onRestored={(dir) => { setBackupDir(dir); setToast(t('toast.snapshotRestored')); void refresh(false); }}
             onError={(error) => setDialog({ kind: 'error', error })} />
@@ -770,7 +971,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
         <button disabled={!single} onClick={() => single && setHistoryFor(single.path)}>{t('action.comments')}</button>
         <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
-        <button disabled={!canRelease} onClick={openRelease}>{t('action.release')}</button>
+        <button disabled={!canRelease} onClick={() => openRelease()}>{t('action.release')}</button>
         <div className="menu-wrap">
           <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canMove && !canDelete && !canForce}
             onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}>{t('action.more')} ▴</button>
@@ -797,7 +998,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       </div>
 
       {dialog && (
-        <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files}
+        <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files} reviewBlock={reviewBlock}
+          canConvert={platform === 'win32' && solidWorks}
           onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
           onNewFolder={createFolder} onMove={moveFiles} onDelete={deleteFiles}
           onCheckout={(paths) => { setDialog(null); void checkout(paths); }} onExportRevisions={exportRevisions} onExportList={exportList}
@@ -806,6 +1008,18 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       {panel?.kind === 'storage' && (
         <StorageDialog usage={usage} quotaGb={quotaGb} setQuotaGb={setQuotaGb} onClose={() => setPanel(null)} onChanged={loadUsage}
           onError={(error) => setDialog({ kind: 'error', error })} onToast={setToast} />
+      )}
+      {panel?.kind === 'settings' && (
+        <SettingsDialog board={boardSettings} offline={notesOffline || !online} isWindows={platform === 'win32'} onClose={() => setPanel(null)}
+          onBoard={async (patch) => {
+            const r = await mv.setBoardSettings(patch);
+            if (!r.ok) {
+              setDialog({ kind: 'error', error: r.error });
+              return false;
+            }
+            await loadNotes();
+            return true;
+          }} />
       )}
       {panel?.kind === 'team' && (
         <TeamDialog owner={vault.owner} repo={vault.repo} me={user.login} onClose={() => setPanel(null)} onToast={setToast} />
@@ -844,16 +1058,20 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, t
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [comparing, setComparing] = useState(false);
 
   useEffect(() => {
     setEntries(null);
     setError(null);
+    setPicked([]);
     if (!tracked) return setEntries([]);
     mv.history(path).then((r) => (r.ok ? setEntries(r.value) : setError(r.error)));
   }, [path, tracked]);
 
   async function save(e: HistoryEntry, index: number) {
-    const label = e.revisions.length ? `rev${e.revisions[e.revisions.length - 1]}` : `v${entries!.length - index}`;
+    const label = e.revisions.length ? `rev${e.revisions[e.revisions.length - 1]}` : `v${e.label.replace('–', '0')}`;
+    void index;
     const r = await mv.saveVersion(path, e.commit, label);
     if (!r.ok) setError(r.error);
     else if (r.value) setSaved(r.value);
@@ -873,12 +1091,26 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, t
         {saved && <div className="banner info" style={{ margin: 10 }}>{t('history.saved', { file: saved })}</div>}
         {notes}
         <SnapshotList path={path} mine={mine} onRestored={onRestored} onError={onError} lang={lang} />
-        {tracked && <div className="hist-head">{t('history.title')}</div>}
+        {tracked && (
+          <div className="hist-head row">
+            <span className="grow">{t('history.title')}</span>
+            {entries && entries.length > 1 && (
+              <button className="small" disabled={picked.length !== 2} title={t('compare.hint')} onClick={() => setComparing(true)}>
+                {t('compare.button', { count: picked.length })}
+              </button>
+            )}
+          </div>
+        )}
         {!entries && !error && <div className="empty"><span className="spinner" /></div>}
         {entries?.map((e, i) => (
           <div className="hist" key={e.commit}>
             <div className="row">
-              <b>{t('history.version', { n: entries.length - i })}</b>
+              {entries.length > 1 && (
+                <input type="checkbox" aria-label={t('compare.pick')} title={t('compare.pick')} checked={picked.includes(e.commit)}
+                  onChange={(ev) => setPicked((p) => (ev.target.checked ? [...p, e.commit].slice(-2) : p.filter((x) => x !== e.commit)))} />
+              )}
+              <b>{t('history.version', { n: e.label })}</b>
+              {e.moved && <span className="tag">{t('history.moved')}</span>}
               {i === 0 && <span className="tag info">{t('history.latest')}</span>}
               {e.revisions.map((r) => (
                 <span key={r} className="tag warn">{t('history.revision', { revision: r })}</span>
@@ -893,6 +1125,9 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, t
           </div>
         ))}
       </div>
+      {comparing && entries && picked.length === 2 && (
+        <CompareDialog path={path} a={entries.find((x) => x.commit === picked[0])!} b={entries.find((x) => x.commit === picked[1])!} onClose={() => setComparing(false)} />
+      )}
     </aside>
   );
 }
@@ -905,14 +1140,16 @@ function Dialogs(props: {
   onCheckin(paths: string[], message: string): void;
   onUndo(paths: string[], discard: boolean): void;
   onForce(f: FileEntry): void;
-  onRelease(paths: string[], message: string): void;
+  onRelease(paths: string[], message: string, change?: Change): void;
   onAdd(dest: string): void;
   onFolders(list: string[] | null): void;
   onNewFolder(folder: string): void;
   onMove(paths: string[], dest: string): void;
   onDelete(paths: string[], message: string): void;
   onCheckout(paths: string[]): void;
-  onExportRevisions(paths: string[]): void;
+  onExportRevisions(paths: string[], convert: boolean): void;
+  reviewBlock(p: string): string | null;
+  canConvert: boolean;
   onExportList(): void;
   onExportBom(root: string, summed: boolean): void;
   usage: StorageUsage | null;
@@ -922,8 +1159,9 @@ function Dialogs(props: {
   const bytes = useBytes();
   const sizeNote = useSizeNote();
   const { dialog: d, close } = props;
-  const [text, setText] = useState('');
+  const [text, setText] = useState(d.kind === 'release' && d.change ? `${ecoName(d.change)}: ${d.change.title}` : '');
   const [confirmed, setConfirmed] = useState(false);
+  const [convert, setConvert] = useState(false);
   const [dest, setDest] = useState('');
   const [newFolder, setNewFolder] = useState('');
   const [folderSel, setFolderSel] = useState<Set<string>>(d.kind === 'folders' ? new Set(d.selected ?? topLevel(d.all)) : new Set());
@@ -947,6 +1185,8 @@ function Dialogs(props: {
       if (f.modified) return t('reason.modified');
       if (f.pendingUpload) return t('reason.pending');
       if (f.newerOnServer) return t('reason.newer');
+      const r = props.reviewBlock(p);
+      if (r) return r;
     }
     return null;
   };
@@ -1069,24 +1309,29 @@ function Dialogs(props: {
         </Modal>
       );
     }
-    case 'release':
+    case 'release': {
+      const blocked = d.paths.filter((p) => !d.skip.includes(p) && props.reviewBlock(p));
+      const go = withPicked(d.paths.filter((p) => !d.skip.includes(p) && !blocked.includes(p)));
       return (
-        <Modal title={t('dlg.releaseTitle')} onClose={close}
-          footer={<>{cancel}<button className="primary" disabled={!text.trim() || !withPicked(d.paths.filter((p) => !d.skip.includes(p))).length} onClick={() => props.onRelease(withPicked(d.paths.filter((p) => !d.skip.includes(p))), text)}>{t('action.release')}</button></>}>
+        <Modal title={d.change ? `${t('dlg.releaseTitle')} · ${ecoName(d.change)}` : t('dlg.releaseTitle')} onClose={close}
+          footer={<>{cancel}<button className="primary" disabled={!text.trim() || !go.length} onClick={() => props.onRelease(go, text, d.change)}>{t('action.release')}</button></>}>
           <p>{t('dlg.releaseText')}</p>
           <ul>
             {d.paths.map((p) => {
               const f = props.files.find((x) => x.path === p);
+              const why = props.reviewBlock(p);
               return (
-                <li key={p} className={d.skip.includes(p) ? 'muted' : undefined}>
+                <li key={p} className={d.skip.includes(p) || why ? 'muted' : undefined}>
                   <code>{p}</code>{' '}
                   {d.skip.includes(p)
                     ? <span className="muted">({t('dlg.releaseSkip', { revision: f?.revision ?? '' })})</span>
-                    : f?.revision ? <span className="muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}
+                    : why ? <span className="small">({why})</span>
+                      : f?.revision ? <span className="muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}
                 </li>
               );
             })}
           </ul>
+          {blocked.length > 0 && <p className="warnbox small">{t('dlg.releaseNeedsReview')}</p>}
           {picker(t('dlg.releaseAlso'))}
           <label className="stack" style={{ gap: 6 }}>
             <b>{t('dlg.comment')}</b>
@@ -1094,6 +1339,7 @@ function Dialogs(props: {
           </label>
         </Modal>
       );
+    }
     case 'releasedCheckout':
       return (
         <Modal title={t('dlg.releasedCheckoutTitle')} onClose={close}
@@ -1142,7 +1388,12 @@ function Dialogs(props: {
             <b>{t('dlg.exportRevisions')}</b>
             <p className="muted small">{t('dlg.exportRevisionsHint')}</p>
             {d.paths.length ? fileList(d.paths) : <p className="small">{t('dlg.exportRevisionsNone')}</p>}
-            <div><button className="primary" disabled={!d.paths.length} onClick={() => props.onExportRevisions(d.paths)}>{t('dlg.exportChoose')}</button></div>
+            {props.canConvert && (
+              <label className="row small">
+                <input type="checkbox" checked={convert} onChange={(e) => setConvert(e.target.checked)} /> {t('dlg.exportConvert')}
+              </label>
+            )}
+            <div><button className="primary" disabled={!d.paths.length} onClick={() => props.onExportRevisions(d.paths, convert)}>{t('dlg.exportChoose')}</button></div>
           </div>
           <hr />
           <div className="stack" style={{ gap: 6 }}>
@@ -1263,6 +1514,15 @@ function Dialogs(props: {
       return (
         <Modal title={t('dlg.checkoutFailedTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
           <ul>{d.failed.map((f) => <li key={f.path}><code>{basename(f.path)}</code>: {tErr(f.error)}</li>)}</ul>
+        </Modal>
+      );
+    case 'propertyProblems':
+    case 'exportProblems':
+      return (
+        <Modal title={t(d.kind === 'propertyProblems' ? 'dlg.propsFailedTitle' : 'dlg.convertFailedTitle')} onClose={close}
+          footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+          <p>{t(d.kind === 'propertyProblems' ? 'dlg.propsFailedText' : 'dlg.convertFailedText')}</p>
+          <ul>{d.problems.map((x) => <li key={x.path}><code>{basename(x.path)}</code>: {x.error}</li>)}</ul>
         </Modal>
       );
     case 'error':

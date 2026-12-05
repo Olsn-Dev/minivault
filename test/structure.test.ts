@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import { readSolidWorks, sections } from '../src/core/solidworks.ts';
 import { ancestors, billOfMaterials, buildStructure, descendants, totals } from '../src/core/structure.ts';
 import { PNG, swFile } from './sw-fixture.ts';
+import { description, material, partNumber, versionLabel } from '../src/core/labels.ts';
+import { mentions, reviewState } from '../src/core/workflow.ts';
 
 test('reads references, quantities and the preview from a SolidWorks file', () => {
   const file = swFile('Top.SLDASM', 'ASSEMBLY', [
@@ -75,4 +77,45 @@ test('structure: an assembly that ends up inside itself does not loop forever', 
   ]);
   assert.deepEqual(descendants(index, 'A.sldasm').sort(), ['B.sldasm']);
   assert.equal(billOfMaterials(index, 'A.sldasm').length, 2);
+});
+
+test('reads custom properties: the file\'s own, overridden per configuration, with SolidWorks links resolved', () => {
+  const file = swFile('Bracket.SLDPRT', 'PART', [], undefined, {
+    info: { 'SW-Material': 'AISI 304', 'SW-File Name': 'Bracket' },
+    custom: { 'Part Number': 'MV-1001', Description: 'Rear bracket & plate', Material: '"SW-Material@Bracket.SLDPRT"', Mass: '"SW-Mass@Bracket.SLDPRT"' },
+    config: { Description: 'Rear bracket, 3 mm' },
+  });
+  const r = readSolidWorks(file, 'Bracket.SLDPRT');
+  assert.deepEqual(r.properties, {
+    'Part Number': 'MV-1001',
+    Description: 'Rear bracket, 3 mm',
+    Material: 'AISI 304',
+    // The mass is only known to SolidWorks itself, so it is left out.
+  });
+  assert.equal(partNumber(r.properties), 'MV-1001');
+  assert.equal(description(r.properties), 'Rear bracket, 3 mm');
+  assert.equal(material(r.properties), 'AISI 304');
+  assert.equal(partNumber({ ARTIKELNUMMER: 'A-7' }), 'A-7');
+  const index = buildStructure([{ path: 'Bracket.SLDPRT', read: r }]);
+  assert.equal(index.nodes['Bracket.SLDPRT'].properties?.['Part Number'], 'MV-1001');
+  assert.equal(readSolidWorks(swFile('Plain.SLDPRT', 'PART', []), 'Plain.SLDPRT').properties, undefined);
+});
+
+test('version labels', () => {
+  assert.equal(versionLabel(undefined, 3), '–.3');
+  assert.equal(versionLabel('B', 0), 'B');
+  assert.equal(versionLabel('B', 4), 'B.4');
+  assert.equal(versionLabel('C', undefined), 'C');
+  assert.equal(versionLabel(undefined, undefined), '–');
+});
+
+test('review state follows the version on the server, and mentions are found', () => {
+  const base = { id: 'r1', path: 'a.sldprt', blob: 'b1', requestedBy: 'anna', requestedAt: '2026-01-01T00:00:00Z', message: '' };
+  assert.equal(reviewState([], 'a.sldprt', 'b1').state, 'work');
+  assert.equal(reviewState([{ ...base, state: 'open' }], 'a.sldprt', 'b1').state, 'open');
+  assert.equal(reviewState([{ ...base, state: 'approved' }], 'a.sldprt', 'b1').state, 'approved');
+  // A newer version on the server: the approval no longer counts.
+  assert.equal(reviewState([{ ...base, state: 'approved' }], 'a.sldprt', 'b2').state, 'work');
+  assert.equal(reviewState([{ ...base, state: 'approved' }, { ...base, id: 'r2', requestedAt: '2026-02-01T00:00:00Z', state: 'rejected' }], 'a.sldprt', 'b1').state, 'rejected');
+  assert.deepEqual(mentions('Ask @Bertil and @anna-k. Not mail@example.com'), ['bertil', 'anna-k']);
 });

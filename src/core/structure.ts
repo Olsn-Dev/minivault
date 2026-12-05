@@ -14,7 +14,7 @@ export function kindOf(name: string): SwKind | null {
 export interface StructureInput {
   path: string;
   /** undefined = not downloaded to this computer, so it could not be read. */
-  read?: { readable: boolean; references: SwReference[] };
+  read?: { readable: boolean; references: SwReference[]; properties?: Record<string, string> };
 }
 
 export interface StructureChild {
@@ -34,6 +34,8 @@ export interface StructureNode {
   state: 'ok' | 'unreadable' | 'notDownloaded';
   /** Assemblies: components. Drawings: the models shown. Parts: none. */
   children: StructureChild[];
+  /** Custom properties read from the file (part number, description …). */
+  properties?: Record<string, string>;
 }
 
 export interface StructureIndex {
@@ -92,6 +94,7 @@ export function buildStructure(files: StructureInput[]): StructureIndex {
       .filter((r) => r.kind !== 'drawing')
       .map((r) => ({ ...resolve(r.name, f.path, byName), name: r.name, kind: r.kind, quantity: r.quantity, excludedFromBom: r.excludedFromBom }));
     nodes[f.path] = { path: f.path, kind, state, children };
+    if (f.read?.properties && Object.keys(f.read.properties).length) nodes[f.path].properties = f.read.properties;
     for (const c of children) {
       if (!c.path || c.path === f.path) continue;
       const map = kind === 'drawing' ? drawings : usedIn;

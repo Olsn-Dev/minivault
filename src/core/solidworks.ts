@@ -1,11 +1,13 @@
 // Reads what MiniVault needs from SolidWorks files, without SolidWorks: which files an
-// assembly or drawing uses (and how many of each), and the preview picture.
+// assembly or drawing uses (and how many of each), the preview picture, and the custom
+// properties (part number, description, material …).
 //
 // SolidWorks 2015 and later store a file as a series of sections. Each section starts with
 // the bytes 14 00 06 00 08 00, followed by five 32-bit little-endian numbers (two that are not
 // used here, the compressed size, the uncompressed size and the length of the section name), the name, and
 // then the data compressed with raw deflate. One section holds an XML list of the referenced
-// files and components; another holds the preview as a PNG. Sections that do not unpack
+// files and components; another holds the preview as a PNG; others hold the custom properties
+// as Office-style property XML (one for the file, one per configuration). Sections that do not unpack
 // cleanly are skipped. Older files (before 2015) use another format and give no result.
 
 import zlib from 'node:zlib';
@@ -32,6 +34,8 @@ export interface SwInfo {
   references: SwReference[];
   /** The preview picture stored in the file, if any. */
   preview?: Buffer;
+  /** Custom properties: the file's own, overridden by those of the first configuration. */
+  properties?: Record<string, string>;
 }
 
 const MARKER = Buffer.from([0x14, 0x00, 0x06, 0x00, 0x08, 0x00]);
@@ -136,19 +140,68 @@ function findPreview(data: Buffer[]): Buffer | undefined {
   return best ? Buffer.from(best) : undefined;
 }
 
+const NS_CUSTOM = 'officeDocument/2006/custom-properties';
+const NS_CONFIG = 'solidworks.com/config-properties';
+const NS_INFO = 'SolidworksInformation-properties';
+
+/** The named properties of one property XML document: name -> value as text. */
+export function parsePropertyXml(xml: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const sec of xml.matchAll(/<propertySection\b([^>]*)>([\s\S]*?)<\/propertySection>/g)) {
+    if (!/name="UserDefinedProperties"/.test(sec[1])) continue;
+    for (const m of sec[2].matchAll(/<property\b([^>]*)>\s*<vt:(\w+)>([\s\S]*?)<\/vt:\2>\s*<\/property>/g)) {
+      const name = attrs(m[1]).name?.trim();
+      if (!name) continue;
+      out[name] = decodeXml(m[3]).trim();
+    }
+  }
+  return out;
+}
+
+/**
+ * Custom properties of a file. A value that is a link to a SolidWorks value (e.g.
+ * "SW-Material@Part.SLDPRT") is replaced by that value when the file stores it, and left out
+ * otherwise (it can only be worked out by SolidWorks).
+ */
+export function readProperties(xmls: string[]): Record<string, string> | undefined {
+  const custom: Record<string, string>[] = [];
+  let config: Record<string, string> | undefined;
+  let info: Record<string, string> = {};
+  for (const xml of xmls) {
+    const head = xml.slice(0, 600);
+    if (head.includes(NS_CUSTOM)) custom.push(parsePropertyXml(xml));
+    else if (head.includes(NS_CONFIG)) config ??= parsePropertyXml(xml);
+    else if (head.includes(NS_INFO)) info = parsePropertyXml(xml);
+  }
+  if (!custom.length && !config) return undefined;
+  const merged: Record<string, string> = Object.assign({}, ...custom, config ?? {});
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(merged)) {
+    const link = v.match(/^"?(SW-[^@"]+)@[^"]*"?$/);
+    const value = link ? info[link[1]] : v.replace(/^"(.*)"$/, '$1');
+    if (value) out[k] = value;
+  }
+  return out;
+}
+
 /** Reads references and the preview from the contents of a SolidWorks file named `name`. */
 export function readSolidWorks(file: Buffer, name: string): SwInfo {
   const data = sections(file);
   if (!data.length) return { readable: false, references: [] };
-  let references: SwReference[] = [];
+  let references: SwReference[] | null = null;
+  const propertyXml: string[] = [];
   for (const d of data) {
     const text = d.toString('latin1');
-    const start = text.indexOf('<swSolidWorks');
-    if (start < 0) continue;
-    const end = text.indexOf('</swSolidWorks>', start);
-    const xml = Buffer.from(text.slice(start, end < 0 ? undefined : end + 15), 'latin1').toString('utf8');
-    references = parseReferenceXml(xml, baseName(name));
-    break;
+    if (references === null) {
+      const start = text.indexOf('<swSolidWorks');
+      if (start >= 0) {
+        const end = text.indexOf('</swSolidWorks>', start);
+        const xml = Buffer.from(text.slice(start, end < 0 ? undefined : end + 15), 'latin1').toString('utf8');
+        references = parseReferenceXml(xml, baseName(name));
+        continue;
+      }
+    }
+    if (d.length < 4 * 1024 * 1024 && text.slice(0, 200).includes('<?xml') && text.includes('<propertySection')) propertyXml.push(d.toString('utf8'));
   }
-  return { readable: true, references, preview: findPreview(data) };
+  return { readable: true, references: references ?? [], preview: findPreview(data), properties: readProperties(propertyXml) };
 }

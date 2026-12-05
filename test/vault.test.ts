@@ -624,3 +624,174 @@ test('comments and to-dos are shared, kept off the file list, and survive concur
   await anna.getLatest();
   assert.ok(!(await anna.status()).pending);
 });
+
+/** Adds a new file in `folder` and checks it in (by `v`). */
+/** A second, fresh copy of the vault for Bertil (his first copy has a check-in that cannot be uploaded). */
+let bertil2: Vault | undefined;
+async function freshBertil(): Promise<Vault> {
+  bertil2 ??= await Vault.clone(bare, path.join(root, 'bertil2'), opts('bertil'));
+  return bertil2;
+}
+
+async function addAndCheckIn(v: Vault, folder: string, name: string, data: Buffer, message = 'Add') {
+  const src = await fsp.mkdtemp(path.join(root, 'src-'));
+  await fsp.writeFile(path.join(src, name), data);
+  const [p] = await v.addFiles([path.join(src, name)], folder);
+  assert.equal((await v.checkin([p], message)).status, 'done');
+  return p;
+}
+
+/** Checks out, changes and checks in a file. */
+async function change(v: Vault, p: string, data: Buffer, message = 'Change') {
+  assert.deepEqual((await v.checkout([p])).locked, [p]);
+  await edit(v, p, data);
+  const r = await v.checkin([p], message);
+  assert.equal(r.status, 'done');
+  return r;
+}
+
+test('versions count the check-ins since the latest revision, also across moves', async () => {
+  const V = await addAndCheckIn(anna, 'Ver', 'plate.sldprt', randomBytes(64), 'First');
+  const label = async () => {
+    const f = await stateOf(anna, V);
+    return `${f.revision ?? '–'}.${f.version}`;
+  };
+  assert.equal(await label(), '–.1');
+  await change(anna, V, randomBytes(64), 'Second');
+  assert.equal(await label(), '–.2');
+  assert.deepEqual((await anna.release([V], 'To the workshop')).map((r) => r.revision), ['A']);
+  assert.equal(await label(), 'A.0');
+  await change(anna, V, randomBytes(64), 'Third');
+  assert.equal(await label(), 'A.1');
+  // Bertil sees the same numbers.
+  const b = await freshBertil();
+  await b.getLatest();
+  assert.equal((await stateOf(b, V)).version, 1);
+
+  // A move alone is not a new version.
+  assert.deepEqual((await anna.checkout([V])).locked, [V]);
+  assert.equal((await anna.moveFiles([V], 'Ver2')).status, 'done');
+  const moved = 'Ver2/plate.sldprt';
+  const f = await stateOf(anna, moved);
+  assert.equal(f.revision, 'A');
+  assert.equal(f.version, 1);
+  const h = await anna.history(moved);
+  assert.deepEqual(h.map((e) => e.label), ['A.1', 'A.1', 'A', '–.1']);
+  assert.equal(h[0].moved, true);
+});
+
+test('the version and revision are written into SolidWorks files at check-in and release, when turned on', async () => {
+  const calls: { file: string; properties: Record<string, string> }[][] = [];
+  let failFor = '';
+  anna.opts.writeProperties = async (files) => {
+    calls.push(files);
+    return files.map(({ file, properties }) => {
+      if (failFor && file.endsWith(failFor)) return { file, error: 'unsaved changes in SolidWorks' };
+      // Stands in for SolidWorks saving the file with the new properties.
+      fs.chmodSync(file, 0o644);
+      fs.appendFileSync(file, `\n${JSON.stringify(properties)}`);
+      return { file };
+    });
+  };
+  try {
+    const W = await addAndCheckIn(anna, 'Props', 'arm.sldprt', randomBytes(64), 'First');
+    assert.deepEqual(calls.at(-1)!.map((c) => c.properties), [{ Version: '–.1', Revision: '' }]);
+    assert.ok((await read(anna, W)).toString('utf8').endsWith('{"Version":"–.1","Revision":""}'));
+    assert.equal((await stateOf(anna, W)).modified, false, 'the written properties were checked in');
+
+    // Release: the letter is written and checked in first, and the revision points at that version.
+    const before = (await git(['rev-parse', 'HEAD'], anna.dir, {})).stdout.trim();
+    assert.deepEqual((await anna.release([W], 'Approved')).map((r) => r.revision), ['A']);
+    assert.deepEqual(calls.at(-1)!.map((c) => c.properties), [{ Revision: 'A', Version: 'A' }]);
+    const head = (await git(['rev-parse', 'HEAD'], anna.dir, {})).stdout.trim();
+    assert.notEqual(head, before);
+    assert.match((await git(['log', '-1', '--format=%s'], anna.dir, {})).stdout, /^Release A: Approved/);
+    assert.equal((await git(['rev-parse', `${revisionTag(W, 'A')}^{commit}`], anna.dir, {})).stdout.trim(), head);
+    const f = await stateOf(anna, W);
+    assert.equal(f.lockState, 'available', 'the file was handed back after the release');
+    assert.equal(f.version, 0);
+    assert.equal(f.changedSinceRevision, false);
+
+    // A file SolidWorks could not write is reported, and still checked in.
+    failFor = 'arm.sldprt';
+    assert.deepEqual((await anna.checkout([W])).locked, [W]);
+    await edit(anna, W, randomBytes(64));
+    const r = await anna.checkin([W], 'Edited with SolidWorks open');
+    assert.equal(r.status, 'done');
+    assert.deepEqual(r.status === 'done' && r.propertyProblems, [{ path: W, error: 'unsaved changes in SolidWorks' }]);
+    assert.deepEqual(calls.at(-1)!.map((c) => c.properties), [{ Version: 'A.1', Revision: 'A' }]);
+
+    // Someone else has the file checked out: the release is stopped before anything is written.
+    failFor = '';
+    const b = await freshBertil();
+    assert.deepEqual((await b.checkout([W])).locked, [W]);
+    const n = calls.length;
+    await rejectsWith(anna.release([W], 'B'), 'err.lockedByOther');
+    assert.equal(calls.length, n);
+    await b.undoCheckout([W]);
+  } finally {
+    delete anna.opts.writeProperties;
+  }
+});
+
+test('to-dos for someone, reviews before release, change orders and vault settings are shared', async () => {
+  const X = await addAndCheckIn(anna, 'Review', 'hinge.sldprt', randomBytes(64));
+  const bertil = await freshBertil();
+  await bertil.getLatest();
+
+  // To-dos with a person and a date; anyone can change them.
+  const todo = await anna.addNote(X, 'Check the radius @bertil', true, { assignee: 'bertil', due: '2026-12-24' });
+  assert.equal(todo.assignee, 'bertil');
+  assert.equal(todo.due, '2026-12-24');
+  await bertil.updateTodo(todo.id, { due: null, assignee: 'anna' });
+  let board = await anna.board();
+  const got = board.notes.find((n) => n.id === todo.id)!;
+  assert.equal(got.due, undefined);
+  assert.equal(got.assignee, 'anna');
+  const plain = await anna.addNote(X, 'Just a comment', false, { assignee: 'bertil', due: '2026-01-01' });
+  assert.equal(plain.assignee, undefined, 'only to-dos are given to someone');
+
+  // Reviews: nobody approves their own request, and approval is for one version only.
+  await anna.setBoardSettings({ requireReview: true });
+  assert.equal((await bertil.board()).settings.requireReview, true);
+  await rejectsWith(anna.release([X], 'Without review'), 'err.notApproved');
+  const req = await anna.requestReview(X, 'Please check the radius', 'bertil');
+  assert.equal(req.reviewer, 'bertil');
+  await rejectsWith(anna.decideReview(req.id, true, ''), 'err.ownReview');
+  await bertil.decideReview(req.id, true, 'Looks good');
+  await rejectsWith(bertil.decideReview(req.id, false, 'changed my mind'), 'err.reviewClosed');
+  board = await anna.board();
+  assert.equal(board.reviews.find((r) => r.id === req.id)!.decidedBy, 'bertil');
+  assert.deepEqual((await anna.release([X], 'Approved by Bertil')).map((r) => r.revision), ['A']);
+
+  // A new check-in needs a new review.
+  await change(anna, X, randomBytes(64));
+  await rejectsWith(anna.release([X], 'Again'), 'err.notApproved');
+  const again = await anna.requestReview(X, 'Second round');
+  await bertil.decideReview(again.id, false, 'Hole is too small');
+  await rejectsWith(anna.release([X], 'Again'), 'err.notApproved');
+  // A file with changes that are not checked in cannot be sent for review.
+  assert.deepEqual((await anna.checkout([X])).locked, [X]);
+  await edit(anna, X, randomBytes(64));
+  await rejectsWith(anna.requestReview(X, 'x'), 'err.uncommittedChanges');
+  await anna.undoCheckout([X], { discardChanges: true });
+  await anna.setBoardSettings({ requireReview: false });
+
+  // Change orders get their own numbers, also when made at the same moment.
+  const [e1, e2] = await Promise.all([anna.addChange('Thicker hinge', 'Bend test failed', [X, X]), bertil.addChange('New bolts', '', [])]);
+  assert.deepEqual([e1.number, e2.number].sort(), [1, 2]);
+  assert.deepEqual(e1.files, [X]);
+  await rejectsWith(anna.addChange('   ', '', []), 'err.noteEmpty');
+  await bertil.updateChange(e1.id, { status: 'done' });
+  board = await anna.board();
+  const done = board.changes.find((c) => c.id === e1.id)!;
+  assert.equal(done.status, 'done');
+  assert.equal(done.closedBy, 'bertil');
+  await anna.updateChange(e1.id, { status: 'open', files: [] });
+  board = await anna.board();
+  assert.equal(board.changes.find((c) => c.id === e1.id)!.closedBy, undefined);
+
+  // Nothing of this shows up among the files or in the main history.
+  const log = await git(['log', '--format=%s', 'main'], bare, {});
+  assert.ok(!/review|change order/i.test(log.stdout));
+});

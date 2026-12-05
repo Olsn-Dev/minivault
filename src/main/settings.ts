@@ -13,6 +13,8 @@ export interface Settings {
   theme: Theme;
   /** The getting-started guide has been shown once. */
   tutorialSeen: boolean;
+  /** Write the version and revision into SolidWorks files (Windows, needs SolidWorks). */
+  writeProperties: boolean;
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -30,6 +32,7 @@ export function loadSettings(): Settings {
     lastVault: typeof stored.lastVault === 'string' ? stored.lastVault : undefined,
     theme: stored.theme === 'light' || stored.theme === 'dark' ? stored.theme : 'system',
     tutorialSeen: stored.tutorialSeen === true,
+    writeProperties: stored.writeProperties === true,
   };
 }
 

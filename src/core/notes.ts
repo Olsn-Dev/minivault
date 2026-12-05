@@ -1,19 +1,29 @@
-// Comments and to-dos on files, shared with everyone who has the vault.
+// The team board: comments and to-dos on files, review requests, change orders and a few
+// vault-wide settings, shared with everyone who has the vault.
 //
-// They live on a separate branch (minivault-notes) as one small JSON file per comment, so:
+// They live on a separate branch (minivault-notes) as one small JSON file per item, so:
 // - they never show up among the files, and never mix with check-ins or revisions;
-// - two people commenting at the same time never conflict (each writes its own file);
+// - two people writing at the same time never conflict (each writes its own file);
 // - they work in vaults that download only some folders.
 // The branch is written with Git plumbing and a temporary index, so the working folder and
 // the vault's own index are never touched. No Electron imports here.
+//
+// Layout of the branch:
+//   notes/<id>.json     a comment or to-do (Note)
+//   reviews/<id>.json   a request to review one version of a file (Review)
+//   changes/<id>.json   a change order that groups files (Change)
+//   settings.json       vault-wide settings (BoardSettings)
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { RunOptions, RunResult } from './git.ts';
+import type { Review } from './workflow.ts';
+
+export { latestReview, mentions, reviewState } from './workflow.ts';
 
 export const NOTES_BRANCH = 'minivault-notes';
 const REMOTE_REF = `refs/remotes/origin/${NOTES_BRANCH}`;
-const DIR = 'notes';
+const SETTINGS_FILE = 'settings.json';
 
 export interface Note {
   id: string;
@@ -27,10 +37,49 @@ export interface Note {
   done?: boolean;
   doneBy?: string;
   doneAt?: string;
+  /** GitHub login of the person the to-do is for. */
+  assignee?: string;
+  /** Due date, YYYY-MM-DD. */
+  due?: string;
 }
 
+export type { Review, ReviewState } from './workflow.ts';
+
+export type ChangeStatus = 'open' | 'done' | 'cancelled';
+
+/** A change order (ECO): why something changes, and which files it covers. */
+export interface Change {
+  id: string;
+  /** Shown as ECO-1, ECO-2 … */
+  number: number;
+  title: string;
+  reason: string;
+  files: string[];
+  author: string;
+  createdAt: string;
+  status: ChangeStatus;
+  closedBy?: string;
+  closedAt?: string;
+}
+
+export interface BoardSettings {
+  /** Files must be approved by someone else before a revision can be released. */
+  requireReview: boolean;
+}
+
+export interface Board {
+  notes: Note[];
+  reviews: Review[];
+  changes: Change[];
+  settings: BoardSettings;
+  /** True when the server could not be reached and this is the copy from the last download. */
+  offline: boolean;
+}
+
+export const DEFAULT_BOARD_SETTINGS: BoardSettings = { requireReview: false };
+
 export class NotesError extends Error {
-  readonly key: 'notFound' | 'notYours' | 'empty' | 'conflict';
+  readonly key: 'notFound' | 'notYours' | 'empty' | 'conflict' | 'ownReview' | 'reviewClosed' | 'notReviewer';
   constructor(key: NotesError['key']) {
     super(`notes: ${key}`);
     this.key = key;
@@ -38,12 +87,30 @@ export class NotesError extends Error {
 }
 
 type Run = (args: string[], opts?: RunOptions) => Promise<RunResult>;
-type Change = { put: Note[]; remove: string[] };
+type Item = { file: string; data: unknown };
+type Change_ = { put: Item[]; remove: string[] };
+
+const ID = /^[a-z0-9-]+$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isNote(v: unknown): v is Note {
   const n = v as Note;
-  return !!n && typeof n.id === 'string' && /^[a-z0-9-]+$/.test(n.id) && typeof n.path === 'string' && typeof n.author === 'string' &&
+  return !!n && typeof n.id === 'string' && ID.test(n.id) && typeof n.path === 'string' && typeof n.author === 'string' &&
     typeof n.createdAt === 'string' && typeof n.text === 'string' && typeof n.todo === 'boolean';
+}
+
+export function isReview(v: unknown): v is Review {
+  const r = v as Review;
+  return !!r && typeof r.id === 'string' && ID.test(r.id) && typeof r.path === 'string' && typeof r.blob === 'string' &&
+    typeof r.requestedBy === 'string' && typeof r.requestedAt === 'string' && typeof r.message === 'string' &&
+    ['open', 'approved', 'rejected', 'withdrawn'].includes(r.state);
+}
+
+export function isChange(v: unknown): v is Change {
+  const c = v as Change;
+  return !!c && typeof c.id === 'string' && ID.test(c.id) && typeof c.number === 'number' && typeof c.title === 'string' &&
+    typeof c.reason === 'string' && Array.isArray(c.files) && c.files.every((f) => typeof f === 'string') &&
+    typeof c.author === 'string' && typeof c.createdAt === 'string' && ['open', 'done', 'cancelled'].includes(c.status);
 }
 
 /** Parses the output of `git cat-file --batch`. Sizes are in bytes. */
@@ -64,6 +131,10 @@ export function parseBatch(out: string): string[] {
   return result;
 }
 
+const newId = () => `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+const cleanLogin = (s: string | null | undefined) => (s && /^[A-Za-z0-9-]{1,39}$/.test(s.trim()) ? s.trim() : undefined);
+const cleanDate = (s: string | null | undefined) => (s && DATE.test(s) ? s : undefined);
+
 export class Notes {
   private readonly run: Run;
   private readonly gitDir: string;
@@ -76,7 +147,7 @@ export class Notes {
     this.me = me;
   }
 
-  /** Downloads the newest comments. False when there are none on the server yet. */
+  /** Downloads the newest board. False when there is none on the server yet. */
   private async fetch(): Promise<boolean> {
     const r = await this.run(['fetch', '--no-tags', 'origin', `+refs/heads/${NOTES_BRANCH}:${REMOTE_REF}`], { allowFail: true });
     if (r.exitCode === 0) return true;
@@ -92,56 +163,78 @@ export class Notes {
     return r.exitCode === 0 ? r.stdout.trim() : null;
   }
 
-  private async read(commit: string | null): Promise<Note[]> {
-    if (!commit) return [];
-    const ls = await this.run(['ls-tree', '-r', '--name-only', commit, '--', `${DIR}/`]);
-    const files = ls.stdout.split('\n').filter((f) => f.endsWith('.json'));
-    if (files.length === 0) return [];
+  private async read(commit: string | null): Promise<Omit<Board, 'offline'>> {
+    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], settings: { ...DEFAULT_BOARD_SETTINGS } };
+    if (!commit) return board;
+    const ls = await this.run(['ls-tree', '-r', '--name-only', commit]);
+    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || /^(notes|reviews|changes)\/[^/]+\.json$/.test(f));
+    if (files.length === 0) return board;
     const out = await this.run(['cat-file', '--batch'], { input: files.map((f) => `${commit}:${f}`).join('\n') + '\n' });
-    const notes: Note[] = [];
-    for (const text of parseBatch(out.stdout)) {
+    const texts = parseBatch(out.stdout);
+    files.forEach((f, i) => {
+      let v: unknown;
       try {
-        const n: unknown = JSON.parse(text);
-        if (isNote(n)) notes.push(n);
+        v = JSON.parse(texts[i] ?? '');
       } catch {
-        // A damaged comment is skipped, the others still show.
+        return; // A damaged item is skipped, the others still show.
       }
-    }
-    return notes.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      if (f === SETTINGS_FILE) {
+        const s = v as Partial<BoardSettings>;
+        board.settings = { requireReview: s?.requireReview === true };
+      } else if (f.startsWith('notes/') && isNote(v)) board.notes.push(v);
+      else if (f.startsWith('reviews/') && isReview(v)) board.reviews.push(v);
+      else if (f.startsWith('changes/') && isChange(v)) board.changes.push(v);
+    });
+    board.notes.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    board.reviews.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+    board.changes.sort((a, b) => a.number - b.number);
+    return board;
   }
 
   /**
-   * All comments, newest from the server. When the server cannot be reached, the copy from
+   * The whole board, newest from the server. When the server cannot be reached, the copy from
    * the last time is returned with offline: true.
    */
-  async list(): Promise<{ notes: Note[]; offline: boolean }> {
+  async board(): Promise<Board> {
     let offline = false;
     try {
       await this.fetch();
     } catch {
       offline = true;
     }
-    return { notes: await this.read(await this.head()), offline };
+    return { ...(await this.read(await this.head())), offline };
   }
 
-  add(filePath: string, text: string, todo: boolean): Promise<Note> {
+  /** Comments only (kept for callers that need nothing else). */
+  async list(): Promise<{ notes: Note[]; offline: boolean }> {
+    const b = await this.board();
+    return { notes: b.notes, offline: b.offline };
+  }
+
+  // ----- Comments and to-dos -----
+
+  add(filePath: string, text: string, todo: boolean, extra: { assignee?: string; due?: string } = {}): Promise<Note> {
     const clean = text.trim();
     if (!clean) return Promise.reject(new NotesError('empty'));
     const note: Note = {
-      id: `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`,
+      id: newId(),
       path: filePath,
       author: this.me,
       createdAt: new Date().toISOString(),
       text: clean.slice(0, 4000),
       todo,
     };
-    return this.write(`Comment on ${filePath}`, () => ({ put: [note], remove: [] })).then(() => note);
+    const assignee = cleanLogin(extra.assignee);
+    const due = cleanDate(extra.due);
+    if (todo && assignee) note.assignee = assignee;
+    if (todo && due) note.due = due;
+    return this.write(`Comment on ${filePath}`, () => ({ put: [noteItem(note)], remove: [] })).then(() => note);
   }
 
   /** Marks a to-do as done or not done. Anyone with the vault may do this. */
   setDone(id: string, done: boolean): Promise<void> {
-    return this.write(done ? 'Mark to-do done' : 'Reopen to-do', (notes) => {
-      const n = notes.find((x) => x.id === id);
+    return this.write(done ? 'Mark to-do done' : 'Reopen to-do', (b) => {
+      const n = b.notes.find((x) => x.id === id);
       if (!n) throw new NotesError('notFound');
       const next: Note = { ...n, todo: true, done };
       if (done) Object.assign(next, { doneBy: this.me, doneAt: new Date().toISOString() });
@@ -149,22 +242,141 @@ export class Notes {
         delete next.doneBy;
         delete next.doneAt;
       }
-      return { put: [next], remove: [] };
+      return { put: [noteItem(next)], remove: [] };
+    });
+  }
+
+  /** Changes who a to-do is for and when it is due. Anyone with the vault may do this. null clears it. */
+  updateTodo(id: string, patch: { assignee?: string | null; due?: string | null }): Promise<void> {
+    return this.write('Update to-do', (b) => {
+      const n = b.notes.find((x) => x.id === id);
+      if (!n) throw new NotesError('notFound');
+      const next: Note = { ...n, todo: true };
+      if (patch.assignee !== undefined) {
+        const a = cleanLogin(patch.assignee);
+        if (a) next.assignee = a;
+        else delete next.assignee;
+      }
+      if (patch.due !== undefined) {
+        const d = cleanDate(patch.due);
+        if (d) next.due = d;
+        else delete next.due;
+      }
+      return { put: [noteItem(next)], remove: [] };
     });
   }
 
   /** Deletes a comment. Only the person who wrote it can delete it. */
   remove(id: string): Promise<void> {
-    return this.write('Delete comment', (notes) => {
-      const n = notes.find((x) => x.id === id);
+    return this.write('Delete comment', (b) => {
+      const n = b.notes.find((x) => x.id === id);
       if (!n) return { put: [], remove: [] };
       if (n.author !== this.me) throw new NotesError('notYours');
-      return { put: [], remove: [id] };
+      return { put: [], remove: [`notes/${id}.json`] };
     });
   }
 
-  /** Applies a change on top of the newest comments and uploads it; retries if someone was faster. */
-  private write(message: string, change: (current: Note[]) => Change): Promise<void> {
+  // ----- Reviews -----
+
+  /** Asks for a review of the version `blob` of a file. Earlier open requests for the file are withdrawn. */
+  requestReview(filePath: string, blob: string, message: string, reviewer?: string): Promise<Review> {
+    const review: Review = {
+      id: newId(),
+      path: filePath,
+      blob,
+      requestedBy: this.me,
+      requestedAt: new Date().toISOString(),
+      message: message.trim().slice(0, 4000),
+      state: 'open',
+    };
+    const who = cleanLogin(reviewer);
+    if (who && who !== this.me) review.reviewer = who;
+    return this.write(`Ask for review of ${filePath}`, (b) => {
+      const older = b.reviews.filter((r) => r.path === filePath && r.state === 'open');
+      return { put: [reviewItem(review), ...older.map((r) => reviewItem({ ...r, state: 'withdrawn' as const }))], remove: [] };
+    }).then(() => review);
+  }
+
+  /** Approves or rejects. Nobody can approve their own request; a named reviewer must decide it. */
+  decideReview(id: string, approve: boolean, comment: string): Promise<void> {
+    return this.write(approve ? 'Approve' : 'Reject', (b) => {
+      const r = b.reviews.find((x) => x.id === id);
+      if (!r) throw new NotesError('notFound');
+      if (r.state !== 'open') throw new NotesError('reviewClosed');
+      if (r.requestedBy === this.me) throw new NotesError('ownReview');
+      if (r.reviewer && r.reviewer.toLowerCase() !== this.me.toLowerCase()) throw new NotesError('notReviewer');
+      const next: Review = { ...r, state: approve ? 'approved' : 'rejected', decidedBy: this.me, decidedAt: new Date().toISOString() };
+      if (comment.trim()) next.decision = comment.trim().slice(0, 4000);
+      return { put: [reviewItem(next)], remove: [] };
+    });
+  }
+
+  /** Takes back an open request. Only the person who asked can do this. */
+  withdrawReview(id: string): Promise<void> {
+    return this.write('Withdraw review request', (b) => {
+      const r = b.reviews.find((x) => x.id === id);
+      if (!r) throw new NotesError('notFound');
+      if (r.requestedBy !== this.me) throw new NotesError('notYours');
+      if (r.state !== 'open') throw new NotesError('reviewClosed');
+      return { put: [reviewItem({ ...r, state: 'withdrawn' })], remove: [] };
+    });
+  }
+
+  // ----- Change orders -----
+
+  addChange(title: string, reason: string, files: string[]): Promise<Change> {
+    const t = title.trim();
+    if (!t) return Promise.reject(new NotesError('empty'));
+    let made: Change | undefined;
+    return this.write('New change order', (b) => {
+      made = {
+        id: newId(),
+        number: Math.max(0, ...b.changes.map((c) => c.number)) + 1,
+        title: t.slice(0, 200),
+        reason: reason.trim().slice(0, 4000),
+        files: [...new Set(files)],
+        author: this.me,
+        createdAt: new Date().toISOString(),
+        status: 'open',
+      };
+      return { put: [changeItem(made)], remove: [] };
+    }).then(() => made!);
+  }
+
+  /** Edits a change order. Anyone with the vault may do this. */
+  updateChange(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<void> {
+    return this.write('Update change order', (b) => {
+      const c = b.changes.find((x) => x.id === id);
+      if (!c) throw new NotesError('notFound');
+      const next: Change = { ...c };
+      if (patch.title !== undefined) {
+        if (!patch.title.trim()) throw new NotesError('empty');
+        next.title = patch.title.trim().slice(0, 200);
+      }
+      if (patch.reason !== undefined) next.reason = patch.reason.trim().slice(0, 4000);
+      if (patch.files !== undefined) next.files = [...new Set(patch.files)];
+      if (patch.status !== undefined && patch.status !== c.status) {
+        next.status = patch.status;
+        if (patch.status === 'open') {
+          delete next.closedBy;
+          delete next.closedAt;
+        } else Object.assign(next, { closedBy: this.me, closedAt: new Date().toISOString() });
+      }
+      return { put: [changeItem(next)], remove: [] };
+    });
+  }
+
+  // ----- Settings -----
+
+  setSettings(patch: Partial<BoardSettings>): Promise<void> {
+    return this.write('Change vault settings', (b) => ({
+      put: [{ file: SETTINGS_FILE, data: { ...b.settings, ...patch } }],
+      remove: [],
+    }));
+  }
+
+  /** Applies a change on top of the newest board and uploads it; retries if someone was faster. */
+  private write(message: string, change: (current: Omit<Board, 'offline'>) => Change_): Promise<void> {
     const job = this.queue.then(async () => {
       for (let attempt = 0; attempt < 5; attempt++) {
         await this.fetch();
@@ -185,16 +397,16 @@ export class Notes {
     return job;
   }
 
-  private async commit(parent: string | null, put: Note[], remove: string[], message: string): Promise<string> {
+  private async commit(parent: string | null, put: Item[], remove: string[], message: string): Promise<string> {
     const index = path.join(this.gitDir, `minivault-notes-index-${crypto.randomBytes(4).toString('hex')}`);
     const env = { GIT_INDEX_FILE: index };
     try {
       await this.run(parent ? ['read-tree', parent] : ['read-tree', '--empty'], { env });
-      for (const n of put) {
-        const sha = (await this.run(['hash-object', '-w', '--stdin'], { input: JSON.stringify(n, null, 2) + '\n' })).stdout.trim();
-        await this.run(['update-index', '--add', '--cacheinfo', `100644,${sha},${DIR}/${n.id}.json`], { env });
+      for (const item of put) {
+        const sha = (await this.run(['hash-object', '-w', '--stdin'], { input: JSON.stringify(item.data, null, 2) + '\n' })).stdout.trim();
+        await this.run(['update-index', '--add', '--cacheinfo', `100644,${sha},${item.file}`], { env });
       }
-      for (const id of remove) await this.run(['update-index', '--force-remove', '--', `${DIR}/${id}.json`], { env });
+      for (const file of remove) await this.run(['update-index', '--force-remove', '--', file], { env });
       const tree = (await this.run(['write-tree'], { env })).stdout.trim();
       const args = ['commit-tree', tree, '-m', message];
       if (parent) args.push('-p', parent);
@@ -204,3 +416,7 @@ export class Notes {
     }
   }
 }
+
+const noteItem = (n: Note): Item => ({ file: `notes/${n.id}.json`, data: n });
+const reviewItem = (r: Review): Item => ({ file: `reviews/${r.id}.json`, data: r });
+const changeItem = (c: Change): Item => ({ file: `changes/${c.id}.json`, data: c });
