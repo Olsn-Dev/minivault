@@ -4,6 +4,16 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
+### Added
+- **Virtual folders.** The Files tab can group files by **Folder** (as on disk) or by **Assembly**: each assembly shows as a folder of its own with the parts only it uses and their drawings, sub-assemblies right below their parent, then parts used in several assemblies, files no assembly uses and other files. Nothing is moved.
+- **Add a file to an assembly in MiniVault.** Select a part or assembly in the Structure tab and click **Add to assembly…**, then pick the assembly and the quantity. The file shows under it in the structure, the file groups and the bill of materials, marked *Added in MiniVault*, for the whole team. The assembly file itself is not changed. **Remove** takes it away again.
+- **Ignore a missing file.** A file an assembly still refers to but that is not in the vault gets an **Ignore** button. It is then no longer reported as missing, for the whole team; **Show ignored** lists them again with **Report again**. The assembly is not changed.
+
+### Changed
+- **Structure tab**: tree lines connect every file to its assembly; rows are more compact; new columns for part number, description and quantity, and the version as in the file list; a closed row shows what it holds (for example *2 ASM · 9 PRT · 1 DRW*). *Expand all* also opens parts that have a drawing below them.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added
