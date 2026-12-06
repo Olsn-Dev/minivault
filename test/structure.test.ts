@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { readSolidWorks, sections } from '../src/core/solidworks.ts';
-import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, totals } from '../src/core/structure.ts';
+import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, groupByAssembly, totals } from '../src/core/structure.ts';
 import { PNG, swFile } from './sw-fixture.ts';
 import { description, material, partNumber, versionLabel } from '../src/core/labels.ts';
 import { mentions, reviewState } from '../src/core/workflow.ts';
@@ -136,4 +136,62 @@ test('a drawing of an assembly is shown once, under the highest model it shows',
   assert.deepEqual([...homes.get('Top.slddrw')!], ['Top.sldasm']);
   assert.deepEqual([...homes.get('Shaft.slddrw')!], ['Shaft.sldprt']);
   assert.deepEqual(index.drawings['Nut.sldprt'], ['Top.slddrw'], 'still known, only not shown as its own row');
+});
+
+test('virtual folders: each assembly gets its own group, shared and loose parts their own', () => {
+  const ref = (name: string, kind: 'part' | 'assembly' | 'drawing', quantity = 1) => ({ name, storedPath: name, kind, quantity, excludedFromBom: false });
+  const read = (...references: ReturnType<typeof ref>[]) => ({ readable: true, references });
+  const files = ['a/Top.sldasm', 'b/Sub.sldasm', 'c/Nut.sldprt', 'c/Bolt.sldprt', 'c/Shaft.sldprt', 'd/Top.slddrw', 'e/Old.sldprt', 'notes.pdf'];
+  const index = buildStructure([
+    { path: 'a/Top.sldasm', read: read(ref('Sub.sldasm', 'assembly'), ref('Shaft.sldprt', 'part'), ref('Bolt.sldprt', 'part')) },
+    { path: 'b/Sub.sldasm', read: read(ref('Nut.sldprt', 'part', 3), ref('Bolt.sldprt', 'part')) },
+    { path: 'c/Nut.sldprt', read: read() },
+    { path: 'c/Bolt.sldprt', read: read() },
+    { path: 'c/Shaft.sldprt', read: read() },
+    { path: 'd/Top.slddrw', read: read(ref('Top.sldasm', 'assembly'), ref('Shaft.sldprt', 'part')) },
+    { path: 'e/Old.sldprt', read: read() },
+    { path: 'notes.pdf' },
+  ]);
+  const groups = groupByAssembly(index, files);
+  assert.deepEqual(groups.map((g) => [g.kind, g.trail, g.files]), [
+    ['assembly', ['a/Top.sldasm'], ['a/Top.sldasm', 'd/Top.slddrw', 'c/Shaft.sldprt']],
+    ['assembly', ['a/Top.sldasm', 'b/Sub.sldasm'], ['b/Sub.sldasm', 'c/Nut.sldprt']],
+    ['shared', [], ['c/Bolt.sldprt']],
+    ['loose', [], ['e/Old.sldprt']],
+    ['other', [], ['notes.pdf']],
+  ]);
+  assert.equal(groups.flatMap((g) => g.files).length, files.length, 'every file exactly once');
+});
+
+test('files added in MiniVault and ignored missing files change the structure, not the assembly', () => {
+  const ref = (name: string, kind: 'part' | 'assembly' | 'drawing', quantity = 1) => ({ name, storedPath: name, kind, quantity, excludedFromBom: false });
+  const read = (...references: ReturnType<typeof ref>[]) => ({ readable: true, references });
+  const input = [
+    { path: 'Top.sldasm', read: read(ref('Old.sldprt', 'part'), ref('Nut.sldprt', 'part', 2)) },
+    { path: 'Nut.sldprt', read: read() },
+    { path: 'Bolt.sldprt', read: read() },
+    { path: 'Spare.sldasm', read: read() },
+  ];
+  const plain = buildStructure(input);
+  assert.equal(plain.nodes['Top.sldasm'].children.find((c) => c.name === 'Old.sldprt')?.path, null, 'missing');
+  assert.ok(plain.roots.includes('Spare.sldasm'));
+
+  const index = buildStructure(input, {
+    links: [
+      { id: 'l1', assembly: 'Top.sldasm', path: 'Bolt.sldprt', quantity: 4 },
+      { id: 'l2', assembly: 'Top.sldasm', path: 'Spare.sldasm', quantity: 1 },
+      { id: 'l3', assembly: 'Top.sldasm', path: 'Nut.sldprt', quantity: 9 }, // already in the assembly: no double
+      { id: 'l4', assembly: 'Top.sldasm', path: 'Gone.sldprt', quantity: 1 }, // deleted since: left out
+    ],
+    ignores: [{ id: 'i1', assembly: 'Top.sldasm', name: 'OLD.SLDPRT' }],
+  });
+  const top = index.nodes['Top.sldasm'];
+  assert.deepEqual(top.children.map((c) => [c.path, c.quantity, c.link ?? null]), [
+    ['Nut.sldprt', 2, null], ['Bolt.sldprt', 4, 'l1'], ['Spare.sldasm', 1, 'l2'],
+  ]);
+  assert.deepEqual(top.ignored, [{ id: 'i1', name: 'OLD.SLDPRT' }]);
+  assert.deepEqual(index.roots, ['Top.sldasm'], 'an assembly added to another is no longer a top assembly');
+  assert.deepEqual(index.usedIn['Bolt.sldprt'], ['Top.sldasm']);
+  const bom = billOfMaterials(index, 'Top.sldasm');
+  assert.deepEqual(bom.map((r) => [r.name, r.total]), [['Bolt.sldprt', 4], ['Nut.sldprt', 2], ['Spare.sldasm', 1]]);
 });

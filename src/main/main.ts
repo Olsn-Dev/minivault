@@ -582,6 +582,10 @@ const api: MiniVaultApi = {
       return requireVault().updateChange(String(id), clean);
     }),
   setBoardSettings: (patch) => wrap(async () => requireVault().setBoardSettings({ requireReview: patch?.requireReview === true })),
+  addLink: (assembly, p, quantity) => wrap(() => requireVault().addLink(String(assembly), String(p), Number(quantity) || 1)),
+  removeLink: (id) => wrap(() => requireVault().removeLink(String(id))),
+  ignoreReference: (assembly, name) => wrap(() => requireVault().ignoreReference(String(assembly), String(name))),
+  unignoreReference: (id) => wrap(() => requireVault().unignoreReference(String(id))),
   names: (logins) =>
     wrap(async () => {
       const list = (Array.isArray(logins) ? logins : []).map(String).filter((l) => /^[A-Za-z0-9-]{1,39}$/.test(l)).slice(0, 100);

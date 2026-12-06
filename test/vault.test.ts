@@ -860,3 +860,29 @@ test('a view-only computer downloads no files, but shows the structure from shar
   assert.equal(fs.existsSync(file(dora, 'View/Nut.sldprt')), false);
   assert.equal((await dora.status()).viewOnly, true);
 });
+
+test('files added to an assembly and ignored missing files are shared with the team', async () => {
+  const put = (p: string, data: Buffer) => fsp.mkdir(path.dirname(file(anna, p)), { recursive: true }).then(() => fsp.writeFile(file(anna, p), data));
+  await anna.getLatest();
+  await put('Link/Frame.sldasm', swFile('Frame.sldasm', 'ASSEMBLY', [{ file: 'Gone.SLDPRT', type: 'PART', count: 1 }]));
+  await put('Link/Washer.sldprt', swFile('Washer.sldprt', 'PART', []));
+  assert.equal((await anna.checkin(['Link/Frame.sldasm', 'Link/Washer.sldprt'], 'Frame')).status, 'done');
+
+  await anna.addLink('Link/Frame.sldasm', 'Link/Washer.sldprt', 6);
+  await rejectsWith(anna.addLink('Link/Washer.sldprt', 'Link/Frame.sldasm', 1), 'err.linkNotAssembly');
+  await anna.ignoreReference('Link/Frame.sldasm', 'Gone.SLDPRT');
+  const mine = (await anna.structure()).nodes['Link/Frame.sldasm'];
+  assert.deepEqual(mine.children.map((c) => [c.path, c.quantity, Boolean(c.link)]), [['Link/Washer.sldprt', 6, true]]);
+  assert.equal(mine.ignored?.[0].name, 'Gone.SLDPRT');
+
+  const b = await freshBertil();
+  await b.getLatest();
+  await b.board();
+  const theirs = (await b.structure()).nodes['Link/Frame.sldasm'];
+  assert.deepEqual(theirs.children.map((c) => c.path), ['Link/Washer.sldprt']);
+  await b.removeLink(theirs.children[0].link!);
+  await b.unignoreReference(theirs.ignored![0].id);
+  const after = (await b.structure()).nodes['Link/Frame.sldasm'];
+  assert.deepEqual(after.children.map((c) => [c.name, c.path]), [['Gone.SLDPRT', null]]);
+  assert.equal(after.ignored, undefined);
+});

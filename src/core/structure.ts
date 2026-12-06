@@ -26,6 +26,14 @@ export interface StructureChild {
   excludedFromBom: boolean;
   /** Several files in the vault have this name; the closest one was chosen. */
   ambiguous?: boolean;
+  /** Added in MiniVault only (the id of the link); the assembly file itself does not use it. */
+  link?: string;
+}
+
+/** Changes the team made to the structure in MiniVault (stored on the board, see notes.ts). */
+export interface StructureExtras {
+  links?: { id: string; assembly: string; path: string; quantity: number }[];
+  ignores?: { id: string; assembly: string; name: string }[];
 }
 
 export interface StructureNode {
@@ -36,6 +44,8 @@ export interface StructureNode {
   children: StructureChild[];
   /** Custom properties read from the file (part number, description …). */
   properties?: Record<string, string>;
+  /** Missing references the team chose to ignore: not in `children`, kept here to show them again. */
+  ignored?: { id: string; name: string }[];
 }
 
 export interface StructureIndex {
@@ -75,13 +85,14 @@ function resolve(name: string, from: string, byName: Map<string, string[]>): { p
   return { path: best, ambiguous: true };
 }
 
-export function buildStructure(files: StructureInput[]): StructureIndex {
+export function buildStructure(files: StructureInput[], extras: StructureExtras = {}): StructureIndex {
   const byName = new Map<string, string[]>();
   for (const f of files) {
     if (!kindOf(f.path)) continue;
     const k = nameOf(f.path).toLowerCase();
     byName.set(k, [...(byName.get(k) ?? []), f.path]);
   }
+  const allPaths = new Set(files.map((f) => f.path));
   const nodes: Record<string, StructureNode> = {};
   const usedIn: Record<string, string[]> = {};
   const drawings: Record<string, string[]> = {};
@@ -90,10 +101,27 @@ export function buildStructure(files: StructureInput[]): StructureIndex {
     if (!kind) continue;
     const state = !f.read ? 'notDownloaded' : f.read.readable ? 'ok' : 'unreadable';
     const refs = kind === 'part' ? [] : (f.read?.references ?? []);
-    const children: StructureChild[] = refs
+    let children: StructureChild[] = refs
       .filter((r) => r.kind !== 'drawing')
       .map((r) => ({ ...resolve(r.name, f.path, byName), name: r.name, kind: r.kind, quantity: r.quantity, excludedFromBom: r.excludedFromBom }));
+    const ignored: { id: string; name: string }[] = [];
+    if (kind === 'assembly') {
+      // Missing files the team chose to ignore.
+      for (const g of extras.ignores ?? []) {
+        if (g.assembly !== f.path) continue;
+        const before = children.length;
+        children = children.filter((c) => c.path || c.name.toLowerCase() !== g.name.toLowerCase());
+        if (children.length < before) ignored.push({ id: g.id, name: g.name });
+      }
+      // Files added in MiniVault (the assembly itself does not use them).
+      for (const l of extras.links ?? []) {
+        const lk = kindOf(l.path);
+        if (l.assembly !== f.path || !lk || lk === 'drawing' || l.path === f.path || !allPaths.has(l.path) || children.some((c) => c.path === l.path)) continue;
+        children.push({ path: l.path, name: nameOf(l.path), kind: lk, quantity: l.quantity, excludedFromBom: false, link: l.id });
+      }
+    }
     nodes[f.path] = { path: f.path, kind, state, children };
+    if (ignored.length) nodes[f.path].ignored = ignored;
     if (f.read?.properties && Object.keys(f.read.properties).length) nodes[f.path].properties = f.read.properties;
     for (const c of children) {
       if (!c.path || c.path === f.path) continue;
@@ -191,4 +219,71 @@ export function drawingHomes(index: StructureIndex): Map<string, Set<string>> {
     out.set(node.path, new Set(models.filter((m) => !models.some((o) => o !== m && under(o).has(m)))));
   }
   return out;
+}
+
+/** A group of files in the "by assembly" view of the file list (virtual folders: nothing moves). */
+export interface FileGroup {
+  kind: 'assembly' | 'shared' | 'loose' | 'other';
+  /** For kind 'assembly': the assembly, and the assemblies above it (top first). */
+  trail: string[];
+  files: string[];
+}
+
+/**
+ * Groups files as if each assembly had a folder of its own: the assembly first, then the parts
+ * only it uses, then their drawings. Sub-assemblies get a group of their own right after their
+ * parent's. Parts used by more than one assembly go to 'shared', SolidWorks files no assembly
+ * uses to 'loose', and everything else to 'other'. Every file in `files` lands in exactly one group.
+ */
+export function groupByAssembly(index: StructureIndex, files: string[]): FileGroup[] {
+  const wanted = new Set(files);
+  const placed = new Set<string>();
+  const groups: FileGroup[] = [];
+  const homes = drawingHomes(index);
+  const byName = (a: string, b: string) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }) || a.localeCompare(b);
+  const parentsOf = (p: string) => (index.usedIn[p] ?? []).filter((a) => index.nodes[a]?.kind === 'assembly');
+  // The model a drawing belongs with: its first home.
+  const drawingsOf = new Map<string, string[]>();
+  for (const [d, models] of homes) {
+    const home = [...models].sort(byName)[0];
+    if (home) drawingsOf.set(home, [...(drawingsOf.get(home) ?? []), d]);
+  }
+  const take = (list: string[], p: string) => {
+    if (placed.has(p)) return;
+    placed.add(p);
+    if (wanted.has(p)) list.push(p);
+  };
+  const withDrawings = (list: string[], p: string) => {
+    take(list, p);
+    for (const d of (drawingsOf.get(p) ?? []).sort(byName)) take(list, d);
+  };
+
+  const visit = (asm: string, trail: string[]) => {
+    if (placed.has(asm) || trail.includes(asm)) return;
+    const here = [...trail, asm];
+    const group: FileGroup = { kind: 'assembly', trail: here, files: [] };
+    groups.push(group);
+    withDrawings(group.files, asm);
+    const kids = [...new Set((index.nodes[asm]?.children ?? []).map((c) => c.path).filter((p): p is string => Boolean(p)))].sort(byName);
+    for (const k of kids) {
+      const node = index.nodes[k];
+      if (node?.kind === 'part' && parentsOf(k).length <= 1) withDrawings(group.files, k);
+    }
+    for (const k of kids) if (index.nodes[k]?.kind === 'assembly') visit(k, here);
+  };
+  for (const r of [...index.roots].sort(byName)) visit(r, []);
+
+  const shared: FileGroup = { kind: 'shared', trail: [], files: [] };
+  const loose: FileGroup = { kind: 'loose', trail: [], files: [] };
+  const other: FileGroup = { kind: 'other', trail: [], files: [] };
+  for (const p of [...files].sort(byName)) {
+    const node = index.nodes[p];
+    if (!node) take(other.files, p);
+    else if (node.kind === 'drawing') continue; // placed with its model below, or loose
+    else if (parentsOf(p).length > 1) withDrawings(shared.files, p);
+    else withDrawings(loose.files, p);
+  }
+  for (const p of [...files].sort(byName)) if (!placed.has(p)) take(index.nodes[p] ? loose.files : other.files, p);
+  // Drop assembly groups whose files were all filtered away.
+  return [...groups, shared, loose, other].filter((g) => g.files.length > 0);
 }

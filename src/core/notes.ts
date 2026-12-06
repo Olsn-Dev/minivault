@@ -13,6 +13,8 @@
 //   reviews/<id>.json   a request to review one version of a file (Review)
 //   changes/<id>.json   a change order that groups files (Change)
 //   settings.json       vault-wide settings (BoardSettings)
+//   links/<id>.json     a file added to an assembly in MiniVault only (StructureLink)
+//   ignores/<id>.json   a missing reference of an assembly the team chose to ignore (IgnoredReference)
 //   summaries/<blob>.json  what a SolidWorks file version holds (FileSummary), keyed by its Git
 //                       blob, so computers that do not download the files can still show the
 //                       structure, properties and previews. A version never changes, so neither
@@ -68,6 +70,26 @@ export interface Change {
   closedAt?: string;
 }
 
+/** A file shown under an assembly in MiniVault, without changing the assembly itself. */
+export interface StructureLink {
+  id: string;
+  assembly: string;
+  path: string;
+  quantity: number;
+  author: string;
+  createdAt: string;
+}
+
+/** A reference of an assembly to a missing file that should not be reported as missing. */
+export interface IgnoredReference {
+  id: string;
+  assembly: string;
+  /** File name as the assembly stores it, e.g. "Bracket.SLDPRT". */
+  name: string;
+  author: string;
+  createdAt: string;
+}
+
 export interface BoardSettings {
   /** Files must be approved by someone else before a revision can be released. */
   requireReview: boolean;
@@ -77,6 +99,8 @@ export interface Board {
   notes: Note[];
   reviews: Review[];
   changes: Change[];
+  links: StructureLink[];
+  ignores: IgnoredReference[];
   settings: BoardSettings;
   /** True when the server could not be reached and this is the copy from the last download. */
   offline: boolean;
@@ -129,6 +153,18 @@ export function isReview(v: unknown): v is Review {
   return !!r && typeof r.id === 'string' && ID.test(r.id) && typeof r.path === 'string' && typeof r.blob === 'string' &&
     typeof r.requestedBy === 'string' && typeof r.requestedAt === 'string' && typeof r.message === 'string' &&
     ['open', 'approved', 'rejected', 'withdrawn'].includes(r.state);
+}
+
+export function isLink(v: unknown): v is StructureLink {
+  const l = v as StructureLink;
+  return !!l && typeof l.id === 'string' && ID.test(l.id) && typeof l.assembly === 'string' && typeof l.path === 'string' &&
+    typeof l.quantity === 'number' && l.quantity > 0 && typeof l.author === 'string' && typeof l.createdAt === 'string';
+}
+
+export function isIgnore(v: unknown): v is IgnoredReference {
+  const g = v as IgnoredReference;
+  return !!g && typeof g.id === 'string' && ID.test(g.id) && typeof g.assembly === 'string' && typeof g.name === 'string' &&
+    typeof g.author === 'string' && typeof g.createdAt === 'string';
 }
 
 export function isChange(v: unknown): v is Change {
@@ -189,10 +225,10 @@ export class Notes {
   }
 
   private async read(commit: string | null): Promise<Omit<Board, 'offline'>> {
-    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], settings: { ...DEFAULT_BOARD_SETTINGS } };
+    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], settings: { ...DEFAULT_BOARD_SETTINGS } };
     if (!commit) return board;
     const ls = await this.run(['ls-tree', '-r', '--name-only', commit]);
-    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || /^(notes|reviews|changes)\/[^/]+\.json$/.test(f));
+    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || /^(notes|reviews|changes|links|ignores)\/[^/]+\.json$/.test(f));
     if (files.length === 0) return board;
     const out = await this.run(['cat-file', '--batch'], { input: files.map((f) => `${commit}:${f}`).join('\n') + '\n' });
     const texts = parseBatch(out.stdout);
@@ -209,6 +245,8 @@ export class Notes {
       } else if (f.startsWith('notes/') && isNote(v)) board.notes.push(v);
       else if (f.startsWith('reviews/') && isReview(v)) board.reviews.push(v);
       else if (f.startsWith('changes/') && isChange(v)) board.changes.push(v);
+      else if (f.startsWith('links/') && isLink(v)) board.links.push(v);
+      else if (f.startsWith('ignores/') && isIgnore(v)) board.ignores.push(v);
     });
     board.notes.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     board.reviews.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
@@ -228,6 +266,11 @@ export class Notes {
       offline = true;
     }
     return { ...(await this.read(await this.head())), offline };
+  }
+
+  /** The board from the last download, without contacting the server. */
+  async cached(): Promise<Omit<Board, 'offline'>> {
+    return this.read(await this.head());
   }
 
   /** Comments only (kept for callers that need nothing else). */
@@ -391,6 +434,37 @@ export class Notes {
     });
   }
 
+  // ----- Structure: added files and ignored references -----
+
+  /** Shows `filePath` under `assembly` (quantity times) in MiniVault. Replaces an earlier link of the same pair. */
+  addLink(assembly: string, filePath: string, quantity: number): Promise<StructureLink> {
+    const link: StructureLink = {
+      id: newId(), assembly, path: filePath, quantity: Math.max(1, Math.min(9999, Math.round(quantity) || 1)),
+      author: this.me, createdAt: new Date().toISOString(),
+    };
+    return this.write(`Add ${filePath} to ${assembly}`, (b) => ({
+      put: [linkItem(link)],
+      remove: b.links.filter((l) => l.assembly === assembly && l.path === filePath).map((l) => `links/${l.id}.json`),
+    })).then(() => link);
+  }
+
+  removeLink(id: string): Promise<void> {
+    return this.write('Remove an added file', (b) => ({ put: [], remove: b.links.some((l) => l.id === id) ? [`links/${id}.json`] : [] }));
+  }
+
+  /** Stops reporting the missing file `name` in `assembly`. */
+  ignoreReference(assembly: string, name: string): Promise<void> {
+    const item: IgnoredReference = { id: newId(), assembly, name, author: this.me, createdAt: new Date().toISOString() };
+    return this.write(`Ignore missing ${name} in ${assembly}`, (b) =>
+      b.ignores.some((g) => g.assembly === assembly && g.name.toLowerCase() === name.toLowerCase())
+        ? { put: [], remove: [] }
+        : { put: [{ file: `ignores/${item.id}.json`, data: item }], remove: [] });
+  }
+
+  unignoreReference(id: string): Promise<void> {
+    return this.write('Report a missing file again', (b) => ({ put: [], remove: b.ignores.some((g) => g.id === id) ? [`ignores/${id}.json`] : [] }));
+  }
+
   // ----- File summaries -----
 
   /** Blobs that have a summary on the server. `refresh` = download the newest board first. */
@@ -511,3 +585,4 @@ export class Notes {
 const noteItem = (n: Note): Item => ({ file: `notes/${n.id}.json`, data: n });
 const reviewItem = (r: Review): Item => ({ file: `reviews/${r.id}.json`, data: r });
 const changeItem = (c: Change): Item => ({ file: `changes/${c.id}.json`, data: c });
+const linkItem = (l: StructureLink): Item => ({ file: `links/${l.id}.json`, data: l });

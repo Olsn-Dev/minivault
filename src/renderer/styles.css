@@ -265,9 +265,24 @@ button.toggle.on { background: var(--yellow); color: var(--on-accent); }
 button.twisty:hover:not(:disabled), button.twisty:active:not(:disabled) { transform: none; box-shadow: none; }
 .type { font-size: 10px; color: var(--muted); font-weight: 700; letter-spacing: 0.06em; flex: none; }
 .qty { font-weight: 400; color: var(--muted); flex: none; }
+/* Structure: tree lines, compact rows and BOM-like columns */
+.tree-table td { padding-top: 3px; padding-bottom: 3px; }
+.tree-table td.tree { padding: 0 14px 0 0; height: 1px; }
+.tree-table th.num, .tree-table td.num { text-align: right; width: 52px; }
+.tree-table td.part-no { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+.tree-table td.desc { font-size: 12px; color: var(--muted); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-table .tree-name { height: 100%; min-height: 34px; padding-left: 4px; gap: 6px; }
+.tree-table .thumb { width: 30px; height: 22px; }
+.tg { position: relative; flex: none; width: 30px; align-self: stretch; }
+.tg.cont::before, .tg.elbow::before { content: ''; position: absolute; left: 9px; top: 0; bottom: 0; border-left: 2px solid var(--muted); }
+.tg.elbow.end::before { bottom: 50%; }
+.tg.elbow::after { content: ''; position: absolute; left: 9px; right: 2px; top: 50%; border-top: 2px solid var(--muted); }
+.tree-count { flex: none; font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--muted); border: 1px solid var(--grey); padding: 1px 6px; }
 .drw-tag { flex: none; font-family: var(--mono); font-size: 9px; letter-spacing: .05em; padding: 1px 5px; border: 1px solid var(--muted); color: var(--muted); background: transparent; box-shadow: none; cursor: pointer; }
 .drw-tag:hover:not(:disabled) { color: var(--ink); border-color: var(--ink); transform: none; box-shadow: none; }
 tr.missing td { color: var(--red); }
+tr.ignored td { color: var(--muted); }
+tr.ignored .name { text-decoration: line-through; }
 tr.folder.clickable { cursor: pointer; }
 .danger-text { color: var(--red); font-weight: 700; }
 .activity { padding: 6px 0 12px; }

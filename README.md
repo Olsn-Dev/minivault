@@ -82,6 +82,8 @@ MiniVault does the simplest thing that works:
 | Write *Version* and *Revision* into the file's custom properties at check-in and release, so title blocks show them (needs SolidWorks on Windows, off by default) | ✅ Done, not yet tested with SolidWorks |
 | Export released drawings as PDF and models as STEP (needs SolidWorks on Windows) | ✅ Done, not yet tested with SolidWorks |
 | **View only**: a computer that downloads no files but shows the list, structure, previews and history, and can comment and review | ✅ Done |
+| Virtual folders (group the file list by assembly), tree lines and BOM columns in the structure | ✅ Done |
+| Add files to an assembly in MiniVault only, and ignore missing references | ✅ Done |
 | Files GitHub would refuse (too large) are stopped before they are added or checked in | ✅ Done |
 | **Team**: invite people, withdraw invitations and remove access; protect released revisions with one click | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |

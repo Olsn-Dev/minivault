@@ -9,9 +9,10 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { FileEntry } from '../core/vault.ts';
 import type { StructureIndex, StructureChild } from '../core/structure.ts';
 import { billOfMaterials, descendants, drawingHomes } from '../core/structure.ts';
+import { description, partNumber, versionLabel } from '../core/labels.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { basename } from './ui.tsx';
+import { Modal, basename } from './ui.tsx';
 
 // ----- Preview pictures -----
 
@@ -93,6 +94,50 @@ interface Props {
   status(f: FileEntry): ReactNode;
   /** Where to remember which rows are open (one per vault). */
   storageKey: string;
+  /** Shows a file under an assembly in MiniVault only. Resolves to true when it worked. */
+  onLink(assembly: string, path: string, quantity: number): Promise<boolean>;
+  onUnlink(id: string): void;
+  onIgnore(assembly: string, name: string): void;
+  onUnignore(id: string): void;
+}
+
+/** Picks the assembly to show a file under, and how many. */
+function AddToDialog({ index, path, onClose, onAdd }: { index: StructureIndex; path: string; onClose(): void; onAdd(assembly: string, qty: number): Promise<boolean> }) {
+  const { t } = useI18n();
+  // Not the file itself, and nothing inside it (that would make a loop).
+  const inside = new Set(descendants(index, path));
+  const choices = Object.values(index.nodes)
+    .filter((n) => n.kind === 'assembly' && n.path !== path && !inside.has(n.path))
+    .map((n) => n.path)
+    .sort((a, b) => basename(a).localeCompare(basename(b), undefined, { numeric: true }));
+  const [assembly, setAssembly] = useState(choices[0] ?? '');
+  const [qty, setQty] = useState(1);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={t('structure.addToTitle', { name: basename(path) })} onClose={onClose}
+      footer={<>
+        <button onClick={onClose}>{t('common.cancel')}</button>
+        <button className="primary" disabled={!assembly || busy || qty < 1} onClick={async () => {
+          setBusy(true);
+          if (await onAdd(assembly, qty)) onClose();
+          setBusy(false);
+        }}>{busy ? <span className="spinner" /> : t('structure.addToButton')}</button>
+      </>}>
+      <p className="muted small">{t('structure.addToText')}</p>
+      <div className="stack" style={{ gap: 8 }}>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small">{t('structure.addToAssembly')}</span>
+          <select value={assembly} onChange={(e) => setAssembly(e.target.value)}>
+            {choices.map((c) => <option key={c} value={c}>{basename(c)}{c.includes('/') ? `  (${c.slice(0, c.lastIndexOf('/'))})` : ''}</option>)}
+          </select>
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small">{t('structure.addToQty')}</span>
+          <input type="number" min={1} max={9999} value={qty} onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))} style={{ width: 100 }} />
+        </label>
+      </div>
+    </Modal>
+  );
 }
 
 export function StructureTab(props: Props) {
@@ -111,6 +156,8 @@ export function StructureTab(props: Props) {
   };
   const homes = useMemo(() => (index ? drawingHomes(index) : new Map<string, Set<string>>()), [index]);
   const [looseOpen, setLooseOpen] = useState(false);
+  const [showIgnored, setShowIgnored] = useState(false);
+  const [addFor, setAddFor] = useState<string | null>(null);
 
   const q = filter.trim().toLowerCase();
   /** Does this file, or anything below it, match the filter? */
@@ -155,9 +202,11 @@ export function StructureTab(props: Props) {
     const keys: string[] = [];
     const walk = (p: string, key: string, seen: Set<string>) => {
       const node = index.nodes[p];
-      if (!node || node.kind !== 'assembly' || (!node.children.length && !drawingsOf(p).here.length)) return;
+      if (!node || node.kind === 'drawing') return;
+      const kids = node.kind === 'assembly' ? sortedKids(p).filter((c) => c.kind !== 'drawing') : [];
+      if (!kids.length && !drawingsOf(p).here.length) return;
       keys.push(key);
-      for (const c of sortedKids(p)) if (c.path && !seen.has(c.path)) walk(c.path, `${key}/${c.path}`, new Set([...seen, c.path]));
+      for (const c of kids) if (c.path && !seen.has(c.path)) walk(c.path, `${key}/${c.path}`, new Set([...seen, c.path]));
     };
     for (const r of index.roots) walk(r, r, new Set([r]));
     return keys;
@@ -165,7 +214,41 @@ export function StructureTab(props: Props) {
   const keysNow = allKeys();
   const everythingOpen = keysNow.length > 0 && keysNow.every((k) => isOpen(k, k.includes('/') ? 1 : 0));
 
-  function row({ child, path, depth, rowKey, seen }: { child?: StructureChild; path: string | null; depth: number; rowKey: string; seen: Set<string> }): ReactNode {
+  /**
+   * One row and, when open, the rows below it. `guides` says for each level above whether its
+   * tree line continues past this row; `last` = the last row under its parent.
+   */
+  const indent = (depth: number, guides: boolean[], last: boolean) => <>
+    {guides.map((g, i) => <span key={i} className={g ? 'tg cont' : 'tg'} aria-hidden="true" />)}
+    {depth > 0 && <span className={last ? 'tg elbow end' : 'tg elbow'} aria-hidden="true" />}
+  </>;
+
+  /** A missing file the team chose to ignore (shown only with "Show ignored"). */
+  function ignoredRow(g: { id: string; name: string }, depth: number, rowKey: string, guides: boolean[], last: boolean): ReactNode {
+    return (
+      <tr key={rowKey} className="file ignored">
+        <td className="check" />
+        <td className="tree">
+          <div className="tree-name">
+            {indent(depth, guides, last)}
+            <span className="twisty" />
+            <span className="thumb none" aria-hidden="true" />
+            <span className="type">{TYPE[g.name.toLowerCase().endsWith('.sldasm') ? 'assembly' : 'part']}</span>
+            <span className="name">{g.name}</span>
+          </div>
+        </td>
+        <td colSpan={5} />
+        <td>
+          <span className="tag">{t('structure.ignored')}</span>
+          <button className="small-btn" onClick={(e) => { e.stopPropagation(); props.onUnignore(g.id); }}>{t('structure.unignore')}</button>
+        </td>
+      </tr>
+    );
+  }
+
+  function row({ child, path, depth, rowKey, seen, guides = [], last = true, parent }: {
+    child?: StructureChild; path: string | null; depth: number; rowKey: string; seen: Set<string>; guides?: boolean[]; last?: boolean; parent?: string;
+  }): ReactNode {
     const f = path ? byPath.get(path) : undefined;
     const node = path ? index!.nodes[path] : undefined;
     const kind = node?.kind ?? child?.kind ?? 'part';
@@ -177,6 +260,19 @@ export function StructureTab(props: Props) {
     const open = isOpen(rowKey, depth) || Boolean(q);
     const stale = path ? index!.staleDrawings[path] : undefined;
     const isSel = path ? selected.has(path) : false;
+    const props_ = node?.properties;
+    const ignoredHere = showIgnored && path && kind === 'assembly' ? node?.ignored ?? [] : [];
+    const below = [
+      ...drawings.map((d) => ({ path: d as string | null, child: undefined as StructureChild | undefined, key: `${rowKey}/drw/${d}`, seen, ignored: undefined as { id: string; name: string } | undefined })),
+      ...kids.map((c) => ({ path: c.path, child: c as StructureChild | undefined, key: `${rowKey}/${c.path ?? c.name}`, seen: c.path ? new Set([...seen, c.path]) : seen, ignored: undefined })),
+      ...ignoredHere.map((g) => ({ path: null, child: undefined, key: `${rowKey}/ignored/${g.id}`, seen, ignored: g })),
+    ];
+    const hasBelow = hasKids || ignoredHere.length > 0;
+    const childGuides = depth === 0 ? [] : [...guides, !last];
+    // What a closed assembly holds, e.g. "2 ASM · 9 PRT · 1 DRW".
+    const count = (k: string) => kids.filter((c) => c.kind === k).length;
+    const summary = [[count('assembly'), 'ASM'], [count('part'), 'PRT'], [drawings.length, 'DRW']]
+      .filter(([n]) => (n as number) > 0).map(([n, k]) => `${n} ${k}`).join(' · ');
     return (
       <Fragment key={rowKey}>
         <tr
@@ -187,25 +283,38 @@ export function StructureTab(props: Props) {
           <td className="check" onClick={(e) => e.stopPropagation()}>
             {path && <input type="checkbox" checked={isSel} onChange={() => props.onToggle(path, true)} aria-label={path} />}
           </td>
-          <td>
-            <div className="tree-name" style={{ paddingLeft: depth * 44 }}>
-              {hasKids
+          <td className="tree">
+            <div className="tree-name">
+              {indent(depth, guides, last)}
+              {hasBelow
                 ? <button className="twisty" onClick={(e) => { e.stopPropagation(); toggleOpen(rowKey, depth); }} aria-label={open ? t('structure.collapseAll') : t('structure.expandAll')}>{open ? '▾' : '▸'}</button>
                 : <span className="twisty" />}
               <Thumb file={f} onShow={props.onPreview} />
               <span className="type">{TYPE[kind]}</span>
               <span className="name" title={path ?? child?.name}>{path ? basename(path) : child?.name}</span>
-              {child && child.quantity > 1 && <span className="qty">×{child.quantity}</span>}
+              {hasKids && !open && summary && <span className="tree-count">{summary}</span>}
               {dw.elsewhere.length > 0 && (
                 <button className="drw-tag" title={`${t('structure.inDrawing')}\n${dw.elsewhere.map(basename).join('\n')}`}
                   onClick={(e) => { e.stopPropagation(); props.onToggle(dw.elsewhere[0], false); }}>DRW</button>
               )}
             </div>
           </td>
+          <td className="part-no">{partNumber(props_) ?? ''}</td>
+          <td className="desc" title={description(props_) ?? ''}>{description(props_) ?? ''}</td>
+          <td className="num">{child && kind !== 'drawing' ? child.quantity : ''}</td>
           <td>{f ? props.status(f) : null}</td>
-          <td>{f?.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
+          <td>{f?.tracked && f.version !== undefined
+            ? <span className={f.revision && f.version === 0 ? 'rev' : 'rev work'}>{versionLabel(f.revision, f.version)}</span>
+            : f?.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
           <td>
             {!path && <span className="tag bad">{t('structure.missing')}</span>}
+            {!path && parent && child && (
+              <button className="small-btn" title={t('structure.ignoreHint')} onClick={(e) => { e.stopPropagation(); props.onIgnore(parent, child.name); }}>{t('structure.ignore')}</button>
+            )}
+            {child?.link && <>
+              <span className="tag info" title={t('structure.addedHint')}>{t('structure.added')}</span>
+              <button className="small-btn" onClick={(e) => { e.stopPropagation(); props.onUnlink(child.link!); }}>{t('structure.removeLink')}</button>
+            </>}
             {node?.state === 'notDownloaded' && kind === 'assembly' && <span className="tag">{t('structure.notDownloaded')}</span>}
             {node?.state === 'unreadable' && kind !== 'part' && <span className="tag">{t('structure.unreadable')}</span>}
             {child?.ambiguous && <span className="tag info" title={child.name}>{t('structure.ambiguous')}</span>}
@@ -214,12 +323,14 @@ export function StructureTab(props: Props) {
             {f?.inWorkspace && <button className="small-btn" onClick={(e) => { e.stopPropagation(); props.onOpen(f.path); }}>{t('structure.open')}</button>}
           </td>
         </tr>
-        {open && drawings.map((d) => row({ path: d, depth: depth + 1, rowKey: `${rowKey}/drw/${d}`, seen }))}
-        {open && kids.map((c) => row({ child: c, path: c.path, depth: depth + 1, rowKey: `${rowKey}/${c.path ?? c.name}`, seen: c.path ? new Set([...seen, c.path]) : seen }))}
+        {open && below.map((b, i) => (b.ignored
+          ? ignoredRow(b.ignored, depth + 1, b.key, childGuides, i === below.length - 1)
+          : row({ child: b.child, path: b.path, depth: depth + 1, rowKey: b.key, seen: b.seen, guides: childGuides, last: i === below.length - 1, parent: path ?? undefined })))}
       </Fragment>
     );
   }
 
+  const ignoredCount = Object.values(index.nodes).reduce((n, x) => n + (x.ignored?.length ?? 0), 0);
   const asm = singleNode?.kind === 'assembly' ? single! : null;
   const below = asm ? descendants(index, asm) : [];
   const bom = asm ? billOfMaterials(index, asm) : [];
@@ -228,6 +339,7 @@ export function StructureTab(props: Props) {
 
   return (
     <div className="structure">
+      {addFor && <AddToDialog index={index} path={addFor} onClose={() => setAddFor(null)} onAdd={(a, n) => props.onLink(a, addFor, n)} />}
       <div className="structure-bar">
         {single ? (
           <span className="grow small">
@@ -247,18 +359,32 @@ export function StructureTab(props: Props) {
         {asm && <button onClick={() => props.onOpenMany([asm, ...below].filter((p) => byPath.get(p)?.inWorkspace))}>{t('structure.openAll')}</button>}
         {asm && <button onClick={() => props.onSelectMany([asm, ...below].filter((p) => byPath.has(p)))}>{t('structure.selectAll')}</button>}
         {asm && <button onClick={() => props.onBom(asm)}>{t('structure.bom')}</button>}
+        {singleNode && singleNode.kind !== 'drawing' && <button onClick={() => setAddFor(single)}>{t('structure.addTo')}</button>}
+        {ignoredCount > 0 && <button onClick={() => setShowIgnored(!showIgnored)}>{showIgnored ? t('structure.hideIgnored') : t('structure.showIgnored', { count: ignoredCount })}</button>}
         <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>
       </div>
       {roots.length === 0 && loose.length === 0 ? (
         <div className="empty">{t('structure.empty')}</div>
       ) : (
-        <table>
+        <table className="tree-table">
+          <thead>
+            <tr>
+              <th className="check" />
+              <th>{t('col.name')}</th>
+              <th>{t('col.part')}</th>
+              <th>{t('col.description')}</th>
+              <th className="num">{t('col.qty')}</th>
+              <th>{t('col.status')}</th>
+              <th title={t('col.versionHint')}>{t('col.version')}</th>
+              <th>{t('col.info')}</th>
+            </tr>
+          </thead>
           <tbody>
-            {roots.length > 0 && <tr className="folder"><td colSpan={5}><div className="row"><span>{t('structure.roots')}</span></div></td></tr>}
+            {roots.length > 0 && <tr className="folder"><td colSpan={8}><div className="row"><span>{t('structure.roots')}</span></div></td></tr>}
             {roots.map((r) => row({ path: r, depth: 0, rowKey: r, seen: new Set([r]) }))}
             {loose.length > 0 && (
               <tr className="folder clickable" onClick={() => setLooseOpen(!looseOpen)}>
-                <td colSpan={5}><div className="row"><span>{looseOpen || q ? '▾' : '▸'} {t('structure.loose')} ({loose.length})</span></div></td>
+                <td colSpan={8}><div className="row"><span>{looseOpen || q ? '▾' : '▸'} {t('structure.loose')} ({loose.length})</span></div></td>
               </tr>
             )}
             {(looseOpen || q) && loose.map((p) => row({ path: p, depth: 0, rowKey: `loose/${p}`, seen: new Set([p]) }))}

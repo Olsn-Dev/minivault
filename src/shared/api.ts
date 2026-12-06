@@ -165,6 +165,12 @@ export interface MiniVaultApi {
   addChange(title: string, reason: string, files: string[]): Promise<Result<Change>>;
   updateChange(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<Result<void>>;
   setBoardSettings(patch: Partial<BoardSettings>): Promise<Result<void>>;
+  /** Shows a file under an assembly in MiniVault only (the assembly file is not changed). */
+  addLink(assembly: string, path: string, quantity: number): Promise<Result<void>>;
+  removeLink(id: string): Promise<Result<void>>;
+  /** Stops reporting a missing file of an assembly. */
+  ignoreReference(assembly: string, name: string): Promise<Result<void>>;
+  unignoreReference(id: string): Promise<Result<void>>;
   /** Display names of GitHub users (login -> name). */
   names(logins: string[]): Promise<Result<Record<string, string>>>;
   /** Only the author can delete a comment. */
@@ -201,7 +207,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'setNoteDone', 'updateTodo', 'deleteNote',
-  'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings', 'names',
+  'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

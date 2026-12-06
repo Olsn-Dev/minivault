@@ -1638,7 +1638,9 @@ export class Vault {
         }
       }
       await this.saveSwCache(new Set(sw.map((f) => f.path)));
-      const index = buildStructure(input);
+      // Files added to assemblies and missing files ignored in MiniVault (from the last download of the board).
+      const board = await this.notesApi.cached().catch(() => null);
+      const index = buildStructure(input, { links: board?.links ?? [], ignores: board?.ignores ?? [] });
 
       // Drawings released before their model changed.
       const revs = await this.revisions();
@@ -2055,6 +2057,28 @@ export class Vault {
 
   updateChange(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<void> {
     return this.onBoard(() => this.notesApi.updateChange(id, patch));
+  }
+
+  /** Shows a file under an assembly in MiniVault only; the assembly file is not changed. */
+  addLink(assembly: string, p: string, quantity: number): Promise<void> {
+    return this.onBoard(async () => {
+      if (kindOf(assembly) !== 'assembly') throw new VaultError('err.linkNotAssembly');
+      const k = kindOf(p);
+      if (!k || k === 'drawing' || p === assembly) throw new VaultError('err.linkBadFile');
+      await this.notesApi.addLink(assembly, p, quantity);
+    });
+  }
+
+  removeLink(id: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.removeLink(id));
+  }
+
+  ignoreReference(assembly: string, name: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.ignoreReference(assembly, name));
+  }
+
+  unignoreReference(id: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.unignoreReference(id));
   }
 
   setBoardSettings(patch: Partial<BoardSettings>): Promise<void> {

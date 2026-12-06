@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
-import { descendants, type StructureIndex } from '../core/structure.ts';
+import { descendants, groupByAssembly, type StructureIndex } from '../core/structure.ts';
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
@@ -183,6 +183,23 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     structureBusy.current = true;
     mv.structure().then((r) => r.ok && setStructure(r.value)).finally(() => (structureBusy.current = false));
   }, [status?.checkedAt]);
+
+  /** Changes the structure on the board (added files, ignored references), then shows the result. */
+  async function structureOp(op: () => Promise<Result<void>>): Promise<boolean> {
+    let r: Result<void>;
+    try {
+      r = await op();
+    } catch (e) {
+      r = { ok: false, error: { key: 'err.unexpected', params: { details: (e as Error).message } } };
+    }
+    if (!r.ok) {
+      setDialog({ kind: 'error', error: r.error });
+      return false;
+    }
+    const s = await mv.structure();
+    if (s.ok) setStructure(s.value);
+    return true;
+  }
 
   // Storage: counted from the history, cached by the main process until something changes.
   const loadUsage = useCallback(() => {
@@ -442,6 +459,33 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       // Group by folder, so a subfolder never splits its parent's files in two.
       .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || a.path.localeCompare(b.path));
   }, [files, filter, myOnly, structure]);
+  // Group the file list by folder (as on disk) or by assembly (virtual folders: nothing moves).
+  const [groupBy, setGroupByState] = useState<'folder' | 'assembly'>(() => (localStorage.getItem('minivault.groupBy') === 'assembly' ? 'assembly' : 'folder'));
+  const setGroupBy = (g: 'folder' | 'assembly') => {
+    setGroupByState(g);
+    localStorage.setItem('minivault.groupBy', g);
+  };
+  /** The rows of the file list, each with the group header to show above it (if it starts a group). */
+  const listing = useMemo(() => {
+    const out: { f: FileEntry; header: { label: string; dir?: string } | null }[] = [];
+    if (groupBy === 'assembly' && structure) {
+      const visible = shown.filter((f) => !isKeep(f.path));
+      const by = new Map(visible.map((f) => [f.path, f]));
+      for (const g of groupByAssembly(structure, visible.map((f) => f.path))) {
+        const label = g.kind === 'assembly' ? g.trail.map(basename).join(' / ')
+          : t(g.kind === 'shared' ? 'group.shared' : g.kind === 'loose' ? 'group.loose' : 'group.other');
+        g.files.forEach((p, i) => out.push({ f: by.get(p)!, header: i === 0 ? { label } : null }));
+      }
+      return out;
+    }
+    let last: string | null = null;
+    for (const f of shown) {
+      const dir = dirname(f.path);
+      out.push({ f, header: dir !== last ? { label: `/ ${dir || t('vault.rootFolder')}`, dir } : null });
+      last = dir;
+    }
+    return out;
+  }, [shown, groupBy, structure, t]);
   const mine = files.filter((f) => f.lockState === 'locked-by-me').length;
   const shownFiles = shown.filter((f) => !isKeep(f.path));
   const fileCount = files.filter((f) => !isKeep(f.path)).length;
@@ -724,7 +768,6 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
 
   // ----- Render -----
 
-  let lastDir: string | null = null;
   const openLabel = single && platform === 'win32' && SOLIDWORKS.test(single.path) ? t('action.openSolidWorks') : t('action.open');
 
   return (
@@ -825,7 +868,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
             <StructureTab index={structure} byPath={byPath} selected={selected} filter={filter}
               onToggle={toggle} onSelectMany={(ps) => setSelected(new Set(ps))} onOpen={(p) => { const f = byPath.get(p); if (f) void open(f); }}
               onOpenMany={openMany} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
-              onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} storageKey={vault.dir} />
+              onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} storageKey={vault.dir}
+              onLink={(a, p, n) => structureOp(() => mv.addLink(a, p, n))}
+              onUnlink={(id) => void structureOp(() => mv.removeLink(id))}
+              onIgnore={(a, name) => void structureOp(() => mv.ignoreReference(a, name))}
+              onUnignore={(id) => void structureOp(() => mv.unignoreReference(id))} />
           </div>
         )}
         {tab === 'todo' && (
@@ -845,6 +892,19 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <div className="table-wrap"><ActivityTab entries={activity} seen={seen} onFile={showFile} /></div>
         )}
         {tab === 'files' && <div className="table-wrap">
+          {shown.length > 0 && (
+            <div className="structure-bar">
+              <span className="muted small">{t('group.by')}</span>
+              <div className="seg" role="radiogroup" aria-label={t('group.by')}>
+                {(['folder', 'assembly'] as const).map((k) => (
+                  <button key={k} role="radio" aria-checked={groupBy === k} className={groupBy === k ? 'on' : ''} onClick={() => setGroupBy(k)}>
+                    {t(k === 'folder' ? 'group.folder' : 'group.assembly')}
+                  </button>
+                ))}
+              </div>
+              {groupBy === 'assembly' && <span className="grow muted small">{t('group.assemblyHint')}</span>}
+            </div>
+          )}
           {!status && !offline && <div className="empty"><span className="spinner" /></div>}
           {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
           {shown.length > 0 && (
@@ -867,10 +927,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((f) => {
+                {listing.map(({ f, header }) => {
                   const dir = dirname(f.path);
-                  const header = dir !== lastDir;
-                  lastDir = dir;
                   const keep = isKeep(f.path);
                   // A folder that holds nothing but its placeholder is empty and can be deleted.
                   const empty = keep && !files.some((x) => x.path !== f.path && x.path.startsWith(`${dir}/`));
@@ -880,7 +938,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                         <tr className="folder">
                           <td colSpan={6}>
                             <div className="row">
-                              <span>/ {dir || t('vault.rootFolder')}</span>
+                              <span>{header.label}</span>
                               {empty && <span className="muted small">({t('vault.emptyFolder')})</span>}
                               <span className="spacer" />
                               {empty && online && f.tracked && f.inWorkspace && (
