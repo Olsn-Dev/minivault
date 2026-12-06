@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
 import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
-import { Notes, NotesError, reviewState, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
+import { Notes, NotesError, reviewState, type FileSummary, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
 import { PROP_REVISION, PROP_VERSION, versionLabel } from './labels.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
@@ -72,6 +72,8 @@ export interface VaultStatus {
   behind: number;
   pending: Journal | null;
   folders: string[] | null;
+  /** This computer only views the vault and downloads no files (see setViewOnly). */
+  viewOnly: boolean;
 }
 
 export interface Journal {
@@ -305,7 +307,14 @@ export interface VaultOptions extends GitContext {
   lfsUrl?: string;
   /** Writes the version and revision into SolidWorks files at check-in and release. Off when not set. */
   writeProperties?: PropertyWriter;
+  /** Makes a preview picture small enough to share in a file summary (see publishSummaries). */
+  shrinkPreview?: (picture: Buffer) => Buffer | null;
 }
+
+/** Previews larger than this are left out of file summaries. */
+const MAX_SUMMARY_PREVIEW = 48 * 1024;
+/** Patterns that keep only these two files in the working folder of a view-only vault. */
+const VIEW_ONLY_PATTERNS = ['/.gitattributes', '/.gitignore'];
 
 export class Vault {
   readonly dir: string;
@@ -324,7 +333,7 @@ export class Vault {
    * Clones an existing vault. If the remote is empty it is initialized with
    * .gitattributes and .gitignore. `folders` = download only these folders.
    */
-  static async clone(remoteUrl: string, dir: string, opts: VaultOptions, folders?: string[]): Promise<Vault> {
+  static async clone(remoteUrl: string, dir: string, opts: VaultOptions, folders?: string[], viewOnly = false): Promise<Vault> {
     if ((await exists(dir)) && (await fsp.readdir(dir)).length > 0) {
       throw new VaultError('err.folderNotEmpty', { dir });
     }
@@ -338,7 +347,10 @@ export class Vault {
       await v.initializeEmpty();
       return v;
     }
-    if (folders) {
+    if (viewOnly) {
+      await v.g(['config', '--local', 'minivault.viewOnly', 'true']);
+      await v.g(['sparse-checkout', 'set', '--no-cone', '--', ...VIEW_ONLY_PATTERNS]);
+    } else if (folders) {
       // An empty list = only files in the root folder; more folders can be chosen later.
       await v.g(['sparse-checkout', 'set', '--cone', '--', ...folders]);
     }
@@ -534,6 +546,7 @@ export class Vault {
   }
 
   async sparseFolders(): Promise<string[] | null> {
+    if (await this.isViewOnly()) return [];
     const r = await this.g(['config', '--bool', 'core.sparseCheckout'], true);
     if (r.stdout.trim() !== 'true') return null;
     const list = await this.g(['sparse-checkout', 'list']);
@@ -552,6 +565,8 @@ export class Vault {
     let locks: LockInfo[] = [];
     if (opts.remote !== false) {
       if (opts.fetch !== false) await this.fetch();
+      // A view-only vault has no files to protect, so it simply follows the server.
+      if ((await this.isViewOnly()) && (await this.hasUpstream())) await this.g(['merge', '--ff-only', UPSTREAM], true);
       locks = await this.locks();
       // Keep read-only flags in step with the locks (e.g. after someone force-unlocked my file).
       await this.enforceReadOnly(locks);
@@ -613,7 +628,7 @@ export class Vault {
       f.size = await fsp.stat(path.join(this.dir, f.path)).then((st) => st.size, () => undefined);
     }));
     files.sort((a, b) => a.path.localeCompare(b.path));
-    return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders() };
+    return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders(), viewOnly: await this.isViewOnly() };
   }
 
   /** Content id (blob) of each path in `ref`, read in one call. */
@@ -830,6 +845,7 @@ export class Vault {
 
   checkout(paths: string[], opts: { overwrite?: string[] } = {}): Promise<CheckoutResult> {
     return this.serial(async () => {
+      await this.assertWritable();
       const res: CheckoutResult = { locked: [], failed: [] };
       for (const p of paths) {
         if (!isLockable(p)) {
@@ -888,6 +904,7 @@ export class Vault {
 
   checkin(paths: string[], message: string): Promise<CheckinResult> {
     return this.serial(async () => {
+      await this.assertWritable();
       if (!message.trim()) throw new VaultError('err.commentRequired');
       if (await this.readJournal()) {
         throw new VaultError('err.pendingUploadExists');
@@ -1083,6 +1100,7 @@ export class Vault {
 
   forceUnlock(p: string): Promise<LockInfo> {
     return this.serial(async () => {
+      await this.assertWritable();
       const lock = (await this.locks()).find((l) => l.path === p);
       if (!lock) throw new VaultError('err.notCheckedOut', { path: p });
       await this.g(['lfs', 'unlock', '--force', '--id', lock.id]);
@@ -1096,6 +1114,7 @@ export class Vault {
   /** Copies files into the vault. They are checked in with checkin(). Never overwrites. */
   addFiles(sources: string[], destFolder: string): Promise<string[]> {
     return this.serial(async () => {
+      await this.assertWritable();
       const added: string[] = [];
       const targetDir = path.join(this.dir, destFolder);
       const rel = path.relative(this.dir, targetDir);
@@ -1127,6 +1146,7 @@ export class Vault {
   /** Creates a folder on the server. A hidden .keep file makes Git keep it while it is empty. */
   createFolder(folder: string): Promise<CheckinResult> {
     return this.serial(async () => {
+      await this.assertWritable();
       const rel = cleanFolder(folder);
       if (!rel) throw new VaultError('err.badFolderName');
       if (await this.readJournal()) throw new VaultError('err.pendingUploadExists');
@@ -1150,6 +1170,7 @@ export class Vault {
    */
   moveFiles(paths: string[], destFolder: string): Promise<CheckinResult> {
     return this.serial(async () => {
+      await this.assertWritable();
       const dest = cleanFolder(destFolder);
       if (dest === null) throw new VaultError('err.badFolderName');
       if (await this.readJournal()) throw new VaultError('err.pendingUploadExists');
@@ -1218,6 +1239,7 @@ export class Vault {
    */
   deleteFiles(paths: string[], message: string): Promise<CheckinResult & { backupDir?: string }> {
     return this.serial(async () => {
+      await this.assertWritable();
       if (!message.trim()) throw new VaultError('err.commentRequired');
       if (await this.readJournal()) throw new VaultError('err.pendingUploadExists');
       const { untracked } = await this.dirtyFiles();
@@ -1340,6 +1362,14 @@ export class Vault {
   /** What a SolidWorks file held in one version: references, properties and preview. */
   versionInfo(p: string, commit: string): Promise<VersionInfo> {
     return this.serial(async () => {
+      if (await this.isViewOnly()) {
+        // Nothing is downloaded here: use the shared summary, and the size from the LFS pointer.
+        const blob = (await this.blobs(commit, [await this.pathAt(p, commit)])).values().next().value as string | undefined;
+        const sum = blob ? (await this.summaries([blob])).get(blob) : undefined;
+        const pointer = blob ? (await this.g(['cat-file', '-p', blob], true)).stdout : '';
+        const size = Number(pointer.match(/^size (\d+)$/m)?.[1] ?? 0);
+        return { readable: Boolean(sum?.readable), references: sum?.references ?? [], properties: sum?.properties ?? {}, preview: sum?.preview ? Buffer.from(sum.preview, 'base64') : undefined, size };
+      }
       const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'minivault-v-'));
       try {
         const file = path.join(tmp, path.posix.basename(p));
@@ -1361,6 +1391,7 @@ export class Vault {
   /** Saves an older version of the file as a copy (never overwrites). */
   saveVersion(p: string, commit: string, destFile: string): Promise<string> {
     return this.serial(async () => {
+      await this.assertWritable();
       if (await exists(destFile)) throw new VaultError('err.fileExists', { path: destFile });
       await this.extract(p, commit, destFile);
       return destFile;
@@ -1370,6 +1401,7 @@ export class Vault {
   /** Replaces the working file with an older version. Requires that I have it checked out. */
   restoreVersion(p: string, commit: string): Promise<{ backupDir: string }> {
     return this.serial(async () => {
+      await this.assertWritable();
       const lock = (await this.locks()).find((l) => l.path === p);
       if (!lock || lock.owner !== this.opts.me) throw new VaultError('err.checkOutFirst');
       const backupDir = await this.backup([p]);
@@ -1388,6 +1420,7 @@ export class Vault {
    */
   release(paths: string[], message: string): Promise<{ path: string; revision: string }[] & { propertyProblems?: PropertyProblem[] }> {
     return this.serial(async () => {
+      await this.assertWritable();
       await this.fetch();
       const board = await this.notesApi.board();
       if (board.settings.requireReview) {
@@ -1590,10 +1623,19 @@ export class Vault {
       const { untracked } = await this.dirtyFiles();
       const all = [...ls.map((e) => ({ path: e.path, local: e.tag !== 'S' })), ...[...untracked].map((p) => ({ path: p, local: true }))];
       const sw = all.filter((f) => kindOf(f.path));
+      // Files that are not on this computer: use the summaries shared by those who have them.
+      const remote = sw.filter((f) => !f.local).map((f) => f.path);
+      const remoteBlobs = remote.length ? await this.blobs(UPSTREAM_OR_HEAD(await this.hasUpstream()), remote) : new Map<string, string>();
+      const sums = await this.summaries([...remoteBlobs.values()]);
       const input = [];
       for (const f of sw) {
-        const read = f.local ? await this.readSw(f.path) : null;
-        input.push({ path: f.path, read: read ?? undefined });
+        if (f.local) {
+          const read = await this.readSw(f.path);
+          input.push({ path: f.path, read: read ?? undefined });
+        } else {
+          const sum = sums.get(remoteBlobs.get(f.path) ?? '');
+          input.push({ path: f.path, read: sum ? { readable: sum.readable, references: sum.references, properties: sum.properties } : undefined });
+        }
       }
       await this.saveSwCache(new Set(sw.map((f) => f.path)));
       const index = buildStructure(input);
@@ -1624,6 +1666,11 @@ export class Vault {
   /** The preview picture stored in a SolidWorks file (PNG), or null. */
   async preview(p: string): Promise<Buffer | null> {
     if (!kindOf(p)) return null;
+    if (!(await exists(path.join(this.dir, p)))) {
+      const blob = (await this.blobs(UPSTREAM_OR_HEAD(await this.hasUpstream()), [p])).get(p);
+      const sum = blob ? (await this.summaries([blob])).get(blob) : undefined;
+      return sum?.preview ? Buffer.from(sum.preview, 'base64') : null;
+    }
     const e = await this.readSw(p);
     if (!e?.preview) return null;
     try {
@@ -1771,6 +1818,7 @@ export class Vault {
   /** Saves a copy of the files on this computer only. Nothing is uploaded. */
   saveSnapshot(paths: string[], note: string): Promise<Snapshot> {
     return this.serial(async () => {
+      await this.assertWritable();
       const id = new Date().toISOString().replace(/[:.]/g, '-');
       const files: Snapshot['files'] = [];
       for (const p of paths) {
@@ -1807,6 +1855,7 @@ export class Vault {
    */
   restoreSnapshot(id: string, p: string): Promise<{ backupDir: string }> {
     return this.serial(async () => {
+      await this.assertWritable();
       const src = path.join(this.snapshotDir(path.basename(id)), 'files', p);
       if (!(await exists(src))) throw new VaultError('err.snapshotMissing');
       const lock = (await this.locks()).find((l) => l.path === p);
@@ -1823,6 +1872,114 @@ export class Vault {
   async deleteSnapshots(ids: string[] | null): Promise<void> {
     const list = ids ?? (await fsp.readdir(this.snapshotDir()).catch(() => [] as string[]));
     for (const id of list) await fsp.rm(this.snapshotDir(path.basename(id)), { recursive: true, force: true });
+  }
+
+  // ----- View only -----
+
+  private viewOnlyFlag?: boolean;
+
+  /** A view-only vault downloads no files: it shows the list, structure and board, nothing else. */
+  async isViewOnly(): Promise<boolean> {
+    if (this.viewOnlyFlag === undefined) {
+      const r = await this.g(['config', '--bool', 'minivault.viewOnly'], true);
+      this.viewOnlyFlag = r.stdout.trim() === 'true';
+    }
+    return this.viewOnlyFlag;
+  }
+
+  private async assertWritable(): Promise<void> {
+    if (await this.isViewOnly()) throw new VaultError('err.viewOnly');
+  }
+
+  /**
+   * Turns view-only on (removes the files from this computer; refused while there are local
+   * changes, uploads waiting or files checked out by me) or off (downloads everything again).
+   */
+  setViewOnly(on: boolean): Promise<void> {
+    return this.serial(async () => {
+      if (on === (await this.isViewOnly())) return;
+      if (on) {
+        const { modified, untracked } = await this.dirtyFiles();
+        const mine = (await this.locks().catch(() => [] as LockInfo[])).filter((l) => l.owner === this.opts.me).map((l) => l.path);
+        const pending = await this.changedLocallyCommitted();
+        const blocking = [...new Set([...modified, ...untracked, ...pending, ...mine])].sort();
+        if (blocking.length) throw new VaultError('err.viewOnlyBlocked', { paths: blocking.slice(0, 10).join(', ') + (blocking.length > 10 ? ' …' : '') });
+        await this.g(['config', '--local', 'minivault.viewOnly', 'true']);
+        await this.g(['sparse-checkout', 'set', '--no-cone', '--', ...VIEW_ONLY_PATTERNS]);
+      } else {
+        await this.g(['config', '--local', '--unset', 'minivault.viewOnly'], true);
+        await this.g(['sparse-checkout', 'disable']);
+        await this.enforceReadOnly();
+      }
+      this.viewOnlyFlag = on;
+    });
+  }
+
+  // ----- File summaries (for computers that do not download the files) -----
+
+  private summaryCache = new Map<string, FileSummary>();
+  private summaryFetchedAt = 0;
+
+  /** Summaries of these blobs, from memory or the last downloaded board. */
+  private async summaries(blobs: string[]): Promise<Map<string, FileSummary>> {
+    const want = [...new Set(blobs)].filter((b) => !this.summaryCache.has(b));
+    if (want.length && Date.now() - this.summaryFetchedAt > 30_000) {
+      // Some are missing: someone may have shared them since the last download.
+      this.summaryFetchedAt = Date.now();
+      await this.notesApi.summaryBlobs(true);
+    }
+    if (want.length) {
+      for (const [b, sum] of await this.notesApi.readSummaries(want)) this.summaryCache.set(b, sum);
+    }
+    const out = new Map<string, FileSummary>();
+    for (const b of blobs) {
+      const sum = this.summaryCache.get(b);
+      if (sum) out.set(b, sum);
+    }
+    return out;
+  }
+
+  /**
+   * Shares a summary (references, properties, small preview) of every SolidWorks file on this
+   * computer that is unchanged since its last check-in and has none yet. Returns how many were
+   * added. Done in the background by computers that have the files.
+   */
+  async publishSummaries(): Promise<number> {
+    if (await this.isViewOnly()) return 0;
+    const have = await this.notesApi.summaryBlobs();
+    const items = await this.serial(async () => {
+      const out = new Map<string, FileSummary>();
+      const ls = splitZ((await this.g(['ls-files', '-z', '-t'])).stdout).map((e) => ({ tag: e[0], path: e.slice(2) }));
+      const { modified } = await this.dirtyFiles();
+      const local = ls.filter((e) => e.tag !== 'S' && kindOf(e.path) && !modified.has(e.path)).map((e) => e.path);
+      if (!local.length) return out;
+      const blobs = await this.blobs('HEAD', local);
+      for (const p of local) {
+        const blob = blobs.get(p);
+        if (!blob || have.has(blob) || out.has(blob)) continue;
+        const e = await this.readSw(p);
+        if (!e) continue;
+        const sum: FileSummary = { kind: kindOf(p)!, readable: e.readable, references: e.references };
+        if (e.properties && Object.keys(e.properties).length) sum.properties = e.properties;
+        if (e.preview) {
+          try {
+            const raw = await fsp.readFile(this.previewPath(p, e.key));
+            const small = this.opts.shrinkPreview ? this.opts.shrinkPreview(raw) : raw;
+            if (small && small.length <= MAX_SUMMARY_PREVIEW) sum.preview = small.toString('base64');
+          } catch {
+            // no preview then
+          }
+        }
+        out.set(blob, sum);
+        if (out.size >= 200) break; // the rest next time
+      }
+      await this.saveSwCache(new Set(ls.map((e) => e.path)));
+      return out;
+    });
+    if (!items.size) return 0;
+    await this.notesApi.putSummaries(items);
+    for (const [b, sum] of items) this.summaryCache.set(b, sum);
+    return items.size;
   }
 
   // ----- Comments and to-dos (on their own branch, see notes.ts) -----
@@ -1906,6 +2063,7 @@ export class Vault {
 
   setFolders(folders: string[] | null): Promise<void> {
     return this.serial(async () => {
+      await this.assertWritable();
       if (folders === null || folders.length === 0) {
         await this.g(['sparse-checkout', 'disable']);
       } else {

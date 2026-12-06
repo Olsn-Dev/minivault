@@ -175,3 +175,20 @@ export function totals(rows: BomRow[]): { path: string | null; name: string; kin
   }
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/** For each drawing, the models it is shown under: the ones not inside another model it shows. */
+export function drawingHomes(index: StructureIndex): Map<string, Set<string>> {
+  const below = new Map<string, Set<string>>();
+  const under = (p: string) => {
+    let set = below.get(p);
+    if (!set) below.set(p, (set = new Set(descendants(index, p))));
+    return set;
+  };
+  const out = new Map<string, Set<string>>();
+  for (const node of Object.values(index.nodes)) {
+    if (node.kind !== 'drawing') continue;
+    const models = [...new Set(node.children.map((c) => c.path).filter((p): p is string => Boolean(p) && p !== node.path))];
+    out.set(node.path, new Set(models.filter((m) => !models.some((o) => o !== m && under(o).has(m)))));
+  }
+  return out;
+}

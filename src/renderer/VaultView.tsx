@@ -447,6 +447,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const fileCount = files.filter((f) => !isKeep(f.path)).length;
   const newer = files.filter((f) => f.newerOnServer).length;
   const online = !offline;
+  /** This computer only views the vault: no files are downloaded, nothing can be changed. */
+  const viewOnly = status?.viewOnly === true;
   const name = (login: string) => status?.names[login] ?? login;
 
   const canCheckout = online && sel.length > 0 && sel.every((f) => f.lockable && f.tracked && f.inWorkspace && f.lockState === 'available');
@@ -745,12 +747,16 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       </div>
 
       <div className="toolbar">
-        <button className="primary" onClick={() => getLatest()} disabled={!online}>
-          {t('action.getLatest')}{newer > 0 ? ` (${newer})` : ''}
-        </button>
-        <button onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>
-        <button onClick={() => setDialog({ kind: 'newFolder' })} disabled={!online}>{t('action.newFolder')}</button>
-        <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
+        {viewOnly ? (
+          <button className="toggle on" onClick={() => setPanel({ kind: 'settings' })} title={t('viewOnly.text')}>👁 {t('viewOnly.badge')}</button>
+        ) : <>
+          <button className="primary" onClick={() => getLatest()} disabled={!online}>
+            {t('action.getLatest')}{newer > 0 ? ` (${newer})` : ''}
+          </button>
+          <button onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>
+          <button onClick={() => setDialog({ kind: 'newFolder' })} disabled={!online}>{t('action.newFolder')}</button>
+          <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
+        </>}
         <button onClick={() => setDialog({
           kind: 'export',
           paths: sel.filter((f) => f.revision).map((f) => f.path),
@@ -780,7 +786,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <button onClick={resume} disabled={!online}>{t('vault.pendingRetry')}</button>
         </div>
       )}
-      {newer > 0 && online && (
+      {newer > 0 && online && !viewOnly && (
         <div className="banner info">
           <span className="grow">{t('vault.newerText', { count: newer })}</span>
           <button onClick={() => getLatest()}>{t('action.getLatest')}</button>
@@ -819,7 +825,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
             <StructureTab index={structure} byPath={byPath} selected={selected} filter={filter}
               onToggle={toggle} onSelectMany={(ps) => setSelected(new Set(ps))} onOpen={(p) => { const f = byPath.get(p); if (f) void open(f); }}
               onOpenMany={openMany} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
-              onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} />
+              onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} storageKey={vault.dir} />
           </div>
         )}
         {tab === 'todo' && (
@@ -909,7 +915,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
                           {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
                           {f.pendingUpload && <span className="tag warn">{t('tag.pending')}</span>}
-                          {!f.inWorkspace && <span className="tag">{t('tag.notDownloaded')}</span>}
+                          {!f.inWorkspace && !viewOnly && <span className="tag">{t('tag.notDownloaded')}</span>}
                           {(() => {
                             const n = sizeNote(f);
                             return n && <span className={n.level === 'large' ? 'tag' : 'tag bad'} title={n.text}>{t('tag.size', { size: bytes(f.size!) })}</span>;
@@ -964,15 +970,17 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       <div className="actionbar">
         <span className="muted">{sel.length ? t('vault.selected', { count: sel.length }) : t('vault.selectHint')}</span>
         <div className="spacer" />
-        <button className="primary" disabled={!canCheckout} onClick={() => startCheckout(sel)}>{t('action.checkout')}</button>
-        <button className="primary" disabled={!canCheckin} onClick={openCheckin}>{t('action.checkin')}</button>
-        <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
-        <button disabled={!canSnapshot} onClick={() => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) })}>{t('action.snapshot')}</button>
-        <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
+        {!viewOnly && <>
+          <button className="primary" disabled={!canCheckout} onClick={() => startCheckout(sel)}>{t('action.checkout')}</button>
+          <button className="primary" disabled={!canCheckin} onClick={openCheckin}>{t('action.checkin')}</button>
+          <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
+          <button disabled={!canSnapshot} onClick={() => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) })}>{t('action.snapshot')}</button>
+          <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
+        </>}
         <button disabled={!single} onClick={() => single && setHistoryFor(single.path)}>{t('action.comments')}</button>
         <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
-        <button disabled={!canRelease} onClick={() => openRelease()}>{t('action.release')}</button>
-        <div className="menu-wrap">
+        {!viewOnly && <button disabled={!canRelease} onClick={() => openRelease()}>{t('action.release')}</button>}
+        {!viewOnly && <div className="menu-wrap">
           <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canMove && !canDelete && !canForce}
             onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}>{t('action.more')} ▴</button>
           {moreOpen && (
@@ -982,7 +990,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
               <button role="menuitem" className="danger" disabled={!canForce} onClick={() => { setMoreOpen(false); if (single) setDialog({ kind: 'forceUnlock', file: single }); }}>{t('action.forceUnlock')}</button>
             </div>
           )}
-        </div>
+        </div>}
       </div>
       <div className="statusbar">
         {status && <span>{t('vault.lastChecked', { time: new Date(status.checkedAt).toLocaleTimeString(lang === 'sv' ? 'sv-SE' : 'en-GB') })}</span>}
@@ -1011,6 +1019,15 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       )}
       {panel?.kind === 'settings' && (
         <SettingsDialog board={boardSettings} offline={notesOffline || !online} isWindows={platform === 'win32'} onClose={() => setPanel(null)}
+          viewOnly={viewOnly}
+          onViewOnly={async (on) => {
+            let ok = false;
+            await run(t(on ? 'busy.viewOnlyOn' : 'busy.viewOnlyOff'), () => mv.setViewOnly(on), () => {
+              ok = true;
+              setToast(t(on ? 'toast.viewOnlyOn' : 'toast.viewOnlyOff'));
+            });
+            return ok;
+          }}
           onBoard={async (patch) => {
             const r = await mv.setBoardSettings(patch);
             if (!r.ok) {

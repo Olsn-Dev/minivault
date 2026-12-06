@@ -107,7 +107,7 @@ export interface MiniVaultApi {
   knownVaults(): Promise<VaultRef[]>;
   chooseFolder(): Promise<string | null>;
   folderWarning(dir: string): Promise<'cloud' | 'notEmpty' | null>;
-  setupVault(owner: string, repo: string, parentDir: string, selective: boolean): Promise<Result<VaultRef>>;
+  setupVault(owner: string, repo: string, parentDir: string, selective: boolean, viewOnly?: boolean): Promise<Result<VaultRef>>;
   openVault(dir: string): Promise<Result<VaultRef>>;
   closeVault(): Promise<void>;
   forgetVault(dir: string): Promise<void>;
@@ -178,6 +178,8 @@ export interface MiniVaultApi {
   protectRevisions(owner: string, repo: string): Promise<Result<void>>;
   folders(): Promise<Result<{ all: string[]; selected: string[] | null }>>;
   setFolders(folders: string[] | null): Promise<Result<void>>;
+  /** This computer only views the vault: removes the files here (on) or downloads them again (off). */
+  setViewOnly(on: boolean): Promise<Result<void>>;
   openFile(path: string): Promise<Result<void>>;
   showInFolder(path: string): Promise<void>;
   openBackup(dir: string): Promise<void>;
@@ -200,6 +202,6 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'setNoteDone', 'updateTodo', 'deleteNote',
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings', 'names',
-  'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'openFile', 'showInFolder', 'openBackup',
+  'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

@@ -265,6 +265,8 @@ button.toggle.on { background: var(--yellow); color: var(--on-accent); }
 button.twisty:hover:not(:disabled), button.twisty:active:not(:disabled) { transform: none; box-shadow: none; }
 .type { font-size: 10px; color: var(--muted); font-weight: 700; letter-spacing: 0.06em; flex: none; }
 .qty { font-weight: 400; color: var(--muted); flex: none; }
+.drw-tag { flex: none; font-family: var(--mono); font-size: 9px; letter-spacing: .05em; padding: 1px 5px; border: 1px solid var(--muted); color: var(--muted); background: transparent; box-shadow: none; cursor: pointer; }
+.drw-tag:hover:not(:disabled) { color: var(--ink); border-color: var(--ink); transform: none; box-shadow: none; }
 tr.missing td { color: var(--red); }
 tr.folder.clickable { cursor: pointer; }
 .danger-text { color: var(--red); font-weight: 700; }

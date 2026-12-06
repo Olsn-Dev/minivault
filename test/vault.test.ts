@@ -795,3 +795,68 @@ test('to-dos for someone, reviews before release, change orders and vault settin
   const log = await git(['log', '--format=%s', 'main'], bare, {});
   assert.ok(!/review|change order/i.test(log.stdout));
 });
+
+test('a view-only computer downloads no files, but shows the structure from shared summaries', async () => {
+  const put = (p: string, data: Buffer) => fsp.mkdir(path.dirname(file(anna, p)), { recursive: true }).then(() => fsp.writeFile(file(anna, p), data));
+  await anna.getLatest();
+  await put('View/Top.sldasm', swFile('Top.sldasm', 'ASSEMBLY', [{ file: 'Sub.SLDASM', type: 'ASSEMBLY', count: 1 }]));
+  await put('View/Sub.sldasm', swFile('Sub.sldasm', 'ASSEMBLY', [{ file: 'Nut.SLDPRT', type: 'PART', count: 4 }]));
+  await put('View/Nut.sldprt', swFile('Nut.sldprt', 'PART', [], PNG, { custom: { 'Part number': 'NUT-8' } }));
+  const all = ['View/Top.sldasm', 'View/Sub.sldasm', 'View/Nut.sldprt'];
+  assert.equal((await anna.checkin(all, 'Nut assembly')).status, 'done');
+
+  const dora = await Vault.clone(bare, path.join(root, 'cecilia-view'), opts('cecilia'), undefined, true);
+  const s = await dora.status();
+  assert.equal(s.viewOnly, true);
+  assert.deepEqual(s.folders, []);
+  for (const p of all) {
+    assert.equal(fs.existsSync(file(dora, p)), false, `${p} must not be downloaded`);
+    assert.equal(s.files.find((f) => f.path === p)?.inWorkspace, false);
+  }
+  assert.equal(fs.existsSync(path.join(dora.dir, '.git', 'lfs', 'objects')), false, 'nothing fetched from LFS');
+  assert.equal((await dora.structure()).nodes['View/Top.sldasm'].state, 'notDownloaded');
+
+  // Anna's computer shares summaries; once is enough.
+  assert.ok((await anna.publishSummaries()) >= 3);
+  assert.equal(await anna.publishSummaries(), 0);
+
+  await dora.board(); // the app downloads the board regularly
+  const st = await dora.structure();
+  assert.equal(st.nodes['View/Top.sldasm'].state, 'ok');
+  assert.deepEqual(st.nodes['View/Top.sldasm'].children.map((c) => c.path), ['View/Sub.sldasm']);
+  assert.deepEqual(st.nodes['View/Sub.sldasm'].children.map((c) => [c.path, c.quantity]), [['View/Nut.sldprt', 4]]);
+  assert.equal(st.nodes['View/Nut.sldprt'].properties?.['Part number'], 'NUT-8');
+  assert.deepEqual(await dora.preview('View/Nut.sldprt'), PNG);
+  const [h] = await dora.history('View/Nut.sldprt');
+  const info = await dora.versionInfo('View/Nut.sldprt', h.commit);
+  assert.equal(info.properties['Part number'], 'NUT-8');
+  assert.ok(info.size > 0);
+
+  // Nothing can be changed; comments still work.
+  await rejectsWith(dora.checkout(['View/Nut.sldprt']), 'err.viewOnly');
+  await rejectsWith(dora.release(['View/Nut.sldprt'], 'x'), 'err.viewOnly');
+  await dora.addNote('View/Nut.sldprt', 'Looks good', false);
+
+  // New check-ins show up without downloading anything.
+  await anna.checkout(['View/Top.sldasm']);
+  await put('View/Top.sldasm', swFile('Top.sldasm', 'ASSEMBLY', [{ file: 'Sub.SLDASM', type: 'ASSEMBLY', count: 2 }]));
+  await anna.checkin(['View/Top.sldasm'], 'Two subs');
+  await anna.publishSummaries();
+  const s2 = await dora.status();
+  assert.equal(s2.behind, 0, 'a view-only computer follows the server by itself');
+  assert.equal(s2.files.find((f) => f.path === 'View/Top.sldasm')?.newerOnServer, false);
+  assert.equal(fs.existsSync(file(dora, 'View/Top.sldasm')), false);
+  await dora.board();
+  assert.equal((await dora.structure()).nodes['View/Top.sldasm'].children[0].quantity, 2);
+
+  // Turning it off downloads the files; turning it on again needs nothing checked out.
+  await dora.setViewOnly(false);
+  assert.equal((await dora.status()).viewOnly, false);
+  assert.ok(fs.existsSync(file(dora, 'View/Nut.sldprt')));
+  assert.deepEqual((await dora.checkout(['View/Nut.sldprt'])).locked, ['View/Nut.sldprt']);
+  await rejectsWith(dora.setViewOnly(true), 'err.viewOnlyBlocked');
+  await dora.undoCheckout(['View/Nut.sldprt'], { discardChanges: false });
+  await dora.setViewOnly(true);
+  assert.equal(fs.existsSync(file(dora, 'View/Nut.sldprt')), false);
+  assert.equal((await dora.status()).viewOnly, true);
+});

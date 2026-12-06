@@ -127,7 +127,42 @@ function vaultOptions(owner: string, repo: string) {
     globalConfigPath: globalGitConfig(),
     lfsUrl: endpoints.lfsTemplate ? fill(endpoints.lfsTemplate, owner, repo) : undefined,
     writeProperties: propertyWriter(),
+    shrinkPreview,
   };
+}
+
+/** A preview small enough to share in a file summary: 200 pixels wide, as JPEG. */
+function shrinkPreview(picture: Buffer): Buffer | null {
+  const img = nativeImage.createFromBuffer(picture);
+  if (img.isEmpty()) return null;
+  const small = img.getSize().width > 200 ? img.resize({ width: 200, quality: 'good' }) : img;
+  return small.toJPEG(80);
+}
+
+let summaryTimer: NodeJS.Timeout | null = null;
+let summaryRunning = false;
+
+/**
+ * Shares summaries of the files on this computer a little later, in the background, so that
+ * computers that only view the vault can show the structure. Errors are ignored: it is tried
+ * again after the next check-in or the next time the vault is opened.
+ */
+function shareSummariesSoon(delay = 5_000) {
+  if (summaryTimer) clearTimeout(summaryTimer);
+  summaryTimer = setTimeout(async () => {
+    summaryTimer = null;
+    const v = vault;
+    if (!v || summaryRunning) return;
+    summaryRunning = true;
+    try {
+      // Up to 200 per round; keep going while there are more.
+      while (vault === v && (await v.publishSummaries()) >= 200);
+    } catch (e) {
+      console.warn('sharing file summaries failed:', (e as Error).message);
+    } finally {
+      summaryRunning = false;
+    }
+  }, delay);
 }
 
 /** The property writer for vaults, when the user turned it on and SolidWorks can be used. */
@@ -306,7 +341,7 @@ const api: MiniVaultApi = {
     }
     return null;
   },
-  setupVault: (owner, repo, parentDir, selective) =>
+  setupVault: (owner, repo, parentDir, selective, viewOnly) =>
     wrap(async () => {
       const dir = path.join(parentDir, repo);
       const opts = vaultOptions(owner, repo);
@@ -315,10 +350,11 @@ const api: MiniVaultApi = {
         // Already cloned here before: just open it again.
         vault = await Vault.open(dir, opts);
       } else {
-        vault = await Vault.clone(remote, dir, opts, selective ? [] : undefined);
+        vault = await Vault.clone(remote, dir, opts, selective ? [] : undefined, viewOnly === true);
       }
       vaultRef = { dir, owner, repo };
       rememberVault(vaultRef);
+      shareSummariesSoon(15_000);
       return vaultRef;
     }),
   openVault: (dir) =>
@@ -330,6 +366,7 @@ const api: MiniVaultApi = {
       if (vault?.dir !== dir) vault = await Vault.open(dir, vaultOptions(ref.owner, ref.repo));
       vaultRef = ref;
       rememberVault(ref);
+      shareSummariesSoon(15_000);
       return ref;
     }),
   async closeVault() {
@@ -363,8 +400,18 @@ const api: MiniVaultApi = {
       const r = await requireVault().checkout(paths, { overwrite });
       return { ...r, failed: r.failed.map((f) => ({ path: f.path, owner: f.owner, error: toErrorInfo(f.error) })) };
     }),
-  checkin: (paths, message) => wrap(async () => checkinView(await requireVault().checkin(paths, message))),
-  resumeUpload: () => wrap(async () => checkinView(await requireVault().resumePending())),
+  checkin: (paths, message) =>
+    wrap(async () => {
+      const r = checkinView(await requireVault().checkin(paths, message));
+      shareSummariesSoon();
+      return r;
+    }),
+  resumeUpload: () =>
+    wrap(async () => {
+      const r = checkinView(await requireVault().resumePending());
+      shareSummariesSoon();
+      return r;
+    }),
   undoCheckout: (paths, discard) => wrap(() => requireVault().undoCheckout(paths, { discardChanges: discard })),
   forceUnlock: (p) =>
     wrap(async () => {
@@ -402,6 +449,7 @@ const api: MiniVaultApi = {
   release: (paths, message) =>
     wrap(async () => {
       const r = await requireVault().release(paths, message);
+      shareSummariesSoon();
       return { released: r.map(({ path: p, revision }) => ({ path: p, revision })), propertyProblems: r.propertyProblems };
     }),
   versionInfo: (p, commit) =>
@@ -577,6 +625,20 @@ const api: MiniVaultApi = {
       return { all: await v.allFolders(), selected: await v.sparseFolders() };
     }),
   setFolders: (folders) => wrap(() => requireVault().setFolders(folders)),
+  setViewOnly: (on) =>
+    wrap(async () => {
+      const v = requireVault();
+      if (on) {
+        // Share what this computer knows about its files before they are removed from it.
+        try {
+          while ((await v.publishSummaries()) >= 200);
+        } catch (e) {
+          console.warn('sharing file summaries failed:', (e as Error).message);
+        }
+      }
+      await v.setViewOnly(on === true);
+      if (!on) shareSummariesSoon();
+    }),
   openFile: (p) =>
     wrap(async () => {
       const v = requireVault();

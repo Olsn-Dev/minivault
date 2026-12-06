@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { readSolidWorks, sections } from '../src/core/solidworks.ts';
-import { ancestors, billOfMaterials, buildStructure, descendants, totals } from '../src/core/structure.ts';
+import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, totals } from '../src/core/structure.ts';
 import { PNG, swFile } from './sw-fixture.ts';
 import { description, material, partNumber, versionLabel } from '../src/core/labels.ts';
 import { mentions, reviewState } from '../src/core/workflow.ts';
@@ -118,4 +118,22 @@ test('review state follows the version on the server, and mentions are found', (
   assert.equal(reviewState([{ ...base, state: 'approved' }], 'a.sldprt', 'b2').state, 'work');
   assert.equal(reviewState([{ ...base, state: 'approved' }, { ...base, id: 'r2', requestedAt: '2026-02-01T00:00:00Z', state: 'rejected' }], 'a.sldprt', 'b1').state, 'rejected');
   assert.deepEqual(mentions('Ask @Bertil and @anna-k. Not mail@example.com'), ['bertil', 'anna-k']);
+});
+
+test('a drawing of an assembly is shown once, under the highest model it shows', () => {
+  const ref = (name: string, kind: 'part' | 'assembly' | 'drawing', quantity = 1) => ({ name, storedPath: name, kind, quantity, excludedFromBom: false });
+  const read = (...references: ReturnType<typeof ref>[]) => ({ readable: true, references });
+  const index = buildStructure([
+    { path: 'Top.sldasm', read: read(ref('Sub.sldasm', 'assembly'), ref('Shaft.sldprt', 'part')) },
+    { path: 'Sub.sldasm', read: read(ref('Nut.sldprt', 'part', 3)) },
+    { path: 'Nut.sldprt', read: read() },
+    { path: 'Shaft.sldprt', read: read() },
+    // The assembly drawing lists every model in its views; the shaft has a drawing of its own too.
+    { path: 'Top.slddrw', read: read(ref('Top.sldasm', 'assembly'), ref('Sub.sldasm', 'assembly'), ref('Nut.sldprt', 'part'), ref('Shaft.sldprt', 'part')) },
+    { path: 'Shaft.slddrw', read: read(ref('Shaft.sldprt', 'part')) },
+  ]);
+  const homes = drawingHomes(index);
+  assert.deepEqual([...homes.get('Top.slddrw')!], ['Top.sldasm']);
+  assert.deepEqual([...homes.get('Shaft.slddrw')!], ['Shaft.sldprt']);
+  assert.deepEqual(index.drawings['Nut.sldprt'], ['Top.slddrw'], 'still known, only not shown as its own row');
 });

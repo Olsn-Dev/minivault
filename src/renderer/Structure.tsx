@@ -1,10 +1,14 @@
 // The Structure tab: every top assembly as a tree of sub-assemblies, parts and drawings,
 // read from the SolidWorks files themselves. Selection is shared with the Files tab, so
 // the normal buttons (check out, check in, release …) work on what is selected here.
+//
+// Order under an assembly: its drawings, then sub-assemblies, then parts. A drawing is shown
+// once, under the highest model it shows (a drawing of an assembly also shows its parts; those
+// only get a small DRW tag). Only the top level is open at first; what you open is remembered.
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { FileEntry } from '../core/vault.ts';
 import type { StructureIndex, StructureChild } from '../core/structure.ts';
-import { billOfMaterials, descendants } from '../core/structure.ts';
+import { billOfMaterials, descendants, drawingHomes } from '../core/structure.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { basename } from './ui.tsx';
@@ -34,7 +38,8 @@ function loadPreview(path: string, size: number): Promise<string | null> {
 
 /** A small preview of a SolidWorks file; click it to see it large. */
 export function Thumb({ file, onShow }: { file: FileEntry | undefined; onShow?(path: string): void }) {
-  const can = Boolean(file?.inWorkspace && /\.(sldprt|sldasm|slddrw)$/i.test(file.path));
+  // Files that are not downloaded may still have a shared summary with a picture.
+  const can = Boolean(file && (file.inWorkspace || file.tracked) && /\.(sldprt|sldasm|slddrw)$/i.test(file.path));
   const [url, setUrl] = useState<string | null>(() => (file ? loaded.get(`96|${file.path}`) ?? null : null));
   useEffect(() => {
     if (!can || !file) return setUrl(null);
@@ -63,6 +68,16 @@ export function BigPreview({ path }: { path: string }) {
 // ----- The tree -----
 
 const TYPE: Record<string, string> = { assembly: 'ASM', part: 'PRT', drawing: 'DRW' };
+const ORDER: Record<string, number> = { drawing: 0, assembly: 1, part: 2 };
+
+function readOpen(key: string): Record<string, boolean> {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown;
+    return v && typeof v === 'object' ? (v as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
 
 interface Props {
   index: StructureIndex | null;
@@ -76,12 +91,25 @@ interface Props {
   onBom(root: string): void;
   onPreview(path: string): void;
   status(f: FileEntry): ReactNode;
+  /** Where to remember which rows are open (one per vault). */
+  storageKey: string;
 }
 
 export function StructureTab(props: Props) {
   const { t } = useI18n();
   const { index, byPath, selected, filter } = props;
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const openKey = `minivault.structureOpen.${props.storageKey}`;
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>(() => readOpen(openKey));
+  useEffect(() => setOpenRows(readOpen(openKey)), [openKey]);
+  const saveOpen = (next: Record<string, boolean>) => {
+    setOpenRows(next);
+    try {
+      localStorage.setItem(openKey, JSON.stringify(next));
+    } catch {
+      // full: not remembered then
+    }
+  };
+  const homes = useMemo(() => (index ? drawingHomes(index) : new Map<string, Set<string>>()), [index]);
   const [looseOpen, setLooseOpen] = useState(false);
 
   const q = filter.trim().toLowerCase();
@@ -113,33 +141,40 @@ export function StructureTab(props: Props) {
     .sort((a, b) => basename(a).localeCompare(basename(b)));
   const roots = index.roots.filter(matches);
 
-  const toggleOpen = (key: string) =>
-    setCollapsed((s) => {
-      const n = new Set(s);
-      if (n.has(key)) n.delete(key);
-      else n.add(key);
-      return n;
-    });
+  const isOpen = (key: string, depth: number) => openRows[key] ?? depth === 0;
+  const toggleOpen = (key: string, depth: number) => saveOpen({ ...openRows, [key]: !isOpen(key, depth) });
+  /** Drawings shown under this model, and the other drawings it appears in (shown as a tag). */
+  const drawingsOf = (p: string) => {
+    const all = index.drawings[p] ?? [];
+    return { here: all.filter((d) => homes.get(d)?.has(p)), elsewhere: all.filter((d) => !homes.get(d)?.has(p)) };
+  };
+  const sortedKids = (p: string) =>
+    [...(index.nodes[p]?.children ?? [])].sort((a, b) =>
+      (ORDER[a.kind] ?? 3) - (ORDER[b.kind] ?? 3) || basename(a.path ?? a.name).localeCompare(basename(b.path ?? b.name), undefined, { numeric: true }));
   const allKeys = () => {
-    const keys = new Set<string>();
+    const keys: string[] = [];
     const walk = (p: string, key: string, seen: Set<string>) => {
       const node = index.nodes[p];
-      if (!node || (!node.children.length && !(index.drawings[p] ?? []).length)) return;
-      keys.add(key);
-      node.children.forEach((c, i) => c.path && !seen.has(c.path) && walk(c.path, `${key}/${i}`, new Set([...seen, c.path])));
+      if (!node || node.kind !== 'assembly' || (!node.children.length && !drawingsOf(p).here.length)) return;
+      keys.push(key);
+      for (const c of sortedKids(p)) if (c.path && !seen.has(c.path)) walk(c.path, `${key}/${c.path}`, new Set([...seen, c.path]));
     };
     for (const r of index.roots) walk(r, r, new Set([r]));
     return keys;
   };
+  const keysNow = allKeys();
+  const everythingOpen = keysNow.length > 0 && keysNow.every((k) => isOpen(k, k.includes('/') ? 1 : 0));
 
   function row({ child, path, depth, rowKey, seen }: { child?: StructureChild; path: string | null; depth: number; rowKey: string; seen: Set<string> }): ReactNode {
     const f = path ? byPath.get(path) : undefined;
     const node = path ? index!.nodes[path] : undefined;
     const kind = node?.kind ?? child?.kind ?? 'part';
-    const drawings = path && kind !== 'drawing' ? (index!.drawings[path] ?? []).filter((d) => !q || matches(d) || matches(path)) : [];
-    const kids = (node?.children ?? []).filter((c) => kind === 'assembly' && (c.path ? !seen.has(c.path) && matches(c.path) : !q || c.name.toLowerCase().includes(q)));
+    const dw = path && kind !== 'drawing' ? drawingsOf(path) : { here: [], elsewhere: [] };
+    const drawings = dw.here.filter((d) => !q || matches(d) || matches(path!));
+    const kids = (path && kind === 'assembly' ? sortedKids(path) : [])
+      .filter((c) => c.kind !== 'drawing' && (c.path ? !seen.has(c.path) && matches(c.path) : !q || c.name.toLowerCase().includes(q)));
     const hasKids = kids.length > 0 || drawings.length > 0;
-    const open = !collapsed.has(rowKey) || Boolean(q);
+    const open = isOpen(rowKey, depth) || Boolean(q);
     const stale = path ? index!.staleDrawings[path] : undefined;
     const isSel = path ? selected.has(path) : false;
     return (
@@ -153,14 +188,18 @@ export function StructureTab(props: Props) {
             {path && <input type="checkbox" checked={isSel} onChange={() => props.onToggle(path, true)} aria-label={path} />}
           </td>
           <td>
-            <div className="tree-name" style={{ paddingLeft: depth * 22 }}>
+            <div className="tree-name" style={{ paddingLeft: depth * 44 }}>
               {hasKids
-                ? <button className="twisty" onClick={(e) => { e.stopPropagation(); toggleOpen(rowKey); }} aria-label={open ? t('structure.collapseAll') : t('structure.expandAll')}>{open ? '▾' : '▸'}</button>
+                ? <button className="twisty" onClick={(e) => { e.stopPropagation(); toggleOpen(rowKey, depth); }} aria-label={open ? t('structure.collapseAll') : t('structure.expandAll')}>{open ? '▾' : '▸'}</button>
                 : <span className="twisty" />}
               <Thumb file={f} onShow={props.onPreview} />
               <span className="type">{TYPE[kind]}</span>
               <span className="name" title={path ?? child?.name}>{path ? basename(path) : child?.name}</span>
               {child && child.quantity > 1 && <span className="qty">×{child.quantity}</span>}
+              {dw.elsewhere.length > 0 && (
+                <button className="drw-tag" title={`${t('structure.inDrawing')}\n${dw.elsewhere.map(basename).join('\n')}`}
+                  onClick={(e) => { e.stopPropagation(); props.onToggle(dw.elsewhere[0], false); }}>DRW</button>
+              )}
             </div>
           </td>
           <td>{f ? props.status(f) : null}</td>
@@ -175,8 +214,8 @@ export function StructureTab(props: Props) {
             {f?.inWorkspace && <button className="small-btn" onClick={(e) => { e.stopPropagation(); props.onOpen(f.path); }}>{t('structure.open')}</button>}
           </td>
         </tr>
-        {open && kids.map((c, i) => row({ child: c, path: c.path, depth: depth + 1, rowKey: `${rowKey}/${i}`, seen: c.path ? new Set([...seen, c.path]) : seen }))}
         {open && drawings.map((d) => row({ path: d, depth: depth + 1, rowKey: `${rowKey}/drw/${d}`, seen }))}
+        {open && kids.map((c) => row({ child: c, path: c.path, depth: depth + 1, rowKey: `${rowKey}/${c.path ?? c.name}`, seen: c.path ? new Set([...seen, c.path]) : seen }))}
       </Fragment>
     );
   }
@@ -208,7 +247,7 @@ export function StructureTab(props: Props) {
         {asm && <button onClick={() => props.onOpenMany([asm, ...below].filter((p) => byPath.get(p)?.inWorkspace))}>{t('structure.openAll')}</button>}
         {asm && <button onClick={() => props.onSelectMany([asm, ...below].filter((p) => byPath.has(p)))}>{t('structure.selectAll')}</button>}
         {asm && <button onClick={() => props.onBom(asm)}>{t('structure.bom')}</button>}
-        <button onClick={() => setCollapsed(collapsed.size ? new Set() : allKeys())}>{collapsed.size ? t('structure.expandAll') : t('structure.collapseAll')}</button>
+        <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>
       </div>
       {roots.length === 0 && loose.length === 0 ? (
         <div className="empty">{t('structure.empty')}</div>

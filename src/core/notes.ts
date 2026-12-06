@@ -13,11 +13,17 @@
 //   reviews/<id>.json   a request to review one version of a file (Review)
 //   changes/<id>.json   a change order that groups files (Change)
 //   settings.json       vault-wide settings (BoardSettings)
+//   summaries/<blob>.json  what a SolidWorks file version holds (FileSummary), keyed by its Git
+//                       blob, so computers that do not download the files can still show the
+//                       structure, properties and previews. A version never changes, so neither
+//                       does its summary.
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { RunOptions, RunResult } from './git.ts';
 import type { Review } from './workflow.ts';
+import type { SwReference } from './solidworks.ts';
+import type { SwKind } from './structure.ts';
 
 export { latestReview, mentions, reviewState } from './workflow.ts';
 
@@ -74,6 +80,25 @@ export interface Board {
   settings: BoardSettings;
   /** True when the server could not be reached and this is the copy from the last download. */
   offline: boolean;
+}
+
+/** What one version of a SolidWorks file holds, read by a computer that has the file. */
+export interface FileSummary {
+  kind: SwKind;
+  readable: boolean;
+  references: SwReference[];
+  properties?: Record<string, string>;
+  /** Small preview picture, PNG or JPEG as base64. */
+  preview?: string;
+}
+
+const BLOB = /^[0-9a-f]{40,64}$/;
+
+export function isSummary(v: unknown): v is FileSummary {
+  const s = v as FileSummary;
+  return !!s && ['part', 'assembly', 'drawing'].includes(s.kind) && typeof s.readable === 'boolean' && Array.isArray(s.references) &&
+    s.references.every((r) => r && typeof r.name === 'string' && typeof r.quantity === 'number') &&
+    (s.preview === undefined || typeof s.preview === 'string') && (s.properties === undefined || typeof s.properties === 'object');
 }
 
 export const DEFAULT_BOARD_SETTINGS: BoardSettings = { requireReview: false };
@@ -366,6 +391,71 @@ export class Notes {
     });
   }
 
+  // ----- File summaries -----
+
+  /** Blobs that have a summary on the server. `refresh` = download the newest board first. */
+  async summaryBlobs(refresh = true): Promise<Set<string>> {
+    if (refresh) {
+      try {
+        await this.fetch();
+      } catch {
+        // Offline: use the last download.
+      }
+    }
+    const head = await this.head();
+    if (!head) return new Set();
+    const r = await this.run(['ls-tree', '--name-only', head, 'summaries/'], { allowFail: true });
+    const out = new Set<string>();
+    for (const f of r.stdout.split('\n')) {
+      const m = f.match(/^summaries\/([0-9a-f]+)\.json$/);
+      if (m) out.add(m[1]);
+    }
+    return out;
+  }
+
+  /** The summaries of these blobs that exist (from the last download; see summaryBlobs). */
+  async readSummaries(blobs: string[]): Promise<Map<string, FileSummary>> {
+    const out = new Map<string, FileSummary>();
+    const head = await this.head();
+    const list = blobs.filter((b) => BLOB.test(b));
+    if (!head || !list.length) return out;
+    const r = await this.run(['cat-file', '--batch'], { input: list.map((b) => `${head}:summaries/${b}.json`).join('\n') + '\n' });
+    // parseBatch skips missing ones, so match them up by reading the headers again.
+    const buf = Buffer.from(r.stdout, 'utf8');
+    let i = 0;
+    for (const b of list) {
+      const nl = buf.indexOf(10, i);
+      if (nl < 0) break;
+      const header = buf.subarray(i, nl).toString('utf8').split(' ');
+      i = nl + 1;
+      if (header[1] !== 'blob') continue;
+      const size = Number(header[2]);
+      const text = buf.subarray(i, i + size).toString('utf8');
+      i += size + 1;
+      try {
+        const v = JSON.parse(text) as unknown;
+        if (isSummary(v)) out.set(b, v);
+      } catch {
+        // A damaged summary is skipped.
+      }
+    }
+    return out;
+  }
+
+  /** Uploads summaries; ones that are already on the server are left as they are. */
+  putSummaries(items: Map<string, FileSummary>): Promise<void> {
+    const list = [...items].filter(([b]) => BLOB.test(b));
+    if (!list.length) return Promise.resolve();
+    return this.write(`Add file summaries (${list.length})`, () => ({
+      put: list.map(([b, data]) => ({ file: `summaries/${b}.json`, data })),
+      remove: [],
+    }), async (parent) => {
+      if (!parent) return list.length;
+      const have = await this.summaryBlobs(false);
+      return list.filter(([b]) => !have.has(b)).length;
+    });
+  }
+
   // ----- Settings -----
 
   setSettings(patch: Partial<BoardSettings>): Promise<void> {
@@ -376,11 +466,12 @@ export class Notes {
   }
 
   /** Applies a change on top of the newest board and uploads it; retries if someone was faster. */
-  private write(message: string, change: (current: Omit<Board, 'offline'>) => Change_): Promise<void> {
+  private write(message: string, change: (current: Omit<Board, 'offline'>) => Change_, needed?: (parent: string | null) => Promise<number>): Promise<void> {
     const job = this.queue.then(async () => {
       for (let attempt = 0; attempt < 5; attempt++) {
         await this.fetch();
         const parent = await this.head();
+        if (needed && (await needed(parent)) === 0) return;
         const { put, remove } = change(await this.read(parent));
         if (put.length === 0 && remove.length === 0) return;
         const commit = await this.commit(parent, put, remove, message);

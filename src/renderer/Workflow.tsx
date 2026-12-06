@@ -444,12 +444,14 @@ export function CompareDialog({ path, a, b, onClose }: { path: string; a: Histor
 
 // ----- Settings -----
 
-export function SettingsDialog({ board, offline, isWindows, onClose, onBoard }: {
+export function SettingsDialog({ board, offline, isWindows, viewOnly, onClose, onBoard, onViewOnly }: {
   board: BoardSettings | null;
   offline: boolean;
   isWindows: boolean;
+  viewOnly: boolean;
   onClose(): void;
   onBoard(patch: Partial<BoardSettings>): Promise<boolean>;
+  onViewOnly(on: boolean): Promise<boolean>;
 }) {
   const { t } = useI18n();
   const [sw, setSw] = useState<{ installed: boolean; on: boolean } | null>(null);
@@ -470,6 +472,19 @@ export function SettingsDialog({ board, offline, isWindows, onClose, onBoard }: 
           {t('settings.requireReview')}
         </label>
         <p className="muted small">{t('settings.requireReviewHint')}</p>
+      </div>
+      <hr />
+      <div className="stack" style={{ gap: 6 }}>
+        <b>{t('settings.thisComputer')}</b>
+        <label className="row">
+          <input type="checkbox" disabled={saving || offline} checked={viewOnly} onChange={async (e) => {
+            setSaving(true);
+            await onViewOnly(e.target.checked);
+            setSaving(false);
+          }} />
+          {t('settings.viewOnly')}
+        </label>
+        <p className="muted small">{t(viewOnly ? 'settings.viewOnlyOffHint' : 'settings.viewOnlyHint')}</p>
       </div>
       <hr />
       <div className="stack" style={{ gap: 6 }}>

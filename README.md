@@ -81,6 +81,7 @@ MiniVault does the simplest thing that works:
 | Compare two versions of a file: previews, properties and references side by side | ✅ Done |
 | Write *Version* and *Revision* into the file's custom properties at check-in and release, so title blocks show them (needs SolidWorks on Windows, off by default) | ✅ Done, not yet tested with SolidWorks |
 | Export released drawings as PDF and models as STEP (needs SolidWorks on Windows) | ✅ Done, not yet tested with SolidWorks |
+| **View only**: a computer that downloads no files but shows the list, structure, previews and history, and can comment and review | ✅ Done |
 | Files GitHub would refuse (too large) are stopped before they are added or checked in | ✅ Done |
 | **Team**: invite people, withdraw invitations and remove access; protect released revisions with one click | ✅ Done |
 | Force unlock (with a clear warning) | ✅ Done |

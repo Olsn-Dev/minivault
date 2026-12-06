@@ -20,6 +20,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
   const [parent, setParent] = useState<string | null>(null);
   const [warning, setWarning] = useState<'cloud' | 'notEmpty' | null>(null);
   const [selective, setSelective] = useState(false);
+  const [viewOnly, setViewOnly] = useState(false);
   const [protect, setProtect] = useState(true);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -88,7 +89,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
       name = selected.name;
     }
     setBusy(t('picker.downloading'));
-    const r = await mv.setupVault(owner, name, parent, selective);
+    const r = await mv.setupVault(owner, name, parent, selective && !viewOnly, viewOnly);
     setBusy(null);
     if (r.ok) onOpened(r.value);
     else setError(r.error);
@@ -185,8 +186,12 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
             {warning === 'cloud' && <div className="warnbox">{t('picker.cloudWarning')}</div>}
             {warning === 'notEmpty' && <div className="warnbox">{t('picker.notEmptyWarning')}</div>}
             <label className="row">
-              <input type="checkbox" checked={selective} onChange={(e) => setSelective(e.target.checked)} />
+              <input type="checkbox" checked={selective && !viewOnly} disabled={viewOnly} onChange={(e) => setSelective(e.target.checked)} />
               {t('picker.selective')}
+            </label>
+            <label className="row">
+              <input type="checkbox" checked={viewOnly} onChange={(e) => setViewOnly(e.target.checked)} />
+              {t('picker.viewOnly')}
             </label>
           </div>
 
