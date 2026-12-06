@@ -4,6 +4,15 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-06
+
+### Added
+- **View only.** Under **Settings** (⚙), a computer can only view a vault: it downloads no files, and shows the file list, status, structure, versions, properties, previews and history, and lets you comment and review. Checking out, checking in and releasing are hidden. Turning it on removes the SolidWorks files from that computer (only when nothing is checked out or changed); turning it off downloads them again. It can also be chosen when connecting a vault on a new computer.
+- **File summaries.** Computers that have the files share a small summary of every SolidWorks file version (what it uses, its properties and a small preview) on the board branch, in the background after opening the vault and after each check-in. View-only computers, and computers that download only some folders, use them to show the structure.
+
+### Changed
+- **Structure tab**: under each assembly, its drawings come first, then sub-assemblies, then parts, each in name order. A drawing of an assembly is shown once, under the highest model it shows; the parts in it get a small DRW tag instead of a row each. Each level is indented twice as far as before. Only the top level is open at first, and what you open or close is remembered.
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
