@@ -285,6 +285,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Comments and to-dos, To-do tab, dark mode, built-in guide (0.4.0)
 - [x] Versions, part numbers and properties in the BOM, reviews, change orders, compare (0.5.0)
 - [x] Who is online, ask for a file, favorites, filters, drag and drop, pictures in comments, file links, vault check (1.0.3)
+- [x] New look: sidebar, key figures and a calm light and dark theme (1.1.0)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)

@@ -200,7 +200,7 @@ Education.
 | *GitHub refused the request* | Missing write access, or the organization has not approved MiniVault. |
 | *Cannot reach GitHub* | Check your internet connection. Nothing is lost, and MiniVault retries. A check-in waiting for upload keeps its locks until the upload succeeds. |
 | Someone left a file checked out | Ask them to check it in or undo it. If that is impossible, select the file and use **Force unlock**. Their unsent changes stay on their computer only. |
-| Signed in as the wrong person | **Sign out** at the top right, and sign in again. To remove MiniVault's access completely, go to **GitHub → Settings → Applications** and uninstall or revoke MiniVault. |
+| Signed in as the wrong person | the sign-out button next to your name at the bottom of the left column, and sign in again. To remove MiniVault's access completely, go to **GitHub → Settings → Applications** and uninstall or revoke MiniVault. |
 
 ## Try it without GitHub (developers)
 

@@ -1,3 +1,4 @@
+import { Icon } from './icons.tsx';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
 import { descendants, groupByAssembly, type StructureIndex } from '../core/structure.ts';
@@ -1126,23 +1127,78 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         else setDialog({ kind: 'add', paths });
       }}>
       {dragging && <div className="drop-overlay"><div>{t('drop.hint')}</div></div>}
-      <div className="topbar">
-        <img src="logo-mono.svg" alt="" />
-        <div>
-          <div className="title">{vault.owner}/{vault.repo}</div>
-          <div className="muted small">{vault.dir}</div>
+      <aside className="sidebar">
+        <div className="side-brand">
+          <img src="logo-mono.svg" alt="" />
+          <div className="side-brand-text">
+            <div className="title" title={`${vault.owner}/${vault.repo}`}>{vault.repo}</div>
+            <div className="sub" title={vault.dir}>{vault.owner}</div>
+          </div>
         </div>
+        <nav className="vault-tabs" role="tablist" aria-orientation="vertical">
+          {(['files', 'structure', 'todo', 'changes', 'activity', 'check'] as const).map((k) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
+              <Icon name={k} />
+              <span className="tab-label">{t(`tab.${k}`)}</span>
+              {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
+              {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
+              {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
+              {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
+              {k === 'check' && issues.length > 0 ? <span className="badge info">{issues.length}</span> : null}
+            </button>
+          ))}
+        </nav>
         <div className="spacer" />
         <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
-        <span className="muted me-name" title={user.login}>{user.name || user.login}</span>
-        <GuideButton />
-        <ThemePicker />
-        <LanguagePicker />
-        <button className="icon" onClick={() => setPanel({ kind: 'settings' })} title={t('action.settings')} aria-label={t('action.settings')}>⚙</button>
-        <button onClick={() => setPanel({ kind: 'team' })}>{t('action.team')}</button>
-        <button onClick={onClose}>{t('common.switchVault')}</button>
-        <button className="link" onClick={onSignOut}>{t('common.signOut')}</button>
-      </div>
+        <div className="side-nav">
+          <button className="nav-btn" onClick={() => setPanel({ kind: 'team' })}><Icon name="team" /> {t('action.team')}</button>
+          <button className="nav-btn" onClick={() => setPanel({ kind: 'settings' })}><Icon name="settings" /> {t('action.settings')}</button>
+          <GuideButton />
+          <button className="nav-btn" onClick={onClose}><Icon name="switch" /> {t('common.switchVault')}</button>
+        </div>
+        <div className="side-prefs">
+          <ThemePicker />
+          <LanguagePicker />
+        </div>
+        <div className="side-user">
+          <span className="me-name" title={user.login}>{user.name || user.login}</span>
+          <button className="icon-btn" onClick={onSignOut} title={t('common.signOut')} aria-label={t('common.signOut')}><Icon name="signOut" /></button>
+        </div>
+      </aside>
+
+      <div className="main">
+      <header className="page-head">
+        <div className="page-title">
+          <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
+          <h2>{t(`tab.${tab}`)}</h2>
+          <span className="muted small page-path" title={vault.dir}>{vault.owner}/{vault.repo}</span>
+        </div>
+        <div className="figures">
+          <div className="figure">
+            <span className="fig-icon tone-blue" aria-hidden="true"><Icon name="files" size={18} /></span>
+            <div className="fig-text"><b>{fileCount}</b><span>{t('figure.files')}</span></div>
+          </div>
+          <div className="figure">
+            <span className={`fig-icon${mine > 0 ? ' tone-yellow' : ''}`} aria-hidden="true"><Icon name="lock" size={18} /></span>
+            <div className="fig-text"><b className={mine > 0 ? 'accent' : ''}>{mine}</b><span>{t('figure.mine')}</span></div>
+          </div>
+          <div className="figure">
+            <span className={`fig-icon${newer > 0 ? ' tone-orange live' : ' tone-green'}`} aria-hidden="true">
+              <Icon name={newer > 0 ? 'download' : 'check'} size={18} />
+            </span>
+            <div className="fig-text"><b className={newer > 0 ? 'warn' : ''}>{newer}</b><span>{t('figure.newer')}</span></div>
+          </div>
+          {usage && (
+            <button className="figure link-figure" onClick={() => setPanel({ kind: 'storage' })}>
+              <StorageRing ratio={usageRatio} />
+              <div className="fig-text">
+                <b className={usageRatio >= 0.8 ? 'bad' : ''}>{Math.round(usageRatio * 100)}%</b>
+                <span>{t('figure.storage', { used: bytes(usage.lfsBytes), quota: bytes(quota) })}</span>
+              </div>
+            </button>
+          )}
+        </div>
+      </header>
 
       <div className="toolbar">
         {viewOnly ? (
@@ -1167,7 +1223,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           </button>
         )}
         <input ref={searchRef} type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}>⟳</button>
+        <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}><Icon name="refresh" /></button>
       </div>
 
       {offline && (
@@ -1206,18 +1262,6 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <button className="link" onClick={() => setBackupDir(null)}>{t('common.dismiss')}</button>
         </div>
       )}
-
-      <div className="vault-tabs" role="tablist">
-        {(['files', 'structure', 'todo', 'changes', 'activity', 'check'] as const).map((k) => (
-          <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
-            {t(`tab.${k}`)}{k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
-            {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
-            {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
-            {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
-            {k === 'check' && issues.length > 0 ? <span className="badge info">{issues.length}</span> : null}
-          </button>
-        ))}
-      </div>
 
       <div className="content">
         {tab === 'structure' && (
@@ -1435,15 +1479,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       </div>
       <div className="statusbar">
         {status && <span>{t('vault.lastChecked', { time: new Date(status.checkedAt).toLocaleTimeString(lang === 'sv' ? 'sv-SE' : 'en-GB') })}</span>}
-        <span>{t('vault.fileCount', { count: fileCount })}</span>
-        {usage && (
-          <button className={`link${usageRatio >= 0.8 ? ' danger-text' : ''}`} onClick={() => setPanel({ kind: 'storage' })}>
-            {t('storage.footer', { used: bytes(usage.lfsBytes), quota: bytes(quota) })}
-          </button>
-        )}
         <span className="spacer" />
         <span>{t('update.appVersion', { version: update.version })}</span>
         <button className="link" onClick={update.checkNow}>{t('update.check')}</button>
+      </div>
       </div>
 
       {ctxMenu && sel.length > 0 && (
@@ -2171,5 +2210,19 @@ function ContextMenu<T extends { id: string; label: string; enabled: boolean; da
           onClick={() => onPick(a)}>{a.label}</button>
       ))}
     </div>
+  );
+}
+
+/** A small ring that fills up with the storage used: green, orange from 60 %, red from 80 %. */
+function StorageRing({ ratio }: { ratio: number }) {
+  const r = 13;
+  const c = 2 * Math.PI * r;
+  const shown = Math.min(1, Math.max(ratio, ratio > 0 ? 0.03 : 0));
+  const tone = ratio >= 0.8 ? 'bad' : ratio >= 0.6 ? 'warn' : 'ok';
+  return (
+    <svg className={`fig-ring ${tone}`} width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <circle className="track" cx="16" cy="16" r={r} />
+      <circle className="fill" cx="16" cy="16" r={r} strokeDasharray={`${shown * c} ${c}`} transform="rotate(-90 16 16)" />
+    </svg>
   );
 }
