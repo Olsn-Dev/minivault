@@ -4,6 +4,14 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
+### Changed
+- **New look.** MiniVault has a calmer, cleaner design in both light and dark mode: soft cards with thin borders, rounded corners, the system font and color only where it means something (status, warnings and errors). Everything works as before; only the look has changed.
+- **Sidebar.** The tabs, Team, Settings, Guide, Switch vault, theme, language and sign out have moved from the top bar to a column on the left, with an icon for each. Who is online is shown there too.
+- **Key figures.** The top of each tab shows the number of files, the files checked out by you, the files that are newer on the server and how much storage is used, each with a small status icon. A ring fills up as storage is used, and turns orange and then red as it gets full; click it to open the storage overview.
+- The bundled Anton and Space Mono fonts are no longer used and have been removed, which makes the app a little smaller.
+
 ## [1.0.3] - 2026-12-07
 
 ### Added
