@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
-import { DriveClient, DriveError, tokenFromFile, type DriveAgentConfig } from './drive.ts';
+import { AGENT_ERRORS, DriveClient, DriveError, tokenFromFile, type DriveAgentConfig } from './drive.ts';
 
 interface Request {
   event: 'init' | 'upload' | 'download' | 'terminate';
@@ -25,6 +25,14 @@ interface Request {
 
 /** Git LFS error codes are free-form numbers; these mirror HTTP. */
 const errorCode = (e: unknown) => (e instanceof DriveError && e.status ? e.status : e instanceof DriveError && e.code === 'unauthorized' ? 401 : 500);
+
+/** Messages MiniVault recognises again in Git's output (AGENT_ERRORS). */
+function agentMessage(e: unknown): string {
+  const msg = (e as Error).message;
+  if (e instanceof DriveError && e.code === 'unauthorized') return `${AGENT_ERRORS.notSignedIn} (${msg})`;
+  if (e instanceof DriveError && e.code === 'quota') return `${AGENT_ERRORS.full} (${msg})`;
+  return msg;
+}
 
 export async function runAgent(configPath: string, input: NodeJS.ReadableStream, output: NodeJS.WritableStream): Promise<void> {
   const send = (msg: unknown) => output.write(JSON.stringify(msg) + '\n');
@@ -73,7 +81,7 @@ export async function runAgent(configPath: string, input: NodeJS.ReadableStream,
         send({ event: 'complete', oid, path: dest });
       }
     } catch (e) {
-      send({ event: 'complete', oid, error: { code: errorCode(e), message: (e as Error).message } });
+      send({ event: 'complete', oid, error: { code: errorCode(e), message: agentMessage(e) } });
     }
   }
 }

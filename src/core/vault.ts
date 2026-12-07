@@ -24,7 +24,7 @@ import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
 import { Notes, NotesError, reviewState, type FileSummary, type CommentImage, type FileRequest, type Presence, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
 import { PROP_REVISION, PROP_VERSION, versionLabel } from './labels.ts';
-import { AGENT_NAME, copyObjectsToDrive, driveAgentCommand, localObjects, type DriveAgentConfig, type DriveClient, type StorageSetting } from './drive.ts';
+import { AGENT_ERRORS, AGENT_NAME, copyObjectsToDrive, driveAgentCommand, localObjects, type DriveAgentConfig, type DriveClient, type StorageSetting } from './drive.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
@@ -298,7 +298,10 @@ async function dirSize(dir: string): Promise<number> {
 /** A clear error when Git LFS failed because an object is missing in the Drive folder. */
 function driveError(stderr: string): VaultError | null {
   const m = stderr.match(DRIVE_MISSING);
-  return m ? new VaultError('err.driveObjectMissing', { oid: m[1].slice(0, 12) }) : null;
+  if (m) return new VaultError('err.driveObjectMissing', { oid: m[1].slice(0, 12) });
+  if (stderr.includes(AGENT_ERRORS.notSignedIn)) return new VaultError('err.driveNotSignedIn');
+  if (stderr.includes(AGENT_ERRORS.full)) return new VaultError('err.driveFull');
+  return null;
 }
 
 function toPosix(p: string): string {
@@ -321,6 +324,12 @@ export interface VaultOptions extends GitContext {
    * board says so). Unset = GitHub LFS, exactly as before. See docs/drive-storage.md.
    */
   drive?: DriveAgentConfig;
+  /**
+   * How this computer reaches the Drive folder a vault's storage.json names (null = not
+   * possible here). Given: the vault follows the board's choice when cloned and whenever
+   * followStorage() is called.
+   */
+  storageFor?: (storage: StorageSetting) => DriveAgentConfig | null;
 }
 
 /** The transfer agent's settings file in .git (see drive-agent.ts). */
@@ -364,6 +373,8 @@ export class Vault {
       await v.initializeEmpty();
       return v;
     }
+    // A vault that keeps its files in Google Drive: set that up before any file is downloaded.
+    if (opts.storageFor) await v.followStorage();
     if (viewOnly) {
       await v.g(['config', '--local', 'minivault.viewOnly', 'true']);
       await v.g(['sparse-checkout', 'set', '--no-cone', '--', ...VIEW_ONLY_PATTERNS]);
@@ -441,6 +452,25 @@ export class Vault {
       ['lfs.standalonetransferagent', AGENT_NAME],
     ];
     for (const [k, v] of settings) await this.g(['config', '--local', k, v]);
+  }
+
+  /**
+   * Follows the storage the board names (opts.storageFor decides how this computer reaches
+   * it). `storage` = already read; otherwise the board is read (offline: the last download).
+   * Returns true when this computer's setting changed.
+   */
+  async followStorage(storage?: StorageSetting): Promise<boolean> {
+    if (!this.opts.storageFor) return false;
+    const s = storage ?? (await this.notesApi.board()).storage;
+    const want = s.kind === 'google-drive' ? this.opts.storageFor(s) : null;
+    if (JSON.stringify(want ?? null) === JSON.stringify(this.opts.drive ?? null)) return false;
+    await this.useStorage(want);
+    return true;
+  }
+
+  /** Where this computer stores file contents now. */
+  get storageKind(): 'github-lfs' | 'google-drive' {
+    return this.opts.drive ? 'google-drive' : 'github-lfs';
   }
 
   /** Switches this computer to the vault's storage (null = GitHub LFS). */
@@ -1202,7 +1232,7 @@ export class Vault {
         }
         continue;
       }
-      return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailed', { details: err.trim() }) };
+      return { status: 'pending', uploaded: false, error: driveError(err) ?? new VaultError('err.uploadFailed', { details: err.trim() }) };
     }
     if (!uploaded) return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailedRetries') };
 
@@ -1210,7 +1240,7 @@ export class Vault {
     if (journal?.tags?.length) {
       const r = await this.g(['push', '--atomic', REMOTE, ...journal.tags.map((t) => `refs/tags/${t}`)], true);
       if (r.exitCode !== 0 && !/already exists/i.test(r.stderr)) {
-        return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailed', { details: r.stderr.trim() }) };
+        return { status: 'pending', uploaded: false, error: driveError(r.stderr) ?? new VaultError('err.uploadFailed', { details: r.stderr.trim() }) };
       }
       journal.tags = [];
       await this.writeJournal(journal);

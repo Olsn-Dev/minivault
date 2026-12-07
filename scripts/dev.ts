@@ -17,6 +17,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startFakeGitHub, tokenFor } from '../test/fake-github.ts';
 import { startLfsServer } from '../test/lfs-server.ts';
+import { startFakeDrive } from '../test/fake-drive.ts';
 
 const require = createRequire(import.meta.url);
 const electron = require('electron') as unknown as string;
@@ -35,6 +36,10 @@ const users = [
 
 const gh = await startFakeGitHub({ reposDir, users, orgs: ['team'], interval: 1 });
 const lfs = await startLfsServer(Object.fromEntries(users.map((u) => [tokenFor(u.login), u.login])));
+// Fake Google (sign-in and Drive) for "Switch to Google Drive storage" (2.0 prototype). The
+// drive.file rule is off by default here, since the app has no Picker yet: `drive-file on`.
+const drive = await startFakeDrive({ users: users.map((u) => ({ login: u.login, email: `${u.login}@example.com`, name: u.name })), interval: 1 });
+drive.driveFileScope = false;
 
 const env = {
   ...process.env,
@@ -44,9 +49,13 @@ const env = {
   MINIVAULT_GIT_REMOTE: path.join(reposDir, '{owner}', '{repo}.git'),
   MINIVAULT_LFS_URL: `${lfs.url}{owner}/{repo}.git/info/lfs`,
   MINIVAULT_AUTH_PREFIX: lfs.url,
+  MINIVAULT_GOOGLE_CLIENT_ID: 'fake-google-client',
+  MINIVAULT_GOOGLE_CLIENT_SECRET: drive.clientSecret,
+  MINIVAULT_GOOGLE_OAUTH: drive.url,
+  MINIVAULT_GOOGLE_API: drive.url,
 };
 
-console.log(`MiniVault dev\n  folder:      ${root}\n  fake GitHub: ${gh.url}\n  LFS server:  ${lfs.url}`);
+console.log(`MiniVault dev\n  folder:      ${root}\n  fake GitHub: ${gh.url}\n  LFS server:  ${lfs.url}\n  fake Google: ${drive.url} (sign in at ${drive.url}/device)`);
 
 const children: ChildProcess[] = [];
 for (let i = 0; i < count; i++) {
@@ -63,7 +72,7 @@ for (let i = 0; i < count; i++) {
 }
 
 // Simulate network trouble from the terminal.
-console.log('  commands:    offline | online | fail-uploads | ok');
+console.log('  commands:    offline | online | fail-uploads | ok | drive-file on | drive-file off');
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (data: string) => {
   for (const cmd of data.split('\n').map((x) => x.trim()).filter(Boolean)) {
@@ -71,6 +80,11 @@ process.stdin.on('data', (data: string) => {
     else if (cmd === 'online') lfs.offline = false;
     else if (cmd === 'fail-uploads') lfs.failUploads = true;
     else if (cmd === 'ok') lfs.failUploads = lfs.offline = false;
+    else if (cmd === 'drive-file on' || cmd === 'drive-file off') {
+      drive.driveFileScope = cmd.endsWith('on');
+      console.log(`fake Google Drive: drive.file rule ${drive.driveFileScope ? 'on' : 'off'}`);
+      continue;
+    }
     else {
       console.log(`unknown command: ${cmd}`);
       continue;
@@ -82,7 +96,7 @@ process.stdin.on('data', (data: string) => {
 let alive = children.length;
 const shutdown = async () => {
   for (const c of children) c.kill();
-  await Promise.all([gh.close(), lfs.close()]);
+  await Promise.all([gh.close(), lfs.close(), drive.close()]);
   process.exit(0);
 };
 for (const c of children) c.on('exit', () => --alive === 0 && shutdown());

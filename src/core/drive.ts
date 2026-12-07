@@ -170,6 +170,13 @@ export class DriveClient {
     await this.json(res, 'Could not share the Drive folder');
   }
 
+  /** The signed-in Google account (works with the drive.file scope). */
+  async me(): Promise<{ email: string; name: string }> {
+    const res = await this.request('/drive/v3/about?fields=user(emailAddress,displayName)');
+    const body = await this.json<{ user: { emailAddress?: string; displayName?: string } }>(res, 'Could not read the Google account');
+    return { email: body.user.emailAddress ?? '', name: body.user.displayName ?? '' };
+  }
+
   async quota(): Promise<DriveQuota> {
     const res = await this.request('/drive/v3/about?fields=storageQuota');
     const body = await this.json<{ storageQuota: { limit?: string; usage?: string } }>(res, 'Could not read the Drive quota');
@@ -320,6 +327,19 @@ export class DriveClient {
     }
   }
 }
+
+/** Web address of a Drive folder, to open it in the browser. */
+export const folderUrl = (folderId: string) => `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
+
+/**
+ * Agent error texts that MiniVault turns into its own messages (see vault.ts). The agent
+ * starts its error messages with these, and Git LFS passes them on in its output.
+ */
+export const AGENT_ERRORS = {
+  missing: 'MiniVault: object ',
+  notSignedIn: 'MiniVault: not signed in to Google',
+  full: 'MiniVault: Google Drive is full',
+} as const;
 
 /** "bytes=0-1234" -> 1235; no header -> 0 (nothing arrived). */
 function rangeEnd(range: string | null): number {

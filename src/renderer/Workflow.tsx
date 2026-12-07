@@ -7,6 +7,7 @@ import { reviewState, type Review } from '../core/workflow.ts';
 import { description, partNumber, versionLabel } from '../core/labels.ts';
 import type { ErrorInfo, PresenceMode, VersionView } from '../shared/api.ts';
 import { mv } from './api.ts';
+import { DriveStorageSection } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
 import { PersonSelect, WithMentions, useWhen, type Person } from './Notes.tsx';
@@ -484,6 +485,8 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
         </label>
         <p className="muted small">{t('settings.requireReviewHint')}</p>
       </div>
+      <hr />
+      <DriveStorageSection offline={offline} />
       <hr />
       <div className="stack" style={{ gap: 6 }}>
         <b>{t('settings.thisComputer')}</b>

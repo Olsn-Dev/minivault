@@ -10,6 +10,10 @@
 //   as ASSUMED here, everything inside them. That assumption is an open question, see
 //   docs/drive-storage.md; `pickFolder` stands in for the Picker.
 // Tokens: "Bearer gtok-<login>".
+//
+// Also a fake Google OAuth server (device flow and refresh) at the same address:
+// POST /device/code, POST /token. Approve a pending code with drive.approve(userCode, login),
+// or by hand on the page GET /device (for `npm run dev`).
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -50,6 +54,12 @@ export interface FakeDrive {
   log: string[];
   /** Drop the connection on the next upload chunk after this many chunks (once). */
   dropChunkAfter: number | null;
+  /** The client secret the fake OAuth server accepts. */
+  clientSecret: string;
+  approve(userCode: string, login: string): void;
+  deny(userCode: string): void;
+  /** Makes every refresh token stop working (like a revoked sign-in). */
+  revokeAll(): void;
   usage(login: string): number;
   /** The user picks this folder for MiniVault in Google Picker. */
   pickFolder(login: string, folderId: string): void;
@@ -60,7 +70,20 @@ export interface FakeDrive {
 
 const FOLDER = 'application/vnd.google-apps.folder';
 
-export async function startFakeDrive(opts: { users: { login: string; email: string }[]; limit?: number }): Promise<FakeDrive> {
+export async function startFakeDrive(opts: {
+  users: { login: string; email: string; name?: string }[];
+  limit?: number;
+  clientId?: string;
+  clientSecret?: string;
+  /** Seconds between token polls the device flow asks for. */
+  interval?: number;
+}): Promise<FakeDrive> {
+  const clientId = opts.clientId ?? 'fake-google-client';
+  const clientSecret = opts.clientSecret ?? 'fake-google-secret';
+  const pending: { deviceCode: string; userCode: string; login?: string; denied?: boolean }[] = [];
+  /** refresh token -> login */
+  const refreshTokens = new Map<string, string>();
+  let codes = 0;
   const files = new Map<string, FakeDriveFile>();
   const sessions = new Map<string, UploadSession>();
   const limits = new Map(opts.users.map((u) => [u.login, opts.limit ?? 15 * GB]));
@@ -132,6 +155,62 @@ export async function startFakeDrive(opts: { users: { login: string; email: stri
       return json(200, fileJson(f));
     };
 
+    // ----- OAuth (no bearer token) -----
+    const form = () => Object.fromEntries(new URLSearchParams(body.toString()));
+    if (req.method === 'POST' && url.pathname === '/device/code') {
+      const f = form();
+      if (f.client_id !== clientId) return json(401, { error: 'invalid_client', error_description: 'The OAuth client was not found.' });
+      if (f.scope !== 'https://www.googleapis.com/auth/drive.file') return json(400, { error: 'invalid_scope' });
+      codes++;
+      const entry = { deviceCode: `gdev-${codes}`, userCode: `GGGG-${1000 + codes}` };
+      pending.push(entry);
+      return json(200, {
+        device_code: entry.deviceCode, user_code: entry.userCode, verification_url: `http://${req.headers.host}/device`,
+        expires_in: 1800, interval: opts.interval ?? 1,
+      });
+    }
+    if (req.method === 'POST' && url.pathname === '/token') {
+      const f = form();
+      if (f.client_id !== clientId || f.client_secret !== clientSecret) return json(401, { error: 'invalid_client', error_description: 'Unauthorized' });
+      const issue = (login: string, refresh?: string) => {
+        const r = refresh ?? `grt-${login}-${++codes}`;
+        refreshTokens.set(r, login);
+        return json(200, {
+          access_token: googleTokenFor(login), expires_in: 3599, token_type: 'Bearer',
+          scope: 'https://www.googleapis.com/auth/drive.file', ...(refresh ? {} : { refresh_token: r }),
+        });
+      };
+      if (f.grant_type === 'refresh_token') {
+        const login = refreshTokens.get(f.refresh_token);
+        if (!login) return json(400, { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' });
+        return issue(login, f.refresh_token);
+      }
+      if (f.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {
+        const entry = pending.find((p) => p.deviceCode === f.device_code);
+        if (!entry) return json(400, { error: 'expired_token' });
+        if (entry.denied) return json(403, { error: 'access_denied' });
+        if (!entry.login) return json(428, { error: 'authorization_pending' });
+        pending.splice(pending.indexOf(entry), 1);
+        return issue(entry.login);
+      }
+      return json(400, { error: 'unsupported_grant_type' });
+    }
+    if (req.method === 'GET' && url.pathname === '/device') {
+      const esc = (x: string) => x.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+      const forms = pending.filter((p) => !p.login && !p.denied).map((p) =>
+        `<form method="post" action="/fake/approve"><input type="hidden" name="userCode" value="${esc(p.userCode)}"><b>${esc(p.userCode)}</b> &nbsp; ` +
+        opts.users.map((u) => `<button name="login" value="${esc(u.login)}">Allow as ${esc(u.email)}</button> `).join('') + '</form>').join('<br>');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><title>Fake Google</title><body style="font:16px system-ui;margin:40px"><h1>Fake Google device sign-in</h1>${forms || '<p>No pending codes.</p>'}`);
+    }
+    if (req.method === 'POST' && url.pathname === '/fake/approve') {
+      const f = form();
+      const entry = pending.find((p) => p.userCode === f.userCode);
+      if (entry) entry.login = f.login;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<!doctype html><body style="font:16px system-ui;margin:40px"><h1>Allowed</h1><p>Go back to MiniVault.</p>');
+    }
+
     const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const login = opts.users.find((u) => googleTokenFor(u.login) === token)?.login;
     if (!login) return error(401, 'authError', 'Invalid Credentials');
@@ -139,7 +218,11 @@ export async function startFakeDrive(opts: { users: { login: string; email: stri
     try {
       // ----- about -----
       if (req.method === 'GET' && url.pathname === '/drive/v3/about') {
-        return json(200, { storageQuota: { limit: String(limits.get(login)), usage: String(usage(login)) } });
+        const u = opts.users.find((x) => x.login === login)!;
+        return json(200, {
+          user: { emailAddress: u.email, displayName: u.name ?? login },
+          storageQuota: { limit: String(limits.get(login)), usage: String(usage(login)) },
+        });
       }
 
       // ----- resumable upload: start -----
@@ -267,6 +350,16 @@ export async function startFakeDrive(opts: { users: { login: string; email: stri
       state.dropChunkAfter = v;
       state.chunks = 0;
     },
+    clientSecret,
+    approve: (userCode, login) => {
+      const e = pending.find((p) => p.userCode === userCode);
+      if (e) e.login = login;
+    },
+    deny: (userCode) => {
+      const e = pending.find((p) => p.userCode === userCode);
+      if (e) e.denied = true;
+    },
+    revokeAll: () => refreshTokens.clear(),
     usage,
     pickFolder: (l, id) => grant(l, id),
     objectsIn: (id) => [...files.values()].filter((f) => f.parents.includes(id) && f.mimeType !== FOLDER && !f.trashed),

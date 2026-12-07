@@ -11,7 +11,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { git } from '../src/core/git.ts';
 import { Vault, VaultError } from '../src/core/vault.ts';
-import { DriveClient, DriveError, driveAgentCommand, tokenFromFile, type DriveAgentConfig } from '../src/core/drive.ts';
+import { DriveClient, DriveError, driveAgentCommand, tokenFromFile, type DriveAgentConfig, type StorageSetting } from '../src/core/drive.ts';
+import { GoogleAuth, GoogleError, parseClientFile } from '../src/core/google.ts';
+import { TokenKeeper } from '../src/core/token-keeper.ts';
 import type { MessageKey } from '../src/i18n/index.ts';
 import { startLfsServer, type LfsTestServer } from './lfs-server.ts';
 import { startFakeDrive, googleTokenFor, type FakeDrive } from './fake-drive.ts';
@@ -235,7 +237,7 @@ test('a check-in that does not fit in Drive keeps the lock and can be sent again
   const r = await bertil.checkin([P], 'Too big for my Drive');
   assert.equal(r.status, 'pending');
   assert.ok(r.error instanceof VaultError);
-  assert.match(r.error.message + JSON.stringify(r.error.params ?? {}), /quota/i);
+  assert.equal(r.error.key, 'err.driveFull');
   assert.equal([...lfs.locks.values()].find((l) => l.path === P)?.owner.name, 'bertil', 'still checked out');
   drive.limits.set('bertil', 15 * 1024 ** 3);
   const again = await bertil.resumePending();
@@ -331,9 +333,19 @@ test('a vault without storage.json uses GitHub LFS; switching copies old version
   await client('cecilia').share(target, email('bertil'));
   drive.pickFolder('bertil', target);
 
-  // A new computer gets every version from Drive, the LFS server is not asked.
+  // Another computer that already had the vault follows the board's choice.
+  const follow = (u: User) => (st: StorageSetting) => (st.folderId ? driveConfig(u, st.folderId) : null);
+  const cecilia2 = await Vault.open(path.join(root, 'cecilia-old'), { ...opts('cecilia', 'old.git', undefined), storageFor: follow('cecilia') });
+  assert.equal(cecilia2.storageKind, 'github-lfs');
+  assert.equal(await cecilia2.followStorage(), true);
+  assert.equal(cecilia2.storageKind, 'google-drive');
+  assert.equal(await cecilia2.followStorage(), false, 'nothing changes the second time');
+
+  // A new computer reads the choice before it downloads anything, and gets every version from
+  // Drive; the LFS server is not asked.
   const batches = lfs.batchRequests;
-  const b = await Vault.clone(bare, path.join(root, 'bertil-old'), opts('bertil', 'old.git', driveConfig('bertil', target)));
+  const b = await Vault.clone(bare, path.join(root, 'bertil-old'), { ...opts('bertil', 'old.git', undefined), storageFor: follow('bertil') });
+  assert.equal(b.storageKind, 'google-drive');
   assert.deepEqual(await read(b, P), v2);
   const old = await git(['lfs', 'smudge'], b.dir, {}, {
     input: (await git(['cat-file', '-p', `HEAD~1:${P}`], b.dir, {})).stdout,
@@ -347,4 +359,66 @@ test('a vault without storage.json uses GitHub LFS; switching copies old version
   assert.equal(fs.existsSync(path.join(b.dir, '.git', 'minivault-drive.json')), false);
   const gone = await git(['config', '--get', 'lfs.standalonetransferagent'], b.dir, {}, { allowFail: true });
   assert.notEqual(gone.exitCode, 0);
+});
+
+test('Google sign-in: device flow, renewal, and a sign-in that no longer works', async () => {
+  const auth = new GoogleAuth({ oauthUrl: drive.url, clientId: 'fake-google-client', clientSecret: drive.clientSecret });
+  const code = await auth.requestDeviceCode();
+  assert.match(code.verificationUri, /\/device$/);
+  const noSleep = async () => undefined;
+  let polls = 0;
+  const got = await auth.pollForToken(code, undefined, async () => {
+    if (++polls === 2) drive.approve(code.userCode, 'bertil');
+  });
+  assert.equal(got.token, googleTokenFor('bertil'));
+  assert.ok(got.refreshToken);
+  assert.ok((got.expiresAt ?? 0) > Date.now());
+
+  // The token works for Drive, and the account is known (drive.file is enough for that).
+  const me = await new DriveClient({ apiBase: drive.url, token: async () => got.token }).me();
+  assert.equal(me.email, email('bertil'));
+
+  // Renewal keeps the refresh token (Google does not rotate it).
+  const fresh = await auth.refresh(got.refreshToken!);
+  assert.equal(fresh.refreshToken, got.refreshToken);
+
+  // Denied, wrong secret, revoked.
+  const c2 = await auth.requestDeviceCode();
+  drive.deny(c2.userCode);
+  await assert.rejects(auth.pollForToken(c2, undefined, noSleep), (e: unknown) => e instanceof GoogleError && e.code === 'denied');
+  const wrong = new GoogleAuth({ oauthUrl: drive.url, clientId: 'fake-google-client', clientSecret: 'nope' });
+  await assert.rejects(wrong.refresh(got.refreshToken!), (e: unknown) => e instanceof GoogleError && e.code === 'unauthorized');
+  assert.equal(new GoogleAuth({ oauthUrl: drive.url, clientId: 'x' }).configured, false);
+
+  // A revoked sign-in signs the person out of Google through the token keeper.
+  drive.revokeAll();
+  const changes: unknown[] = [];
+  const keeper = new TokenKeeper(auth, (t) => changes.push(t));
+  keeper.set({ ...got, expiresAt: Date.now() });
+  await keeper.ensureFresh();
+  assert.deepEqual(changes, [null]);
+  assert.equal(keeper.tokens, null);
+});
+
+test('the OAuth client file from Google Cloud is read', () => {
+  const file = JSON.stringify({ installed: { client_id: 'id.apps.googleusercontent.com', client_secret: 'shh', token_uri: 'https://oauth2.googleapis.com/token' } });
+  assert.deepEqual(parseClientFile(file), { clientId: 'id.apps.googleusercontent.com', clientSecret: 'shh' });
+  assert.equal(parseClientFile('{"installed":{"client_id":"x"}}'), null);
+  assert.equal(parseClientFile('not json'), null);
+});
+
+test('without a Google sign-in, a Drive vault says so clearly', async () => {
+  const lost = randomBytes(30_000);
+  await anna.checkout([Q]);
+  await edit(anna, Q, lost);
+  assert.equal((await anna.checkin([Q], 'For the signed-out test')).status, 'done');
+  const saved = await fsp.readFile(tokenFile('bertil'));
+  await fsp.rm(tokenFile('bertil'));
+  try {
+    await rejectsWith(bertil.getLatest(), 'err.driveNotSignedIn');
+  } finally {
+    await fsp.writeFile(tokenFile('bertil'), saved);
+  }
+  assert.ok((await bertil.getLatest()).ok);
+  assert.deepEqual(await read(bertil, Q), lost);
 });

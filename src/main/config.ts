@@ -20,6 +20,12 @@ export interface Endpoints {
   appSlug: string;
   /** Google OAuth client for Drive storage. */
   googleClientId: string;
+  /** Only the dev server sets this; the real secret is read from a file (see google-store.ts). */
+  googleClientSecret?: string;
+  /** Google's OAuth server, e.g. https://oauth2.googleapis.com (the fake one in development). */
+  googleOauthUrl: string;
+  /** Google Drive API, e.g. https://www.googleapis.com (the fake one in development). */
+  googleApiUrl: string;
   webUrl: string;
   apiUrl: string;
   /** Clone URL template with {owner} and {repo}. */
@@ -37,6 +43,9 @@ export function loadEndpoints(env: NodeJS.ProcessEnv = process.env): Endpoints {
     clientId: env.MINIVAULT_CLIENT_ID ?? DEFAULT_CLIENT_ID,
     appSlug: env.MINIVAULT_APP_SLUG ?? DEFAULT_APP_SLUG,
     googleClientId: env.MINIVAULT_GOOGLE_CLIENT_ID ?? DEFAULT_GOOGLE_CLIENT_ID,
+    googleClientSecret: dev ? env.MINIVAULT_GOOGLE_CLIENT_SECRET : undefined,
+    googleOauthUrl: env.MINIVAULT_GOOGLE_OAUTH ?? 'https://oauth2.googleapis.com',
+    googleApiUrl: env.MINIVAULT_GOOGLE_API ?? 'https://www.googleapis.com',
     webUrl: env.MINIVAULT_GITHUB_WEB ?? 'https://github.com',
     apiUrl: env.MINIVAULT_GITHUB_API ?? 'https://api.github.com',
     remoteTemplate: env.MINIVAULT_GIT_REMOTE ?? 'https://github.com/{owner}/{repo}.git',

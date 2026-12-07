@@ -1,7 +1,9 @@
 # Google Drive storage (MiniVault 2.0, prototype)
 
-Status: phase 0 on branch `v2-drive-storage`. Proven with tests against a fake Google Drive
-(`test/drive.test.ts`). It has not run against real Google yet, and the UI does not use it yet.
+Status: phase 1 on branch `v2-drive-storage`. Proven with tests against a fake Google Drive
+(`test/drive.test.ts`) and in the dev app (`npm run dev -- 2`, which also starts a fake Google).
+The app has the Google sign-in and a "File storage" section in Settings. It has not run
+against real Google yet.
 
 ## Why
 
@@ -93,6 +95,31 @@ them count against the organization, not against each person.
   reads (`tokenFile` in `.git/minivault-drive.json`, mode 0600). The app renews it before it
   expires. After a 401 the agent reads the file once more. The agent never sees the refresh
   token or any client secret.
+
+### How it is built (phase 1)
+
+* `src/core/google.ts`: `GoogleAuth` does the device flow (`/device/code`, `/token`) and renews
+  tokens. Google does not rotate refresh tokens, so the old one is kept. `invalid_grant` means
+  "sign in again". This happens after 7 days while the app is in "Testing".
+* `src/core/token-keeper.ts` renews both the GitHub token and the Google token.
+* `src/main/google-store.ts`: `google-session.json` (the refresh token, only with "Remember me")
+  and `google-access.json` (the access token the agent reads), both mode 0600 in MiniVault's
+  settings folder. Without "Remember me", the access-token file is removed when MiniVault quits.
+* The client secret is read from the JSON file downloaded from Google Cloud. MiniVault looks at
+  `MINIVAULT_GOOGLE_CLIENT_FILE`, then `google-client.json` in its settings folder, then
+  `~/MiniVault-google/client_secret*.json`. The file must hold the client ID in
+  `src/main/config.ts`. How to ship the secret in a release is still open (see the risks).
+* `VaultOptions.storageFor` + `Vault.followStorage()`: a clone reads `storage.json` before it
+  downloads any file. An open vault follows it when it opens and every time the board is
+  read, so the team switches when the admin does.
+* Settings → File storage (`src/renderer/DriveStorage.tsx`) shows:
+  * where the files are;
+  * the Google sign-in, with the account and its own quota;
+  * for admins, "Switch to Google Drive storage". This creates the folder, copies every
+    version with progress, writes `storage.json` and switches this computer;
+  * sharing the folder by Google e-mail, and opening the folder in Drive.
+* Errors from the agent come back as clear messages: not signed in to Google, Drive full,
+  and object missing.
 
 ## Switching a vault (migration)
 
@@ -187,11 +214,13 @@ repository. Still open: make sure the testers are listed as test users, and step
 4. Run the open-question tests above against real accounts: `drive.file` with a picked shared
    folder, and GitHub locks with the LFS quota exceeded.
 
-## Next steps (phase 1)
+## Next steps
 
-* Main process: Google device-flow sign-in, a token keeper that writes the access-token file,
-  and reading `Board.storage` when a vault opens to pass `drive` into `VaultOptions`.
-* Settings UI: "Switch to Google Drive storage" for admins, with progress for the migration
-  and a per-person quota display (`DriveClient.quota()`).
-* Picker window, and "Check vault" for missing objects.
-* `cleanLocal()` for Drive vaults.
+* Try it against real Google with two accounts. This answers open question 1: does Bertil see
+  Anna's uploads in the shared folder without the Picker?
+* If not: a Picker window (needs an API key restricted to the Picker API).
+* The storage bar at the bottom of the window still counts GitHub LFS. For Drive vaults it
+  should show the person's Google quota instead.
+* "Check vault" for objects missing in Drive. `cleanLocal()` for Drive vaults.
+* Switching back from Drive to GitHub LFS (not built: the files then stay in Drive).
+* Shipping the client secret in a release build, decided by the owner.
