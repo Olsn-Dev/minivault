@@ -4,12 +4,23 @@ directories:
   output: release
 files:
   - dist/**/*
+  # Source maps would make the app's code easy to read back; they are only for development.
+  - "!dist/**/*.map"
   - package.json
   - "!node_modules/**/*"
 extraResources:
   - from: node_modules/dugite/git
     to: git
 asar: true
+# Electron fuses: switches built into the app that cannot be changed afterwards. They make it
+# harder to look inside the running app or change it, e.g. to read the Google client secret.
+# runAsNode stays on: Git LFS starts the Drive transfer agent with the app as Node.
+electronFuses:
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 # Links to files (minivault://open?vault=owner/repo&file=path) open MiniVault. On Windows the
 # app registers the scheme itself when it starts.
 protocols:

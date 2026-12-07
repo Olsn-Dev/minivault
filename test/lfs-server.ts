@@ -23,6 +23,8 @@ export interface LfsTestServer {
   offline: boolean;
   locks: Map<string, Lock>;
   objects: Map<string, Buffer>;
+  /** How many batch (upload/download) requests arrived. */
+  batchRequests: number;
 }
 
 const JSON_TYPE = 'application/vnd.git-lfs+json';
@@ -32,7 +34,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
   const objects = new Map<string, Buffer>();
   let nextId = 1;
 
-  const state = { failUploads: false, failUnlock: false, offline: false };
+  const state = { failUploads: false, failUnlock: false, offline: false, batchRequests: 0 };
 
   const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
@@ -54,6 +56,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
 
     try {
       if (req.method === 'POST' && p === '/objects/batch') {
+        state.batchRequests++;
         const { operation, objects: objs } = JSON.parse(body.toString());
         const base = `http://${req.headers.host}${url.pathname.replace(/\/objects\/batch$/, '')}`;
         const out = objs.map((o: { oid: string; size: number }) => {
@@ -155,6 +158,12 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
     },
     set offline(v) {
       state.offline = v;
+    },
+    get batchRequests() {
+      return state.batchRequests;
+    },
+    set batchRequests(v) {
+      state.batchRequests = v;
     },
     locks,
     objects,

@@ -6,6 +6,7 @@ import type { StructureIndex } from '../core/structure.ts';
 import type { Board, BoardSettings, Change, ChangeStatus, CommentImage, FileRequest, Note, Presence, Review } from '../core/notes.ts';
 import type { SwReference } from '../core/solidworks.ts';
 import type { NoteBlock } from '../core/update.ts';
+import type { DriveQuota } from '../core/drive.ts';
 
 export interface ErrorInfo {
   key: MessageKey;
@@ -89,6 +90,18 @@ export interface VersionView {
   /** Data URL of the preview picture, or null. */
   preview: string | null;
   size: number;
+}
+
+/** The Google sign-in for Drive storage on this computer (2.0 prototype). */
+export interface GoogleStatus {
+  /** The Google OAuth client file was found (see google-store.ts). */
+  configured: boolean;
+  /** Where to put the client file when it is missing. */
+  clientFolder: string;
+  account: { email: string; name: string } | null;
+  quota?: DriveQuota;
+  /** Where the open vault keeps file contents on this computer (null: no vault open). */
+  storage: 'github-lfs' | 'google-drive' | null;
 }
 
 export interface UpdateView {
@@ -216,6 +229,21 @@ export interface MiniVaultApi {
   addChange(title: string, reason: string, files: string[]): Promise<Result<Change>>;
   updateChange(id: string, patch: { title?: string; reason?: string; files?: string[]; status?: ChangeStatus }): Promise<Result<void>>;
   setBoardSettings(patch: Partial<BoardSettings>): Promise<Result<void>>;
+  /** Google sign-in and quota, for vaults that keep their files in Google Drive. */
+  googleStatus(): Promise<Result<GoogleStatus>>;
+  startGoogleSignIn(): Promise<Result<DeviceStart>>;
+  waitGoogleSignIn(): Promise<Result<{ email: string; name: string }>>;
+  cancelGoogleSignIn(): Promise<void>;
+  openGoogleSignInPage(): Promise<void>;
+  googleSignOut(): Promise<void>;
+  /** Admins: copy every file version to a new Drive folder and switch the vault to it, for everyone. */
+  switchToDrive(): Promise<Result<{ folderId: string; uploaded: number; skipped: number }>>;
+  driveProgress(): Promise<{ running: boolean; done: number; total: number }>;
+  /** Admins: copy every file version back to GitHub LFS and switch the vault back, for everyone. */
+  switchToGitHub(): Promise<Result<{ objects: number }>>;
+  /** Gives a team member's Google account access to the vault's Drive folder. */
+  shareDriveFolder(email: string): Promise<Result<void>>;
+  openDriveFolder(): Promise<Result<void>>;
   /** Shows a file under an assembly in MiniVault only (the assembly file is not changed). */
   addLink(assembly: string, path: string, quantity: number): Promise<Result<void>>;
   removeLink(id: string): Promise<Result<void>>;
@@ -258,7 +286,9 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
-  'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
+  'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings',
+  'googleStatus', 'startGoogleSignIn', 'waitGoogleSignIn', 'cancelGoogleSignIn', 'openGoogleSignInPage', 'googleSignOut',
+  'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

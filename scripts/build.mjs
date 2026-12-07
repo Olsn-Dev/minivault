@@ -1,6 +1,13 @@
 // Builds main, preload and renderer with esbuild into dist/.
 import { build } from 'esbuild';
 import { cp, mkdir } from 'node:fs/promises';
+import { scramble } from './scramble.mjs';
+
+// Release builds: the Google OAuth client secret comes from the GitHub Actions secret
+// GOOGLE_CLIENT_SECRET and is put into main.mjs scrambled (see src/main/embedded-secret.ts).
+// Never print it. Without it (development), the app reads the client file instead.
+const googleSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+const secretDefine = { __MV_GOOGLE_CLIENT__: JSON.stringify(googleSecret ? scramble(googleSecret) : '') };
 
 await mkdir('dist', { recursive: true });
 const common = { bundle: true, sourcemap: true, logLevel: 'info', target: 'node22' };
@@ -11,8 +18,11 @@ await build({
   platform: 'node',
   format: 'esm',
   external: ['electron'],
+  define: secretDefine,
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
+// Git LFS starts this as a separate program for vaults that keep files in Google Drive (see src/core/drive.ts).
+await build({ ...common, entryPoints: ['src/core/drive-agent.ts'], outfile: 'dist/drive-agent.mjs', platform: 'node', format: 'esm' });
 await build({ ...common, entryPoints: ['src/main/preload.ts'], outfile: 'dist/preload.cjs', platform: 'node', format: 'cjs', external: ['electron'] });
 await build({ ...common, entryPoints: ['src/renderer/index.tsx'], outfile: 'dist/renderer.js', platform: 'browser', format: 'iife', target: 'chrome130', jsx: 'automatic' });
 await cp('src/renderer/index.html', 'dist/index.html');

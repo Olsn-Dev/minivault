@@ -24,6 +24,7 @@ import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
 import { Notes, NotesError, reviewState, type FileSummary, type CommentImage, type FileRequest, type Presence, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
 import { PROP_REVISION, PROP_VERSION, versionLabel } from './labels.ts';
+import { AGENT_ERRORS, AGENT_NAME, copyObjectsToDrive, driveAgentCommand, localObjects, type DriveAgentConfig, type DriveClient, type StorageSetting } from './drive.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
 export const REMOTE = 'origin';
@@ -294,6 +295,15 @@ async function dirSize(dir: string): Promise<number> {
   return total;
 }
 
+/** A clear error when Git LFS failed because an object is missing in the Drive folder. */
+function driveError(stderr: string): VaultError | null {
+  const m = stderr.match(DRIVE_MISSING);
+  if (m) return new VaultError('err.driveObjectMissing', { oid: m[1].slice(0, 12) });
+  if (stderr.includes(AGENT_ERRORS.notSignedIn)) return new VaultError('err.driveNotSignedIn');
+  if (stderr.includes(AGENT_ERRORS.full)) return new VaultError('err.driveFull');
+  return null;
+}
+
 function toPosix(p: string): string {
   return p.split(path.sep).join('/');
 }
@@ -309,7 +319,23 @@ export interface VaultOptions extends GitContext {
   writeProperties?: PropertyWriter;
   /** Makes a preview picture small enough to share in a file summary (see publishSummaries). */
   shrinkPreview?: (picture: Buffer) => Buffer | null;
+  /**
+   * File contents live in Google Drive instead of GitHub LFS (the vault's storage.json on the
+   * board says so). Unset = GitHub LFS, exactly as before. See docs/drive-storage.md.
+   */
+  drive?: DriveAgentConfig;
+  /**
+   * How this computer reaches the Drive folder a vault's storage.json names (null = not
+   * possible here). Given: the vault follows the board's choice when cloned and whenever
+   * followStorage() is called.
+   */
+  storageFor?: (storage: StorageSetting) => DriveAgentConfig | null;
 }
+
+/** The transfer agent's settings file in .git (see drive-agent.ts). */
+const DRIVE_CONFIG_FILE = 'minivault-drive.json';
+/** Error text of the agent for an object that is not in the Drive folder. */
+const DRIVE_MISSING = /MiniVault: object ([0-9a-f]{64}) is not in the vault's Google Drive folder/;
 
 /** Previews larger than this are left out of file summaries. */
 const MAX_SUMMARY_PREVIEW = 48 * 1024;
@@ -347,6 +373,8 @@ export class Vault {
       await v.initializeEmpty();
       return v;
     }
+    // A vault that keeps its files in Google Drive: set that up before any file is downloaded.
+    if (opts.storageFor) await v.followStorage();
     if (viewOnly) {
       await v.g(['config', '--local', 'minivault.viewOnly', 'true']);
       await v.g(['sparse-checkout', 'set', '--no-cone', '--', ...VIEW_ONLY_PATTERNS]);
@@ -354,7 +382,8 @@ export class Vault {
       // An empty list = only files in the root folder; more folders can be chosen later.
       await v.g(['sparse-checkout', 'set', '--cone', '--', ...folders]);
     }
-    await v.g(['checkout', '-B', BRANCH, '--track', UPSTREAM]);
+    const co = await v.g(['checkout', '-B', BRANCH, '--track', UPSTREAM], true);
+    if (co.exitCode !== 0) throw driveError(co.stderr) ?? new GitError(['checkout'], co.exitCode, co.stdout, co.stderr);
     await v.enforceReadOnly();
     return v;
   }
@@ -393,6 +422,62 @@ export class Vault {
     ];
     if (this.opts.lfsUrl) settings.push(['lfs.url', this.opts.lfsUrl]);
     for (const [k, v] of settings) await this.g(['config', '--local', k, v]);
+    await this.configureStorage();
+  }
+
+  /**
+   * Google Drive storage: Git LFS hands every upload and download to MiniVault's own transfer
+   * agent (a standalone agent, so the GitHub LFS batch API is never called). Locks still go to
+   * GitHub's LFS locks API. Without `drive` every trace of it is removed.
+   */
+  private async configureStorage(): Promise<void> {
+    const cfgFile = path.join(this.dir, '.git', DRIVE_CONFIG_FILE);
+    const key = `lfs.customtransfer.${AGENT_NAME}`;
+    const drive = this.opts.drive;
+    if (!drive) {
+      if (!(await exists(cfgFile))) return;
+      await this.g(['config', '--local', '--unset', 'lfs.standalonetransferagent'], true);
+      await this.g(['config', '--local', '--remove-section', key], true);
+      await fsp.rm(cfgFile, { force: true });
+      return;
+    }
+    await fsp.writeFile(cfgFile, JSON.stringify(drive, null, 2) + '\n', { mode: 0o600 });
+    const agent = driveAgentCommand();
+    const q = (p: string) => `"${p.split(path.sep).join('/')}"`;
+    const settings: [string, string][] = [
+      [`${key}.path`, agent.path],
+      [`${key}.args`, `${q(agent.script)} --config ${q(cfgFile)}`],
+      [`${key}.concurrent`, 'true'],
+      [`${key}.direction`, 'both'],
+      ['lfs.standalonetransferagent', AGENT_NAME],
+    ];
+    for (const [k, v] of settings) await this.g(['config', '--local', k, v]);
+  }
+
+  /**
+   * Follows the storage the board names (opts.storageFor decides how this computer reaches
+   * it). `storage` = already read; otherwise the board is read (offline: the last download).
+   * Returns true when this computer's setting changed.
+   */
+  async followStorage(storage?: StorageSetting): Promise<boolean> {
+    if (!this.opts.storageFor) return false;
+    const s = storage ?? (await this.notesApi.board()).storage;
+    const want = s.kind === 'google-drive' ? this.opts.storageFor(s) : null;
+    if (JSON.stringify(want ?? null) === JSON.stringify(this.opts.drive ?? null)) return false;
+    await this.useStorage(want);
+    return true;
+  }
+
+  /** Where this computer stores file contents now. */
+  get storageKind(): 'github-lfs' | 'google-drive' {
+    return this.opts.drive ? 'google-drive' : 'github-lfs';
+  }
+
+  /** Switches this computer to the vault's storage (null = GitHub LFS). */
+  async useStorage(drive: DriveAgentConfig | null): Promise<void> {
+    if (drive) this.opts.drive = drive;
+    else delete this.opts.drive;
+    await this.serial(() => this.configureStorage());
   }
 
   // ----- Queue: one operation at a time -----
@@ -838,7 +923,13 @@ export class Vault {
         throw new VaultError('err.cannotCombine', { details: r.stderr.trim() });
       }
     } else {
-      await this.g(['merge', '--ff-only', UPSTREAM]);
+      const r = await this.g(['merge', '--ff-only', UPSTREAM], true);
+      if (r.exitCode !== 0) {
+        // A download that fails half-way leaves the changed files removed from the working
+        // folder while HEAD stays: put this computer's versions back before reporting it.
+        if (this.opts.drive) await this.restoreFromHead(changed);
+        throw driveError(r.stderr) ?? new GitError(['merge', '--ff-only', UPSTREAM], r.exitCode, r.stdout, r.stderr);
+      }
     }
     await this.enforceReadOnly();
     return { ok: true, updated: changed, backupDir };
@@ -911,6 +1002,16 @@ export class Vault {
       /* does not exist */
     }
     await this.g(['checkout', 'HEAD', '--', p]);
+  }
+
+  /** Puts back the HEAD version of these files (those HEAD has) after a failed update. */
+  private async restoreFromHead(paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    const inHead = splitZ((await this.g(['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...paths], true)).stdout);
+    for (const p of inHead) {
+      if (!(await exists(path.join(this.dir, p)))) await this.g(['checkout', 'HEAD', '--', p], true);
+    }
+    await this.enforceReadOnly();
   }
 
   /** Copies files to .git/minivault/backup/<time>/ and returns that folder. */
@@ -1131,7 +1232,7 @@ export class Vault {
         }
         continue;
       }
-      return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailed', { details: err.trim() }) };
+      return { status: 'pending', uploaded: false, error: driveError(err) ?? new VaultError('err.uploadFailed', { details: err.trim() }) };
     }
     if (!uploaded) return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailedRetries') };
 
@@ -1139,7 +1240,7 @@ export class Vault {
     if (journal?.tags?.length) {
       const r = await this.g(['push', '--atomic', REMOTE, ...journal.tags.map((t) => `refs/tags/${t}`)], true);
       if (r.exitCode !== 0 && !/already exists/i.test(r.stderr)) {
-        return { status: 'pending', uploaded: false, error: new VaultError('err.uploadFailed', { details: r.stderr.trim() }) };
+        return { status: 'pending', uploaded: false, error: driveError(r.stderr) ?? new VaultError('err.uploadFailed', { details: r.stderr.trim() }) };
       }
       journal.tags = [];
       await this.writeJournal(journal);
@@ -2221,6 +2322,47 @@ export class Vault {
 
   setBoardSettings(patch: Partial<BoardSettings>): Promise<void> {
     return this.onBoard(() => this.notesApi.setSettings(patch));
+  }
+
+  // ----- Storage (MiniVault 2.0 prototype, see docs/drive-storage.md) -----
+
+  /** Chooses where the vault's file contents live, for the whole team (storage.json on the board). */
+  setStorage(storage: StorageSetting): Promise<void> {
+    return this.onBoard(() => this.notesApi.setStorage(storage));
+  }
+
+  /**
+   * Copies every version of every file in the vault from GitHub LFS to the Drive folder, before
+   * the vault switches to Drive storage. Downloads all objects from GitHub LFS first (always
+   * from GitHub, even if this computer already uses Drive), then uploads the ones the folder
+   * does not have yet, so it can be run again after an interruption.
+   */
+  /**
+   * The way back: copies every version of every file from the Drive folder to GitHub LFS,
+   * before the vault switches back to GitHub storage. Downloads all objects through the Drive
+   * agent (this computer must use Drive now), then uploads them with the normal Git LFS
+   * transfer. Objects GitHub already has are skipped by Git LFS. The files also stay in Drive.
+   */
+  copyToGitHub(): Promise<{ objects: number }> {
+    return this.serial(async () => {
+      if (!this.opts.drive) throw new VaultError('err.driveNotUsed');
+      const fetchArgs = ['lfs', 'fetch', '--all', REMOTE];
+      const f = await this.g(fetchArgs, true);
+      if (f.exitCode !== 0) throw driveError(f.stderr) ?? new GitError(fetchArgs, f.exitCode, f.stdout, f.stderr);
+      const pushArgs = ['-c', 'lfs.standalonetransferagent=', 'lfs', 'push', '--all', REMOTE];
+      const p = await this.g(pushArgs, true);
+      if (p.exitCode !== 0) throw new VaultError('err.uploadFailed', { details: p.stderr.trim() });
+      return { objects: (await localObjects(path.join(this.dir, '.git'))).length };
+    });
+  }
+
+  copyToDrive(client: DriveClient, folderId: string, onProgress?: (done: number, total: number) => void): Promise<{ uploaded: number; skipped: number }> {
+    return this.serial(async () => {
+      const args = ['-c', 'lfs.standalonetransferagent=', 'lfs', 'fetch', '--all', REMOTE];
+      const r = await this.g(args, true);
+      if (r.exitCode !== 0) throw new GitError(args, r.exitCode, r.stdout, r.stderr);
+      return copyObjectsToDrive(client, folderId, await localObjects(path.join(this.dir, '.git')), onProgress);
+    });
   }
 
   setFolders(folders: string[] | null): Promise<void> {

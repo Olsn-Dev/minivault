@@ -4,6 +4,16 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- **Google Drive storage (beta).** An admin can choose to keep the vault's file contents in a shared Google Drive folder instead of GitHub LFS, under **Settings → File storage**. History, check-outs, comments and access stay on GitHub. Every person signs in to Google once, and their uploads count against their own free Google storage (15 GB each). MiniVault only gets access to the files it creates itself in Drive. **This is a beta: do not rely on it for files you have no other copy of.** Vaults that do not switch work exactly as before.
+- **Switch back to GitHub storage.** A vault in Google Drive can be moved back to GitHub LFS; every version is copied first.
+- For vaults in Google Drive, the storage ring, the storage warning and the storage overview show your Google storage.
+
+### Security
+- The app is hardened against tampering: it refuses to start if its app package has been changed, ignores `NODE_OPTIONS` and debugging switches, and ships without source maps.
+
 ## [1.1.0] - 2026-12-07
 
 ### Changed

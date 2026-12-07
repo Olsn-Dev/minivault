@@ -12,6 +12,10 @@ import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadSession, saveSession } from './token-store.ts';
 import { TokenKeeper } from '../core/token-keeper.ts';
+import { GoogleAuth, GoogleError } from '../core/google.ts';
+import { DriveClient, DriveError, folderUrl, tokenFromFile, type DriveAgentConfig, type DriveQuota, type StorageSetting } from '../core/drive.ts';
+import { embeddedGoogleSecret } from './embedded-secret.ts';
+import { accessTokenFile, clientFileHint, deleteGoogleSession, loadGoogleClientSecret, loadGoogleSession, saveGoogleSession } from './google-store.ts';
 import { checkUpdate, cleanUpdates, installUpdate, startSetupUpdate, updateProgress } from './updater.ts';
 import { UpdateError } from '../core/update.ts';
 import { csvSeparator, toCsv } from '../core/export.ts';
@@ -104,6 +108,50 @@ const keeper = new TokenKeeper(github, (t) => {
   }
 });
 let user: GitHubUser | null = null;
+
+// ----- Google (Drive storage, 2.0 prototype; see docs/drive-storage.md) -----
+const googleAuth = new GoogleAuth({
+  oauthUrl: endpoints.googleOauthUrl,
+  clientId: endpoints.googleClientId,
+  // Development: the dev server's or the downloaded client file; release builds: built in.
+  clientSecret: () => endpoints.googleClientSecret ?? embeddedGoogleSecret() ?? loadGoogleClientSecret(endpoints.googleClientId),
+});
+const googleKeeper = new TokenKeeper(googleAuth, (t) => {
+  if (t) saveGoogleSession(t, remember);
+  else forgetGoogle(); // the refresh token no longer works: sign in to Google again
+});
+let googleAccount: { email: string; name: string } | null = null;
+let pendingGoogle: { code: DeviceCode; abort: AbortController } | null = null;
+/** Progress of copying a vault's files to Drive (Switch to Google Drive storage). */
+let driveCopy = { running: false, done: 0, total: 0 };
+
+/** Talks to Drive with the signed-in Google account (the same token file the agent reads). */
+function driveClient(): DriveClient {
+  if (!googleKeeper.tokens) throw new VaultError('err.driveNotSignedIn');
+  return new DriveClient({ apiBase: endpoints.googleApiUrl, token: tokenFromFile(accessTokenFile()) });
+}
+
+/** How this computer reaches a vault's Drive folder (see VaultOptions.storageFor). */
+function storageFor(s: StorageSetting): DriveAgentConfig | null {
+  if (s.kind !== 'google-drive' || !s.folderId) return null;
+  const apiBase = endpoints.googleApiUrl.replace(/\/+$/, '');
+  return { folderId: s.folderId, tokenFile: accessTokenFile(), ...(apiBase !== 'https://www.googleapis.com' ? { apiBase } : {}) };
+}
+
+function forgetGoogle() {
+  deleteGoogleSession();
+  googleKeeper.set(null);
+  googleAccount = null;
+}
+
+/** Picks up a remembered Google sign-in at start (only when a vault needs it does it matter). */
+async function restoreGoogle(): Promise<void> {
+  if (googleKeeper.tokens || !googleAuth.configured) return;
+  const stored = loadGoogleSession();
+  if (!stored) return;
+  googleKeeper.set({ ...stored, expiresAt: 0 }); // renew at once: the stored access token may be old
+  await googleKeeper.ensureFresh();
+}
 let pendingSignIn: { code: DeviceCode; abort: AbortController } | null = null;
 let vault: Vault | null = null;
 /** Files I have checked out, from the latest status (for the reminder when the window closes). */
@@ -132,6 +180,7 @@ function vaultOptions(owner: string, repo: string) {
     lfsUrl: endpoints.lfsTemplate ? fill(endpoints.lfsTemplate, owner, repo) : undefined,
     writeProperties: propertyWriter(),
     shrinkPreview,
+    storageFor,
   };
 }
 
@@ -198,6 +247,8 @@ function rememberVault(ref: VaultRef) {
 function toErrorInfo(e: unknown): ErrorInfo {
   if (e instanceof VaultError) return { key: e.key, params: e.params };
   if (e instanceof GitHubError) return { key: `gh.${e.code}` as MessageKey, params: { details: e.message } };
+  if (e instanceof GoogleError) return { key: `google.err.${e.code}` as MessageKey, params: { details: e.message } };
+  if (e instanceof DriveError) return { key: `drive.err.${e.code}` as MessageKey, params: { details: e.message } };
   if (e instanceof UpdateError) return { key: `update.err.${e.code}` as MessageKey, params: { details: e.message } };
   if (e instanceof GitError) {
     const details = (e.stderr || e.stdout).trim().split('\n').slice(-6).join('\n');
@@ -384,6 +435,7 @@ const api: MiniVaultApi = {
       const dir = path.join(parentDir, repo);
       const opts = vaultOptions(owner, repo);
       const remote = fill(endpoints.remoteTemplate, owner, repo);
+      await restoreGoogle().catch(() => undefined);
       if (fs.existsSync(path.join(dir, '.git'))) {
         // Already cloned here before: just open it again.
         vault = await Vault.open(dir, opts);
@@ -402,7 +454,11 @@ const api: MiniVaultApi = {
       if (!ref) throw new VaultError('err.notAVault', { dir });
       // Already open (e.g. the window was reloaded): keep it. Opening it again would rewrite the
       // Git settings while the earlier window's last refresh may still be running.
-      if (vault?.dir !== dir) vault = await Vault.open(dir, vaultOptions(ref.owner, ref.repo));
+      if (vault?.dir !== dir) {
+        vault = await Vault.open(dir, vaultOptions(ref.owner, ref.repo));
+        await restoreGoogle().catch((e) => console.warn('Google sign-in could not be restored:', (e as Error).message));
+        await vault.followStorage().catch((e) => console.warn('reading the vault storage failed:', (e as Error).message));
+      }
       vaultRef = ref;
       rememberVault(ref);
       shareSummariesSoon(15_000);
@@ -622,7 +678,124 @@ const api: MiniVaultApi = {
     assignee: patch?.assignee === null ? null : typeof patch?.assignee === 'string' ? patch.assignee : undefined,
     due: patch?.due === null ? null : typeof patch?.due === 'string' ? patch.due : undefined,
   })),
-  board: () => wrap(async () => requireVault().board()),
+  board: () =>
+    wrap(async () => {
+      const v = requireVault();
+      const b = await v.board();
+      // The admin may have switched the vault's storage: follow it on this computer too.
+      await v.followStorage(b.storage).catch((e) => console.warn('following the vault storage failed:', (e as Error).message));
+      return b;
+    }),
+
+  // ----- Google Drive storage (2.0 prototype) -----
+  googleStatus: () =>
+    wrap(async () => {
+      await restoreGoogle().catch(() => undefined);
+      let quota: DriveQuota | undefined;
+      if (googleKeeper.tokens) {
+        const c = driveClient();
+        googleAccount ??= await c.me().catch(() => null);
+        // The quota matters only where uploads go to Drive.
+        if (vault?.storageKind === 'google-drive') quota = await c.quota().catch(() => undefined);
+      }
+      return {
+        configured: googleAuth.configured,
+        clientFolder: clientFileHint(),
+        account: googleKeeper.tokens ? googleAccount ?? { email: '', name: '' } : null,
+        quota,
+        storage: vault?.storageKind ?? null,
+      };
+    }),
+  startGoogleSignIn: () =>
+    wrap(async () => {
+      pendingGoogle?.abort.abort(new Error('restarted'));
+      const code = await googleAuth.requestDeviceCode();
+      pendingGoogle = { code, abort: new AbortController() };
+      await outside('copy code', () => clipboard.writeText(code.userCode));
+      return { userCode: code.userCode, verificationUri: code.verificationUri, expiresIn: code.expiresIn };
+    }),
+  waitGoogleSignIn: () =>
+    wrap(async () => {
+      const p = pendingGoogle;
+      if (!p) throw new VaultError('err.driveNotSignedIn');
+      const got = await googleAuth.pollForToken(p.code, p.abort.signal);
+      pendingGoogle = null;
+      googleKeeper.set(got);
+      saveGoogleSession(got, remember);
+      googleAccount = await driveClient().me().catch(() => ({ email: '', name: '' }));
+      return googleAccount;
+    }),
+  async cancelGoogleSignIn() {
+    pendingGoogle?.abort.abort(new Error('cancelled'));
+    pendingGoogle = null;
+  },
+  async openGoogleSignInPage() {
+    const p = pendingGoogle;
+    if (p) await outside(`open ${p.code.verificationUri}`, () => shell.openExternal(p.code.verificationUri));
+  },
+  async googleSignOut() {
+    forgetGoogle();
+  },
+  switchToDrive: () =>
+    wrap(async () => {
+      const v = requireVault();
+      const ref = requireRef();
+      if (!(await github.team(requireToken(), ref.owner, ref.repo)).isAdmin) throw new VaultError('err.driveAdminOnly');
+      const board = await v.board();
+      if (board.offline) throw new VaultError('err.driveOffline');
+      if (board.storage.kind === 'google-drive') throw new VaultError('err.driveAlready');
+      if (driveCopy.running) throw new VaultError('err.driveBusy');
+      const client = driveClient();
+      driveCopy = { running: true, done: 0, total: 0 };
+      try {
+        const folder = await client.createFolder(`MiniVault – ${ref.owner}/${ref.repo}`);
+        const r = await v.copyToDrive(client, folder.id, (done, total) => (driveCopy = { running: true, done, total }));
+        await v.setStorage({ kind: 'google-drive', folderId: folder.id });
+        await v.followStorage();
+        return { folderId: folder.id, uploaded: r.uploaded, skipped: r.skipped };
+      } finally {
+        driveCopy = { ...driveCopy, running: false };
+      }
+    }),
+  switchToGitHub: () =>
+    wrap(async () => {
+      const v = requireVault();
+      const ref = requireRef();
+      if (!(await github.team(requireToken(), ref.owner, ref.repo)).isAdmin) throw new VaultError('err.driveAdminOnly');
+      const board = await v.board();
+      if (board.offline) throw new VaultError('err.driveOffline');
+      if (board.storage.kind !== 'google-drive') throw new VaultError('err.driveNotUsed');
+      if (driveCopy.running) throw new VaultError('err.driveBusy');
+      await v.followStorage(board.storage); // make sure this computer reads from Drive
+      driveCopy = { running: true, done: 0, total: 0 };
+      try {
+        const r = await v.copyToGitHub();
+        await v.setStorage({ kind: 'github-lfs' });
+        await v.followStorage({ kind: 'github-lfs' });
+        return r;
+      } finally {
+        driveCopy = { ...driveCopy, running: false };
+      }
+    }),
+  async driveProgress() {
+    return driveCopy;
+  },
+  shareDriveFolder: (email) =>
+    wrap(async () => {
+      const v = requireVault();
+      const address = String(email ?? '').trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new VaultError('err.invalidEmail');
+      const s = (await v.board()).storage;
+      if (s.kind !== 'google-drive' || !s.folderId) throw new VaultError('err.driveNotUsed');
+      await driveClient().share(s.folderId, address, 'writer');
+    }),
+  openDriveFolder: () =>
+    wrap(async () => {
+      const s = (await requireVault().board()).storage;
+      if (s.kind !== 'google-drive' || !s.folderId) throw new VaultError('err.driveNotUsed');
+      const url = folderUrl(s.folderId);
+      await outside(`open ${url}`, () => shell.openExternal(url));
+    }),
   requestReview: (p, message, reviewer) =>
     wrap(async () => requireVault().requestReview(String(p), String(message ?? ''), typeof reviewer === 'string' ? reviewer : undefined)),
   decideReview: (id, approve, comment) => wrap(async () => requireVault().decideReview(String(id), approve === true, String(comment ?? ''))),
@@ -739,7 +912,7 @@ function forgetSignIn() {
 
 /** Renews the token shortly before it expires; also called before every request. */
 function ensureFreshToken(): Promise<void> {
-  return keeper.ensureFresh();
+  return Promise.all([keeper.ensureFresh(), googleKeeper.ensureFresh()]).then(() => undefined);
 }
 setInterval(() => void ensureFreshToken(), 5 * 60_000).unref?.();
 
@@ -895,6 +1068,11 @@ app.on('before-quit', (e) => {
   e.preventDefault();
   leaving = true;
   void leavePresence().finally(() => app.quit());
+});
+
+// Without "Remember me" the Google access token file is not left behind.
+app.on('will-quit', () => {
+  if (!remember) deleteGoogleSession(true);
 });
 
 if (!process.argv.includes('--selftest') && singleInstance) {
