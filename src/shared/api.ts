@@ -51,6 +51,23 @@ export interface AppInfo {
 /** What a person shares with the team: nothing, only that they are online, or also what they work on. */
 export type PresenceMode = 'off' | 'online' | 'activity';
 
+/** The status a person picks for themself: online, away, or not shown to the team. */
+export type MyStatusChoice = 'online' | 'away' | 'hidden';
+
+/** How this person shows to the team right now, and whether telling the team worked. */
+export interface MyStatus {
+  /** What is shared (undefined until chosen at the first start). */
+  mode?: PresenceMode;
+  /** Away by their own choice. */
+  manualAway: boolean;
+  /** Away because the computer is locked, asleep or has not been used for a while. */
+  autoAway: boolean;
+  /** When the team was last told (ISO time). */
+  sharedAt?: string;
+  /** Why the last attempt to tell the team failed (cleared when it works again). */
+  error?: ErrorInfo;
+}
+
 /** A link to a file in a vault, opened from outside (minivault://open?vault=owner/repo&file=path). */
 export interface FileLink {
   owner: string;
@@ -131,6 +148,12 @@ export interface MiniVaultApi {
   setWriteProperties(on: boolean): Promise<void>;
   /** The choices made at the first start (or later in Settings). */
   setSharing(choice: { notifications?: boolean; presence?: PresenceMode }): Promise<void>;
+  /** How this person shows to the team right now. */
+  myStatus(): Promise<MyStatus>;
+  /** Online, away or hidden, chosen by the person; the team is told at once. */
+  setMyStatus(choice: MyStatusChoice): Promise<MyStatus>;
+  /** Facts for troubleshooting (versions, storage, recent errors; never tokens), also copied to the clipboard. */
+  diagnostics(): Promise<string>;
   /** Brings the window to the front (e.g. after a click on a notification). */
   focusWindow(): Promise<void>;
   /** A file link that started or woke the app and has not been handled yet. */
@@ -250,6 +273,9 @@ export interface MiniVaultApi {
   /** Stops reporting a missing file of an assembly. */
   ignoreReference(assembly: string, name: string): Promise<Result<void>>;
   unignoreReference(id: string): Promise<Result<void>>;
+  /** Hides an issue of the vault check for everyone, with a reason (`key` from issueKey). */
+  dismissIssue(key: string, reason: string): Promise<Result<void>>;
+  undismissIssue(id: string): Promise<Result<void>>;
   /** Display names of GitHub users (login -> name). */
   names(logins: string[]): Promise<Result<Record<string, string>>>;
   /** Only the author can delete a comment. */
@@ -277,7 +303,7 @@ export interface MiniVaultApi {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'focusWindow', 'takeLink', 'copyLink',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'myStatus', 'setMyStatus', 'diagnostics', 'focusWindow', 'takeLink', 'copyLink',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
@@ -289,6 +315,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings',
   'googleStatus', 'startGoogleSignIn', 'waitGoogleSignIn', 'cancelGoogleSignIn', 'openGoogleSignInPage', 'googleSignOut',
   'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
+  'dismissIssue', 'undismissIssue',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

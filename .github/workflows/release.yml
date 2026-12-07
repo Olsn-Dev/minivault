@@ -84,52 +84,34 @@ jobs:
           $arch = if ("${{ matrix.args }}" -match "arm64") { "arm64" } else { "x64" }
           & $iscc /Q "/DAppVersion=$version" "/DArch=$arch" "/DAppFiles=$PWD\release\${{ matrix.unpacked }}" "/DOutputDir=$PWD\release" build\installer\minivault.iss
           if ($LASTEXITCODE) { throw "ISCC failed: $LASTEXITCODE" }
-      - name: Test the installer (Windows)
+      # The installer test is split in parts, each with its own short timeout, so a hang
+      # stops early and shows which part it was. Helpers: build/installer/ci-test.ps1.
+      - name: "Installer test: install (Windows)"
         if: runner.os == 'Windows'
         shell: pwsh
-        timeout-minutes: 15
+        timeout-minutes: 6
         run: |
-          $setup = Get-ChildItem release\*-setup.exe | Select-Object -First 1
-          $dir = "$env:RUNNER_TEMP\MiniVault-installed"
-          $logs = "$env:RUNNER_TEMP\installer-logs"
-          New-Item -ItemType Directory -Force -Path $logs | Out-Null
-          function Show-Diagnostics {
-            Get-Process | Where-Object { $_.Path -like "$dir*" -or $_.Name -like "*unins*" -or $_.Name -like "*setup*" -or $_.Name -like "*.tmp" } |
-              Format-Table Id, Name, Path -AutoSize | Out-String | Write-Host
-            Get-ChildItem $logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
-          }
-          # Runs a program and waits at most $seconds (Start-Process -Wait has no limit).
-          function Invoke-Bounded([string]$file, [string[]]$arguments, [int]$seconds) {
-            $p = Start-Process -FilePath $file -ArgumentList $arguments -PassThru
-            $null = $p.Handle  # so ExitCode is available after it quits
-            if (-not $p.WaitForExit($seconds * 1000)) {
-              Show-Diagnostics
-              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-              throw "$file did not finish within $seconds seconds"
-            }
-            return $p.ExitCode
-          }
-          # Stops every MiniVault process of the installed copy, including helpers started late.
-          function Stop-MiniVault {
-            for ($i = 0; $i -lt 15; $i++) {
-              $left = Get-Process MiniVault -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$dir*" }
-              if (-not $left) { return }
-              $left | Stop-Process -Force -ErrorAction SilentlyContinue
-              Start-Sleep -Seconds 2
-            }
-            Show-Diagnostics
-            throw "MiniVault processes would not stop"
-          }
-
-          $code = Invoke-Bounded $setup.FullName @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir", "/LOG=$logs\install.log") 300
+          . build/installer/ci-test.ps1
+          $code = Invoke-Bounded $setup.FullName @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir", "/LOG=$logs\install.log") 300 "$logs\install.log"
           if ($code -ne 0) { Show-Diagnostics; throw "Installer failed: $code" }
+          if (-not (Test-Path "$dir\unins000.exe")) { throw "Uninstaller missing" }
+      - name: "Installer test: self-test of the installed app (Windows)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          . build/installer/ci-test.ps1
           $code = Invoke-Bounded "$dir\MiniVault.exe" @("--selftest") 120
           if ($code -ne 0) { throw "Self-test of the installed app failed: $code" }
-          if (-not (Test-Path "$dir\unins000.exe")) { throw "Uninstaller missing" }
-
+      - name: "Installer test: in-app update (Windows)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 7
+        run: |
           # In-app update, end to end: the installed app (window open, helper processes running)
           # starts the installer on itself and quits; the installer must wait for it, install,
           # and start MiniVault again.
+          . build/installer/ci-test.ps1
           $env:MINIVAULT_UPDATE_TEST = "1"
           $env:MINIVAULT_USER_DATA = "$env:RUNNER_TEMP\ud-update-test"
           $updates = "$env:MINIVAULT_USER_DATA\updates"
@@ -140,7 +122,8 @@ jobs:
           if ($code -ne 0) { Show-Diagnostics; throw "MiniVault could not start the installer (exit code $code)" }
           $deadline = (Get-Date).AddSeconds(240)
           do {
-            Start-Sleep -Seconds 2
+            Start-Sleep -Seconds 5
+            Write-NewLines $log
             $relaunched = Get-Process MiniVault -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\MiniVault.exe" }
           } until ($relaunched -or (Get-Date) -gt $deadline)
           if (Test-Path $log) { Copy-Item $log "$logs\update.log" }
@@ -149,10 +132,20 @@ jobs:
           Write-Host "Update test passed: installed, and MiniVault started again."
           Start-Sleep -Seconds 5
           Stop-MiniVault
-          Remove-Item Env:MINIVAULT_UPDATE_TEST, Env:MINIVAULT_USER_DATA
-
-          $code = Invoke-Bounded "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$logs\uninstall.log") 180
+      - name: "Installer test: uninstall (Windows)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          . build/installer/ci-test.ps1
+          Stop-MiniVault
+          $code = Invoke-Bounded "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$logs\uninstall.log") 180 "$logs\uninstall.log"
           if ($code -ne 0) { Show-Diagnostics; throw "Uninstaller failed: $code" }
+      - name: "Installer test: logs (Windows)"
+        if: runner.os == 'Windows' && failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP\installer-logs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName }
       - uses: actions/upload-artifact@v7
         with:
           name: minivault-${{ runner.os }}-${{ runner.arch }}

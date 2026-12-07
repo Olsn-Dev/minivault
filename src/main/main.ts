@@ -1,13 +1,15 @@
 // Electron main process: owns the GitHub session and the open vault, and answers the UI over IPC.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, shell } from 'electron';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, GitError } from '../core/git.ts';
 import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode, type TokenSet } from '../core/github.ts';
 import { Vault, VaultError, type CheckinResult } from '../core/vault.ts';
 import { isLang, t, type MessageKey } from '../i18n/index.ts';
-import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState, type FileLink } from '../shared/api.ts';
+import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState, type FileLink, type MyStatus } from '../shared/api.ts';
 import { makeLink, parseLink } from '../shared/link.ts';
+import { redact } from '../core/redact.ts';
 import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadSession, saveSession } from './token-store.ts';
@@ -263,8 +265,20 @@ async function wrap<T>(fn: () => Promise<T>): Promise<Result<T>> {
     return { ok: true, value: await fn() };
   } catch (e) {
     console.error(e);
-    return { ok: false, error: toErrorInfo(e) };
+    const error = toErrorInfo(e);
+    rememberError(error);
+    return { ok: false, error };
   }
+}
+
+// ---------- Recent errors, for "Copy diagnostics" ----------
+
+const recentErrors: { at: string; text: string }[] = [];
+
+function rememberError(e: ErrorInfo | string) {
+  const text = typeof e === 'string' ? e : [e.key, ...Object.entries(e.params ?? {}).map(([k, v]) => `${k}=${String(v)}`)].join(' ');
+  recentErrors.unshift({ at: new Date().toISOString(), text: redact(text).slice(0, 500) });
+  recentErrors.length = Math.min(recentErrors.length, 20);
 }
 
 function checkinView(r: CheckinResult): CheckinView {
@@ -293,6 +307,29 @@ const api: MiniVaultApi = {
     settings = next;
     saveSettings(settings);
     if (presenceChanged) void sharePresence();
+  },
+  async myStatus() {
+    return myStatus();
+  },
+  async setMyStatus(choice) {
+    const next = { ...settings };
+    if (choice === 'hidden') {
+      if (next.presence && next.presence !== 'off') next.presenceBefore = next.presence;
+      next.presence = 'off';
+      next.away = false;
+    } else if (choice === 'online' || choice === 'away') {
+      if (!next.presence || next.presence === 'off') next.presence = next.presenceBefore ?? 'online';
+      next.away = choice === 'away';
+    }
+    settings = next;
+    saveSettings(settings);
+    await sharePresence();
+    return myStatus();
+  },
+  async diagnostics() {
+    const text = await diagnosticsText();
+    await outside('copy diagnostics', () => clipboard.writeText(text));
+    return text;
   },
   async focusWindow() {
     const win = BrowserWindow.getAllWindows()[0];
@@ -816,6 +853,8 @@ const api: MiniVaultApi = {
   removeLink: (id) => wrap(() => requireVault().removeLink(String(id))),
   ignoreReference: (assembly, name) => wrap(() => requireVault().ignoreReference(String(assembly), String(name))),
   unignoreReference: (id) => wrap(() => requireVault().unignoreReference(String(id))),
+  dismissIssue: (key, reason) => wrap(() => requireVault().dismissIssue(String(key), String(reason))),
+  undismissIssue: (id) => wrap(() => requireVault().undismissIssue(String(id))),
   names: (logins) =>
     wrap(async () => {
       const list = (Array.isArray(logins) ? logins : []).map(String).filter((l) => /^[A-Za-z0-9-]{1,39}$/.test(l)).slice(0, 100);
@@ -929,8 +968,21 @@ for (const name of API_METHODS) {
 // ---------- Presence: who in the team is online ----------
 
 const PRESENCE_EVERY = 2 * 60_000;
+/** Without keyboard or mouse for this long, a person shows as away. */
+const IDLE_AWAY_SECONDS = 10 * 60;
 let presenceTimer: NodeJS.Timeout | null = null;
+let idleTimer: NodeJS.Timeout | null = null;
 let presenceShared = false;
+let presenceSharedAt: string | undefined;
+let presenceError: ErrorInfo | undefined;
+/** The screen is locked or the computer is going to sleep. */
+let lockedOrAsleep = false;
+/** Away without having chosen it: locked, asleep, or not used for a while. */
+let autoAway = false;
+
+function myStatus(): MyStatus {
+  return { mode: settings.presence, manualAway: settings.away === true, autoAway, sharedAt: presenceSharedAt, error: presenceError };
+}
 
 /** Tells the team this person is online (and maybe what they work on), as they chose. */
 async function sharePresence(): Promise<void> {
@@ -942,21 +994,54 @@ async function sharePresence(): Promise<void> {
       // Turned off: say once that they are gone, then nothing more.
       if (presenceShared) await v.setPresence({ online: false });
       presenceShared = false;
+      presenceError = undefined;
       return;
     }
     const name = user?.name || undefined;
-    await v.setPresence(mode === 'activity' ? { online: true, name, file: lastOpened, checkedOut: myCheckouts } : { online: true, name });
+    const away = settings.away === true || autoAway ? { away: true } : {};
+    await v.setPresence(mode === 'activity' ? { online: true, name, file: lastOpened, checkedOut: myCheckouts, ...away } : { online: true, name, ...away });
     presenceShared = true;
+    presenceSharedAt = new Date().toISOString();
+    presenceError = undefined;
   } catch (e) {
     console.warn('sharing presence failed:', (e as Error).message);
+    presenceError = toErrorInfo(e);
+    rememberError(presenceError);
   }
+}
+
+/** Away when the computer is locked, asleep or not used for a while; tells the team when that changes. */
+function checkAway() {
+  let idle = false;
+  try {
+    idle = powerMonitor.getSystemIdleTime() >= IDLE_AWAY_SECONDS;
+  } catch {
+    // Not available on this system: only locking and sleep count.
+  }
+  const next = lockedOrAsleep || idle;
+  if (next === autoAway) return;
+  autoAway = next;
+  void sharePresence();
 }
 
 function startPresence() {
   if (presenceTimer) clearInterval(presenceTimer);
+  if (idleTimer) clearInterval(idleTimer);
   presenceTimer = setInterval(() => void sharePresence(), PRESENCE_EVERY);
+  idleTimer = setInterval(checkAway, 30_000);
   setTimeout(() => void sharePresence(), 3_000);
 }
+
+app.whenReady().then(() => {
+  const away = (on: boolean) => () => {
+    lockedOrAsleep = on;
+    checkAway();
+  };
+  powerMonitor.on('lock-screen', away(true));
+  powerMonitor.on('suspend', away(true));
+  powerMonitor.on('unlock-screen', away(false));
+  powerMonitor.on('resume', away(false));
+});
 
 /** When MiniVault closes or the vault is left: say so, but never wait more than a few seconds. */
 async function leavePresence(): Promise<void> {
@@ -964,6 +1049,34 @@ async function leavePresence(): Promise<void> {
   if (!v || !presenceShared) return;
   presenceShared = false;
   await Promise.race([v.setPresence({ online: false }).catch(() => undefined), new Promise((r) => setTimeout(r, 3_000))]);
+}
+
+// ---------- Diagnostics ----------
+
+async function diagnosticsText(): Promise<string> {
+  const yes = (b: boolean) => (b ? 'yes' : 'no');
+  const lines = [
+    `MiniVault ${app.getVersion()}`,
+    `System: ${process.platform} ${process.arch}, ${os.release()} (Electron ${process.versions.electron}, Chrome ${process.versions.chrome})`,
+    `Language: ${settings.language}, theme: ${settings.theme}`,
+    `Signed in to GitHub: ${yes(Boolean(keeper.tokens))}`,
+  ];
+  if (vault && vaultRef) {
+    let viewOnly = false;
+    try {
+      viewOnly = await vault.isViewOnly();
+    } catch {
+      // unknown
+    }
+    lines.push(`Vault: ${vaultRef.owner}/${vaultRef.repo}, storage: ${vault.storageKind === 'google-drive' ? 'Google Drive (beta)' : 'GitHub LFS'}, view only: ${yes(viewOnly)}`);
+    lines.push(`Files checked out by me: ${myCheckouts}`);
+  } else lines.push('Vault: none open');
+  lines.push(`Signed in to Google: ${yes(Boolean(googleKeeper.tokens))}`);
+  lines.push(`Notifications: ${settings.notifications === undefined ? 'not chosen' : settings.notifications ? 'on' : 'off'}`);
+  lines.push(`Presence: ${settings.presence ?? 'not chosen'}${settings.away ? ', away (by choice)' : autoAway ? ', away (idle)' : ''}, last shared: ${presenceSharedAt ?? 'never'}`);
+  lines.push('', recentErrors.length ? 'Recent errors (newest first):' : 'No errors since MiniVault started.');
+  for (const e of recentErrors) lines.push(`  ${e.at}  ${e.text}`);
+  return redact(lines.join('\n'));
 }
 
 // ---------- Links to files (minivault://open?vault=owner/repo&file=path) ----------

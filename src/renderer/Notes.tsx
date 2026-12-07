@@ -1,7 +1,9 @@
 // Comments and to-dos on files: the list in the file panel, and the To-do tab.
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FileEntry } from '../core/vault.ts';
 import type { CommentImage, Note } from '../core/notes.ts';
+import { isFileTarget } from '../shared/targets.ts';
+import { mentions } from '../core/workflow.ts';
 import { MAX_IMAGE_BASE64, MAX_IMAGES } from '../core/limits.ts';
 import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
@@ -22,6 +24,94 @@ export interface NoteActions {
   onDone(id: string, done: boolean): void;
   onUpdate(id: string, patch: { assignee?: string | null; due?: string | null }): void;
   onDelete(id: string): void;
+}
+
+// ----- Unread comments -----
+
+interface ReadMarks {
+  /** Comments from before this time count as read (when this computer started keeping track). */
+  since: string;
+  /** Comment target -> when its comments were last seen on this computer. */
+  at: Record<string, string>;
+}
+
+export interface Unread {
+  /** Comment target -> how many comments by others are new since it was last looked at. */
+  counts: Map<string, number>;
+  total: number;
+  count(target: string): number;
+  /** Whether this comment is new to me. */
+  isUnread(note: Note): boolean;
+  markRead(target: string): void;
+  markAllRead(): void;
+}
+
+/**
+ * Which comments by others are new on this computer. Kept per vault in local storage. The first
+ * time, everything that is already there counts as read.
+ */
+export function useUnread(vaultKey: string, notes: Note[] | null, me: string): Unread {
+  const key = `minivault.readAt.${vaultKey}`;
+  const [marks, setMarks] = useState<ReadMarks>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? '') as ReadMarks;
+      if (v && typeof v.since === 'string' && v.at && typeof v.at === 'object') return v;
+    } catch {
+      // first time
+    }
+    const fresh = { since: new Date().toISOString(), at: {} };
+    localStorage.setItem(key, JSON.stringify(fresh));
+    return fresh;
+  });
+  const save = useCallback((next: ReadMarks) => {
+    localStorage.setItem(key, JSON.stringify(next));
+    setMarks(next);
+  }, [key]);
+  const isUnread = useCallback((n: Note) => {
+    if (n.author === me) return false;
+    const seen = marks.at[n.path] && marks.at[n.path]! > marks.since ? marks.at[n.path]! : marks.since;
+    return n.createdAt > seen;
+  }, [marks, me]);
+  const counts = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const n of notes ?? []) if (isUnread(n)) out.set(n.path, (out.get(n.path) ?? 0) + 1);
+    return out;
+  }, [notes, isUnread]);
+  let total = 0;
+  for (const c of counts.values()) total += c;
+  return {
+    counts,
+    total,
+    count: (target) => counts.get(target) ?? 0,
+    isUnread,
+    markRead: (target) => {
+      if (!counts.get(target)) return;
+      // The newest comment's own time, so a comment written meanwhile (clocks differ) still shows.
+      const newest = (notes ?? []).filter((n) => n.path === target).reduce((m, n) => (n.createdAt > m ? n.createdAt : m), '');
+      save({ ...marks, at: { ...marks.at, [target]: newest || new Date().toISOString() } });
+    },
+    markAllRead: () => {
+      const newest = (notes ?? []).reduce((m, n) => (n.createdAt > m ? n.createdAt : m), new Date().toISOString());
+      save({ since: newest, at: {} });
+    },
+  };
+}
+
+/** A small blue dot for "new comments". */
+export function UnreadDot({ count }: { count: number }) {
+  const { t } = useI18n();
+  if (!count) return null;
+  return <span className="unread-dot" title={t('unread.count', { count })} aria-label={t('unread.count', { count })} />;
+}
+
+/** What a comment is about, in words: a file name, a change order or an issue of the vault check. */
+export interface TargetLabel {
+  /** Short, for notifications ("bracket.sldprt", "ECO-3: New bracket"). */
+  label(target: string): string;
+  /** Opens the target: the file's comments, the change order or the check issue. */
+  open(target: string): void;
+  /** False when the file, change order or issue is gone. */
+  exists(target: string): boolean;
 }
 
 export function useWhen() {
@@ -255,13 +345,14 @@ type Show = 'open' | 'done' | 'all';
 type Whose = 'all' | 'forMe' | 'byMe';
 
 /** The To-do tab: every to-do in the vault, grouped by file. `top` is shown above (reviews waiting). */
-export function TodoTab({ notes, offline, byPath, filter, actions, onFile, top }: {
+export function TodoTab({ notes, offline, byPath, filter, actions, targets, top }: {
   notes: Note[] | null;
   offline: boolean;
   byPath: Map<string, FileEntry>;
   filter: string;
   actions: NoteActions;
-  onFile(path: string): void;
+  /** Names and opens what each to-do is about (a file, a change order or a check issue). */
+  targets: TargetLabel;
   top?: ReactNode;
 }) {
   const { t } = useI18n();
@@ -276,7 +367,7 @@ export function TodoTab({ notes, offline, byPath, filter, actions, onFile, top }
   const list = todos
     .filter((n) => (show === 'all' ? true : show === 'open' ? !n.done : n.done))
     .filter((n) => whose === 'all' || (whose === 'forMe' ? n.assignee === actions.me : n.author === actions.me))
-    .filter((n) => !q || n.path.toLowerCase().includes(q) || n.text.toLowerCase().includes(q));
+    .filter((n) => !q || n.path.toLowerCase().includes(q) || targets.label(n.path).toLowerCase().includes(q) || n.text.toLowerCase().includes(q));
   const groups = new Map<string, Note[]>();
   for (const n of list) groups.set(n.path, [...(groups.get(n.path) ?? []), n]);
   // Files with the earliest due date first, then by name.
@@ -307,14 +398,79 @@ export function TodoTab({ notes, offline, byPath, filter, actions, onFile, top }
       {paths.map((p) => (
         <div key={p} className="todo-group">
           <div className="todo-file">
-            {byPath.has(p)
-              ? <button className="link" onClick={() => onFile(p)}>{basename(p)}</button>
-              : <span>{basename(p)} <span className="muted small">({t('todo.fileGone')})</span></span>}
-            {dirname(p) && <span className="muted small"> / {dirname(p)}</span>}
+            {isFileTarget(p) ? <>
+              {byPath.has(p)
+                ? <button className="link" onClick={() => targets.open(p)}>{basename(p)}</button>
+                : <span>{basename(p)} <span className="muted small">({t('todo.fileGone')})</span></span>}
+              {dirname(p) && <span className="muted small"> / {dirname(p)}</span>}
+            </> : targets.exists(p)
+              ? <button className="link" onClick={() => targets.open(p)}>{targets.label(p)}</button>
+              : <span>{targets.label(p)}</span>}
           </div>
           {groups.get(p)!.map((n) => <NoteItem key={n.id} note={n} actions={actions} />)}
         </div>
       ))}
+    </div>
+  );
+}
+
+// ----- All comments in one place -----
+
+type CommentsShow = 'unread' | 'mentions' | 'all';
+const MAX_SHOWN = 300;
+
+/** Every comment in the vault (files, change orders, check issues), newest first. */
+export function CommentsTab({ notes, offline, filter, actions, targets, unread }: {
+  notes: Note[] | null;
+  offline: boolean;
+  filter: string;
+  actions: NoteActions;
+  targets: TargetLabel;
+  unread: Unread;
+}) {
+  const { t } = useI18n();
+  // Start on the unread ones when there are any.
+  const [show, setShow] = useState<CommentsShow>(() => (unread.total > 0 ? 'unread' : 'all'));
+  if (!notes) return <div className="empty"><span className="spinner" /></div>;
+
+  const meLower = actions.me.toLowerCase();
+  const mentionsMe = (n: Note) => n.author !== actions.me && (mentions(n.text).includes(meLower) || n.assignee === actions.me);
+  const q = filter.trim().toLowerCase();
+  const all = [...notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const list = all
+    .filter((n) => (show === 'all' ? true : show === 'unread' ? unread.isUnread(n) : mentionsMe(n)))
+    .filter((n) => !q || n.text.toLowerCase().includes(q) || targets.label(n.path).toLowerCase().includes(q)
+      || n.path.toLowerCase().includes(q) || actions.name(n.author).toLowerCase().includes(q));
+  const counts = { unread: unread.total, mentions: all.filter(mentionsMe).length, all: all.length };
+
+  return (
+    <div className="comments-tab">
+      <StickyBar>
+        <div className="seg" role="radiogroup">
+          {(['unread', 'mentions', 'all'] as const).map((k) => (
+            <button key={k} role="radio" aria-checked={show === k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>
+              {t(`commentsTab.${k}`)}{counts[k] ? ` (${counts[k]})` : ''}
+            </button>
+          ))}
+        </div>
+        <span className="spacer" />
+        {unread.total > 0 && <button className="link small" onClick={unread.markAllRead}>{t('unread.markAll')}</button>}
+      </StickyBar>
+      {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
+      {list.length === 0 && <div className="empty">{t(all.length === 0 ? 'commentsTab.emptyAll' : show === 'unread' ? 'commentsTab.emptyUnread' : 'commentsTab.empty')}</div>}
+      {list.slice(0, MAX_SHOWN).map((n) => (
+        <div key={n.id} className={unread.isUnread(n) ? 'comment-row new' : 'comment-row'}>
+          <div className="todo-file">
+            {targets.exists(n.path)
+              ? <button className="link" onClick={() => { targets.open(n.path); unread.markRead(n.path); }}>{targets.label(n.path)}</button>
+              : <span>{targets.label(n.path)}{isFileTarget(n.path) && <span className="muted small"> ({t('todo.fileGone')})</span>}</span>}
+            {isFileTarget(n.path) && dirname(n.path) && <span className="muted small"> / {dirname(n.path)}</span>}
+            <UnreadDot count={unread.isUnread(n) ? 1 : 0} />
+          </div>
+          <NoteItem note={n} actions={actions} />
+        </div>
+      ))}
+      {list.length > MAX_SHOWN && <div className="muted small notes-pad">{t('commentsTab.more', { count: list.length - MAX_SHOWN })}</div>}
     </div>
   );
 }

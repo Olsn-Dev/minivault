@@ -17,6 +17,7 @@
 //                       (StorageSetting, see drive.ts). The admin's choice, followed by everyone.
 //   links/<id>.json     a file added to an assembly in MiniVault only (StructureLink)
 //   ignores/<id>.json   a missing reference of an assembly the team chose to ignore (IgnoredReference)
+//   dismissed/<id>.json an issue of the vault check the team chose to hide, with why (DismissedIssue)
 //   requests/<id>.json  someone asks the person who has a file checked out for it (FileRequest)
 //   images/<id>.json    a picture pasted into a comment (CommentImage), read only when shown
 //   summaries/<blob>.json  what a SolidWorks file version holds (FileSummary), keyed by its Git
@@ -34,6 +35,7 @@ import type { SwKind } from './structure.ts';
 import { isStorageSetting, type StorageSetting } from './drive.ts';
 
 export { latestReview, mentions, reviewState } from './workflow.ts';
+export { changeTarget, checkTarget, isFileTarget } from '../shared/targets.ts';
 
 export const NOTES_BRANCH = 'minivault-notes';
 const PRESENCE_REFS = 'refs/minivault/presence/';
@@ -45,7 +47,10 @@ export const DEFAULT_STORAGE: StorageSetting = { kind: 'github-lfs' };
 
 export interface Note {
   id: string;
-  /** Vault path of the file the comment is about. */
+  /**
+   * What the comment is about: the vault path of a file, or a change order or check issue
+   * (see src/shared/targets.ts).
+   */
   path: string;
   author: string;
   createdAt: string;
@@ -92,6 +97,8 @@ export interface Presence {
   at: string;
   /** False when MiniVault was closed. */
   online: boolean;
+  /** Online, but away from the computer (set by hand, or after a while without use). */
+  away?: boolean;
   /** The file last opened through MiniVault (only when they share what they work on). */
   file?: string;
   /** How many files they have checked out (only when they share what they work on). */
@@ -139,6 +146,16 @@ export interface IgnoredReference {
   createdAt: string;
 }
 
+/** An issue of the vault check that the team hid, and why. */
+export interface DismissedIssue {
+  id: string;
+  /** The issue's key, see issueKey in the renderer (kind and file, e.g. "duplicate:parts/a.sldprt"). */
+  key: string;
+  reason: string;
+  author: string;
+  createdAt: string;
+}
+
 export interface BoardSettings {
   /** Files must be approved by someone else before a revision can be released. */
   requireReview: boolean;
@@ -150,6 +167,7 @@ export interface Board {
   changes: Change[];
   links: StructureLink[];
   ignores: IgnoredReference[];
+  dismissed: DismissedIssue[];
   requests: FileRequest[];
   settings: BoardSettings;
   /** Where file contents live. A vault without storage.json uses GitHub LFS, as before 2.0. */
@@ -219,6 +237,12 @@ export function isIgnore(v: unknown): v is IgnoredReference {
     typeof g.author === 'string' && typeof g.createdAt === 'string';
 }
 
+export function isDismissed(v: unknown): v is DismissedIssue {
+  const d = v as DismissedIssue;
+  return !!d && typeof d.id === 'string' && ID.test(d.id) && typeof d.key === 'string' && typeof d.reason === 'string' &&
+    typeof d.author === 'string' && typeof d.createdAt === 'string';
+}
+
 export function isRequest(v: unknown): v is FileRequest {
   const r = v as FileRequest;
   return !!r && typeof r.id === 'string' && ID.test(r.id) && typeof r.path === 'string' && typeof r.from === 'string' &&
@@ -228,7 +252,7 @@ export function isRequest(v: unknown): v is FileRequest {
 export function isPresence(v: unknown): v is Presence {
   const p = v as Presence;
   return !!p && typeof p.login === 'string' && typeof p.at === 'string' && typeof p.online === 'boolean' &&
-    (p.file === undefined || typeof p.file === 'string') && (p.checkedOut === undefined || typeof p.checkedOut === 'number') && (p.name === undefined || typeof p.name === 'string');
+    (p.file === undefined || typeof p.file === 'string') && (p.away === undefined || typeof p.away === 'boolean') && (p.checkedOut === undefined || typeof p.checkedOut === 'number') && (p.name === undefined || typeof p.name === 'string');
 }
 
 export function isChange(v: unknown): v is Change {
@@ -289,10 +313,10 @@ export class Notes {
   }
 
   private async read(commit: string | null): Promise<Omit<Board, 'offline'>> {
-    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], requests: [], settings: { ...DEFAULT_BOARD_SETTINGS }, storage: { ...DEFAULT_STORAGE } };
+    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], dismissed: [], requests: [], settings: { ...DEFAULT_BOARD_SETTINGS }, storage: { ...DEFAULT_STORAGE } };
     if (!commit) return board;
     const ls = await this.run(['ls-tree', '-r', '--name-only', commit]);
-    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || f === STORAGE_FILE || /^(notes|reviews|changes|links|ignores|requests)\/[^/]+\.json$/.test(f));
+    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || f === STORAGE_FILE || /^(notes|reviews|changes|links|ignores|dismissed|requests)\/[^/]+\.json$/.test(f));
     if (files.length === 0) return board;
     const out = await this.run(['cat-file', '--batch'], { input: files.map((f) => `${commit}:${f}`).join('\n') + '\n' });
     const texts = parseBatch(out.stdout);
@@ -314,6 +338,7 @@ export class Notes {
       else if (f.startsWith('links/') && isLink(v)) board.links.push(v);
       else if (f.startsWith('ignores/') && isIgnore(v)) board.ignores.push(v);
       else if (f.startsWith('requests/') && isRequest(v)) board.requests.push(v);
+      else if (f.startsWith('dismissed/') && isDismissed(v)) board.dismissed.push(v);
     });
     board.notes.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     board.reviews.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
@@ -602,6 +627,25 @@ export class Notes {
 
   unignoreReference(id: string): Promise<void> {
     return this.write('Report a missing file again', (b) => ({ put: [], remove: b.ignores.some((g) => g.id === id) ? [`ignores/${id}.json`] : [] }));
+  }
+
+  // ----- Vault check: hidden issues -----
+
+  /** Hides an issue of the vault check for everyone, with a reason. Replaces an earlier one for the same issue. */
+  dismissIssue(key: string, reason: string): Promise<DismissedIssue> {
+    const k = key.trim();
+    const why = reason.trim();
+    if (!k || !why) return Promise.reject(new NotesError('empty'));
+    const item: DismissedIssue = { id: newId(), key: k.slice(0, 1000), reason: why.slice(0, 1000), author: this.me, createdAt: new Date().toISOString() };
+    return this.write('Hide an issue of the vault check', (b) => ({
+      put: [{ file: `dismissed/${item.id}.json`, data: item }],
+      remove: b.dismissed.filter((d) => d.key === item.key).map((d) => `dismissed/${d.id}.json`),
+    })).then(() => item);
+  }
+
+  /** Shows a hidden issue again. Anyone with the vault may do this. */
+  undismissIssue(id: string): Promise<void> {
+    return this.write('Show an issue of the vault check again', (b) => ({ put: [], remove: b.dismissed.some((d) => d.id === id) ? [`dismissed/${id}.json`] : [] }));
   }
 
   // ----- File summaries -----

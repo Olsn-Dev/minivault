@@ -970,4 +970,26 @@ test('pictures in comments, asking for a checked-out file, and who is online', a
   const seen = await b.presence();
   assert.deepEqual(seen.map((p) => [p.login, p.online]).sort(), [['anna', false], ['bertil', true]]);
   assert.equal(seen.find((p) => p.login === 'anna')!.file, undefined);
+  // Away: still online, shown as away.
+  await anna.setPresence({ online: true, away: true });
+  const away = (await b.presence()).find((p) => p.login === 'anna')!;
+  assert.equal(away.online, true);
+  assert.equal(away.away, true);
+});
+
+test('issues of the vault check can be hidden for everyone with a reason, and shown again', async () => {
+  const b = await freshBertil();
+  const KEY = 'duplicate:bracket.sldprt';
+  await rejectsWith(anna.dismissIssue(KEY, '   '), 'err.noteEmpty');
+  await anna.dismissIssue(KEY, '  Same name on purpose  ');
+  let hidden = (await b.board()).dismissed;
+  assert.equal(hidden.length, 1);
+  assert.deepEqual([hidden[0].key, hidden[0].reason, hidden[0].author], [KEY, 'Same name on purpose', 'anna']);
+  // Hiding the same issue again replaces the reason.
+  await b.dismissIssue(KEY, 'Mirrored copy');
+  hidden = (await anna.board()).dismissed;
+  assert.deepEqual(hidden.map((d) => [d.reason, d.author]), [['Mirrored copy', 'bertil']]);
+  // Anyone may show it again.
+  await anna.undismissIssue(hidden[0].id);
+  assert.equal((await b.board()).dismissed.length, 0);
 });

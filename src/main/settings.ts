@@ -19,6 +19,10 @@ export interface Settings {
   notifications?: boolean;
   /** What to share with the team (undefined: not chosen yet). */
   presence?: PresenceMode;
+  /** Shown as away until changed back, whether the computer is in use or not. */
+  away?: boolean;
+  /** What was shared before the person hid themself, given back when they show themself again. */
+  presenceBefore?: PresenceMode;
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -38,9 +42,13 @@ export function loadSettings(): Settings {
     tutorialSeen: stored.tutorialSeen === true,
     writeProperties: stored.writeProperties === true,
     notifications: typeof stored.notifications === 'boolean' ? stored.notifications : undefined,
-    presence: stored.presence === 'off' || stored.presence === 'online' || stored.presence === 'activity' ? stored.presence : undefined,
+    presence: isPresenceMode(stored.presence) ? stored.presence : undefined,
+    away: stored.away === true,
+    presenceBefore: isPresenceMode(stored.presenceBefore) ? stored.presenceBefore : undefined,
   };
 }
+
+const isPresenceMode = (v: unknown): v is PresenceMode => v === 'off' || v === 'online' || v === 'activity';
 
 export function saveSettings(settings: Settings): void {
   fs.mkdirSync(path.dirname(file()), { recursive: true });

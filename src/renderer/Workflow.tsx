@@ -2,15 +2,16 @@
 // the settings dialog.
 import { useEffect, useState } from 'react';
 import type { FileEntry, HistoryEntry } from '../core/vault.ts';
-import type { BoardSettings, Change, ChangeStatus } from '../core/notes.ts';
+import type { BoardSettings, Change, ChangeStatus, Note } from '../core/notes.ts';
+import { changeTarget } from '../shared/targets.ts';
 import { reviewState, type Review } from '../core/workflow.ts';
 import { description, partNumber, versionLabel } from '../core/labels.ts';
 import type { ErrorInfo, PresenceMode, VersionView } from '../shared/api.ts';
 import { mv } from './api.ts';
-import { DriveStorageSection } from './DriveStorage.tsx';
+import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
-import { PersonSelect, WithMentions, useWhen, type Person } from './Notes.tsx';
+import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
 
 // ----- Review -----
 
@@ -182,7 +183,7 @@ export interface ChangeActions {
 export const ecoName = (c: Change) => `ECO-${c.number}`;
 
 /** The Changes tab: change orders, open ones first. */
-export function ChangesTab({ changes, byPath, selected, reviews, offline, filter, name, actions }: {
+export function ChangesTab({ changes, byPath, selected, reviews, offline, filter, name, actions, notes, noteActions, unread, focus }: {
   changes: Change[] | null;
   byPath: Map<string, FileEntry>;
   selected: string[];
@@ -191,12 +192,38 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
   filter: string;
   name(login: string): string;
   actions: ChangeActions;
+  /** Comments on change orders (target changeTarget(id)). */
+  notes: Note[] | null;
+  noteActions: NoteActions;
+  unread: Unread;
+  /** A change order to show with its comments open (e.g. after a click on a notification); a new object each time. */
+  focus?: { id: string } | null;
 }) {
   const { t } = useI18n();
   const when = useWhen();
   const [show, setShow] = useState<'open' | 'closed'>('open');
   const [editing, setEditing] = useState<Change | 'new' | null>(null);
+  const [talking, setTalking] = useState<Set<string>>(new Set());
+  // Open comments count as read, also when new ones arrive while they are open.
+  useEffect(() => {
+    for (const id of talking) unread.markRead(changeTarget(id));
+  }, [talking, notes]);
+  useEffect(() => {
+    if (!focus || !changes) return;
+    const c = changes.find((x) => x.id === focus.id);
+    if (!c) return;
+    setShow(c.status === 'open' ? 'open' : 'closed');
+    setTalking((s) => new Set([...s, c.id]));
+    requestAnimationFrame(() => document.querySelector(`[data-change="${c.id}"]`)?.scrollIntoView({ block: 'nearest' }));
+  }, [focus, Boolean(changes)]);
   if (!changes) return <div className="empty"><span className="spinner" /></div>;
+  const commentCount = (id: string) => (notes ?? []).filter((n) => n.path === changeTarget(id)).length;
+  const toggleTalk = (id: string) => setTalking((s) => {
+    const next = new Set(s);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
   const q = filter.trim().toLowerCase();
   const list = changes
     .filter((c) => (show === 'open' ? c.status === 'open' : c.status !== 'open'))
@@ -226,7 +253,7 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
         });
         const addable = selected.filter((p) => !c.files.includes(p) && byPath.get(p));
         return (
-          <div key={c.id} className={`eco ${c.status}`}>
+          <div key={c.id} className={`eco ${c.status}`} data-change={c.id}>
             <div className="row eco-head">
               <b>{ecoName(c)}</b>
               <span className="eco-title">{c.title}</span>
@@ -258,6 +285,10 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
               })}
             </ul>
             <div className="row wrap">
+              <button className={talking.has(c.id) ? 'toggle on' : ''} aria-expanded={talking.has(c.id)} onClick={() => toggleTalk(c.id)}>
+                {t('comments.button', { count: commentCount(c.id) })}
+                <UnreadDot count={unread.count(changeTarget(c.id))} />
+              </button>
               {c.files.length > 0 && <button onClick={() => actions.onShowFiles(c.files.filter((p) => byPath.has(p)))}>{t('eco.showFiles')}</button>}
               {c.status === 'open' && <>
                 <button disabled={!addable.length || offline} title={addable.length ? '' : t('eco.addHint')}
@@ -270,6 +301,11 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
               </>}
               {c.status !== 'open' && <button className="link small" disabled={offline} onClick={() => actions.onUpdate(c.id, { status: 'open' })}>{t('eco.reopen')}</button>}
             </div>
+            {talking.has(c.id) && (
+              <div className="inline-notes">
+                <NoteList path={changeTarget(c.id)} notes={notes} offline={offline} actions={noteActions} />
+              </div>
+            )}
           </div>
         );
       })}
@@ -453,11 +489,15 @@ export function CompareDialog({ path, a, b, onClose }: { path: string; a: Histor
 
 // ----- Settings -----
 
-export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, onSharing, onClose, onBoard, onViewOnly }: {
+export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, onSharing, onClose, onBoard, onViewOnly, vaultKey, storageKnown, onToast }: {
   board: BoardSettings | null;
-  /** Notifications and what is shared with the team, chosen at the first start. */
+  /** Notifications and what is shared with the team, chosen at the first start and changed here. */
   sharing: { notifications?: boolean; presence?: PresenceMode } | null;
-  onSharing(): void;
+  onSharing(choice: { notifications?: boolean; presence?: PresenceMode }): Promise<void>;
+  /** The open vault (for the File storage section's last known answers) and what is known already. */
+  vaultKey: string;
+  storageKnown: StorageKnown;
+  onToast(text: string): void;
   offline: boolean;
   isWindows: boolean;
   viewOnly: boolean;
@@ -486,7 +526,7 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
         <p className="muted small">{t('settings.requireReviewHint')}</p>
       </div>
       <hr />
-      <DriveStorageSection offline={offline} />
+      <DriveStorageSection offline={offline} vaultKey={vaultKey} known={storageKnown} />
       <hr />
       <div className="stack" style={{ gap: 6 }}>
         <b>{t('settings.thisComputer')}</b>
@@ -499,15 +539,18 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           {t('settings.viewOnly')}
         </label>
         <p className="muted small">{t(viewOnly ? 'settings.viewOnlyOffHint' : 'settings.viewOnlyHint')}</p>
-        <div className="row">
-          <span className="grow small">
-            {t('settings.sharingNow', {
-              notify: t(sharing?.notifications ? 'sharing.notifyYes' : 'sharing.notifyNo'),
-              presence: t(`sharing.presence.${sharing?.presence ?? 'off'}`),
-            })}
-          </span>
-          <button onClick={onSharing}>{t('settings.sharingChange')}</button>
-        </div>
+        <label className="row">
+          <input type="checkbox" checked={Boolean(sharing?.notifications)} onChange={(e) => void onSharing({ notifications: e.target.checked })} />
+          {t('settings.notifications')}
+        </label>
+        <p className="muted small">{t('sharing.notifyText')}</p>
+        <label className="row">
+          <span>{t('settings.presence')}</span>
+          <select value={sharing?.presence ?? 'off'} onChange={(e) => void onSharing({ presence: e.target.value as PresenceMode })}>
+            {(['off', 'online', 'activity'] as const).map((m) => <option key={m} value={m}>{t(`sharing.presence.${m}`)}</option>)}
+          </select>
+        </label>
+        <p className="muted small">{t('settings.presenceHint')}</p>
       </div>
       <hr />
       <div className="stack" style={{ gap: 6 }}>
@@ -525,6 +568,17 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           </label>
         )}
         <p className="muted small">{t('settings.writePropsHint')}</p>
+      </div>
+      <hr />
+      <div className="stack" style={{ gap: 6 }}>
+        <b>{t('settings.help')}</b>
+        <div className="row">
+          <span className="grow muted small">{t('settings.diagnosticsHint')}</span>
+          <button onClick={async () => {
+            await mv.diagnostics();
+            onToast(t('settings.diagnosticsCopied'));
+          }}>{t('settings.diagnostics')}</button>
+        </div>
       </div>
     </Modal>
   );
