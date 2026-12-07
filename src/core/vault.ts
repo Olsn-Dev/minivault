@@ -2320,6 +2320,17 @@ export class Vault {
     return this.onBoard(() => this.notesApi.unignoreReference(id));
   }
 
+  /** Hides an issue of the vault check for everyone, with a reason. */
+  dismissIssue(key: string, reason: string): Promise<void> {
+    return this.onBoard(async () => {
+      await this.notesApi.dismissIssue(key, reason);
+    });
+  }
+
+  undismissIssue(id: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.undismissIssue(id));
+  }
+
   setBoardSettings(patch: Partial<BoardSettings>): Promise<void> {
     return this.onBoard(() => this.notesApi.setSettings(patch));
   }

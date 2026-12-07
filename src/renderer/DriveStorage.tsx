@@ -8,12 +8,26 @@ import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { useBytes } from './Storage.tsx';
 
-export function DriveStorageSection({ offline }: { offline: boolean }) {
+/** What the vault view already knows when Settings opens, so the section can be drawn at once. */
+export interface StorageKnown {
+  google: GoogleStatus | null;
+  storage: StorageSetting | null;
+  isAdmin: boolean | null;
+}
+
+/**
+ * The last answers, per vault: Settings opens with them while fresh ones are fetched, so the
+ * section does not appear late or change size when it opens.
+ */
+const lastKnown = new Map<string, StorageKnown>();
+
+export function DriveStorageSection({ offline, vaultKey, known }: { offline: boolean; vaultKey: string; known: StorageKnown }) {
   const { t, tErr } = useI18n();
   const bytes = useBytes();
-  const [status, setStatus] = useState<GoogleStatus | null>(null);
-  const [storage, setStorage] = useState<StorageSetting | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const start = lastKnown.get(vaultKey);
+  const [status, setStatus] = useState<GoogleStatus | null>(known.google ?? start?.google ?? null);
+  const [storage, setStorage] = useState<StorageSetting | null>(known.storage ?? start?.storage ?? null);
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(known.isAdmin ?? start?.isAdmin ?? null);
   const [device, setDevice] = useState<DeviceStart | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [confirmingBack, setConfirmingBack] = useState(false);
@@ -24,12 +38,26 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
   const [note, setNote] = useState<string | null>(null);
   const alive = useRef(true);
 
-  async function load() {
-    const [s, b, team] = await Promise.all([mv.googleStatus(), mv.board(), mv.team()]);
-    if (!alive.current) return;
-    if (s.ok) setStatus(s.value);
-    if (b.ok) setStorage(b.value.storage);
-    if (team.ok) setIsAdmin(team.value.isAdmin);
+  /** Fetches the three parts apart, so each shows as soon as it is there (Google is the slowest). */
+  function load(): Promise<unknown> {
+    const keep = (patch: Partial<StorageKnown>) => lastKnown.set(vaultKey, { google: null, storage: null, isAdmin: null, ...lastKnown.get(vaultKey), ...patch });
+    return Promise.all([
+      mv.googleStatus().then((s) => {
+        if (!s.ok) return;
+        keep({ google: s.value });
+        if (alive.current) setStatus(s.value);
+      }),
+      mv.board().then((b) => {
+        if (!b.ok) return;
+        keep({ storage: b.value.storage });
+        if (alive.current) setStorage(b.value.storage);
+      }),
+      mv.team().then((team) => {
+        if (!team.ok) return;
+        keep({ isAdmin: team.value.isAdmin });
+        if (alive.current) setIsAdmin(team.value.isAdmin);
+      }),
+    ]);
   }
 
   useEffect(() => {
@@ -97,8 +125,19 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
   }
 
   const onDrive = storage?.kind === 'google-drive';
-  const needsGoogle = onDrive || isAdmin;
+  const needsGoogle = onDrive || isAdmin === true;
   const account = status?.account ?? null;
+
+  // Nothing known yet (the very first time on this computer): one line of the same height as the
+  // text that replaces it, instead of a section that grows piece by piece.
+  if (!storage || isAdmin === null) {
+    return (
+      <div className="stack" style={{ gap: 6 }}>
+        <b>{t('settings.storage')}</b>
+        <div className="row small muted storage-loading"><span className="spinner" /> {t('common.loading')}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="stack" style={{ gap: 6 }}>
@@ -111,13 +150,17 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
         </div>
       )}
 
+      {needsGoogle && !status && (
+        <div className="row small muted account-row"><span className="spinner" /> {t('drive.checkingAccount')}</div>
+      )}
+
       {needsGoogle && status && !status.configured && (
         <div className="infobox small">{t('drive.notConfigured', { dir: status.clientFolder })}</div>
       )}
 
       {needsGoogle && status?.configured && !device && (
         account ? (
-          <div className="row">
+          <div className="row account-row">
             <span className="grow small">
               {t('drive.signedInAs', { email: account.email || '?' })}
               {status.quota?.limit ? ` ${t('drive.quota', { used: bytes(status.quota.usage), limit: bytes(status.quota.limit) })}` : ''}
@@ -128,7 +171,7 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
             }}>{t('drive.signOut')}</button>
           </div>
         ) : (
-          <div className="row">
+          <div className="row account-row">
             {onDrive && <span className="grow small">{t('err.driveNotSignedIn')}</span>}
             <button className={onDrive ? 'primary' : ''} disabled={offline} onClick={signIn}>{t('drive.signIn')}</button>
           </div>

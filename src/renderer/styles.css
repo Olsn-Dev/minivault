@@ -193,8 +193,27 @@ button.primary .spinner { border-color: color-mix(in srgb, var(--on-strong) 30%,
 .side-nav { display: flex; flex-direction: column; gap: 2px; padding-top: 8px; border-top: 1px solid var(--line); }
 .side-prefs { display: flex; gap: 6px; padding: 8px 2px 0; }
 .side-prefs select { flex: 1; min-width: 0; font-size: 12px; height: 30px; background: var(--surface-2); }
-.side-user { display: flex; align-items: center; gap: 8px; padding: 10px 6px 2px 10px; margin-top: 6px; border-top: 1px solid var(--line); }
-.side-user .me-name { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-user { display: flex; align-items: center; gap: 4px; padding: 8px 6px 2px 4px; margin-top: 6px; border-top: 1px solid var(--line); }
+.side-user .me-name { min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Me and my status, at the bottom of the sidebar */
+.my-status { flex: 1; min-width: 0; }
+.my-status-btn {
+  width: 100%; height: auto; min-height: 44px; padding: 6px; gap: 10px; justify-content: flex-start; text-align: left;
+  background: none; border-radius: 8px;
+}
+.my-status-btn:hover:not(:disabled) { background: var(--surface-2); }
+.my-status-btn .avatar { cursor: pointer; flex: none; }
+.my-status-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.my-status-label { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-status-menu { left: 0; right: 6px; min-width: 0; }
+.my-status-menu button { gap: 10px; text-align: left; }
+.my-status-menu button .grow { text-align: left; }
+.my-status-menu button.on { font-weight: 600; }
+.my-status-menu .menu-note { margin: 4px 6px; }
+.status-swatch { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+.status-swatch.online { background: var(--green); }
+.status-swatch.away { background: var(--yellow); }
+.status-swatch.hidden { background: none; box-shadow: inset 0 0 0 2px var(--faint); }
 .icon-btn { width: 30px; height: 30px; padding: 0; background: none; color: var(--muted); }
 .icon-btn:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
 .sidebar .presence-strip { padding: 4px 6px 8px; flex-wrap: wrap; }
@@ -202,6 +221,10 @@ button.primary .spinner { border-color: color-mix(in srgb, var(--on-strong) 30%,
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .page-head { display: flex; align-items: flex-end; gap: 24px; padding: 20px 24px 6px; flex-wrap: wrap; row-gap: 12px; }
 .page-title { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
+/* The title gives way first (the path gets "…"), so a long tab name doesn't push the figures to a new row. */
+.page-head > .page-title { flex: 1 1 0; min-width: 200px; }
+.page-head > .page-title h2 { white-space: nowrap; }
+.page-head > .page-title .page-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-title h2 { font-size: 20px; }
 .page-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--green); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent); }
@@ -411,9 +434,9 @@ td.check, th.check { width: 40px; padding-right: 0; }
 .menu.ctx { position: fixed; right: auto; bottom: auto; z-index: 60; min-width: 230px; }
 .menu.ctx button { height: 28px; font-size: 12.5px; }
 .menu.ctx button:disabled { opacity: 0.4; }
-.menu.ctx button.sep { margin-top: 5px; position: relative; }
-.menu.ctx button.sep::before { content: ''; position: absolute; left: 4px; right: 4px; top: -3px; border-top: 1px solid var(--line); }
-.menu.ctx .ctx-head { padding: 6px 10px 7px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
+.menu button.sep { margin-top: 5px; position: relative; }
+.menu button.sep::before { content: ''; position: absolute; left: 4px; right: 4px; top: -3px; border-top: 1px solid var(--line); }
+.menu .ctx-head, .menu.ctx .ctx-head { padding: 6px 10px 7px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
 .open-list { margin: 6px 0 10px; padding-left: 18px; max-height: 220px; overflow: auto; }
 .open-list li { margin: 3px 0; }
 .open-list .tag { margin-left: 6px; }
@@ -550,8 +573,12 @@ table.props tr.changed td { background: color-mix(in srgb, var(--brand) 16%, tra
 .avatar.on { color: var(--text); background: color-mix(in srgb, var(--green) 18%, var(--surface-2)); }
 .avatar .dot { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--sidebar); background: var(--faint); }
 .avatar.on .dot { background: var(--green); }
+.avatar.away { color: var(--text); background: color-mix(in srgb, var(--yellow) 16%, var(--surface-2)); }
+.avatar.away .dot { background: var(--yellow); }
+.avatar.error .dot { background: var(--red); }
 .presence-dot { display: inline-block; width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: var(--faint); vertical-align: middle; }
 .presence-dot.on { background: var(--green); }
+.storage-loading, .account-row { min-height: 36px; }
 .star { width: auto; height: auto; padding: 0 2px 0 0; background: none; font-size: 14px; line-height: 1; color: var(--faint); }
 .star:hover:not(:disabled) { background: none; color: var(--text); }
 .star.on { color: var(--yellow); }
@@ -566,12 +593,28 @@ span.star { cursor: default; padding: 0 2px; }
 }
 .check-tab { padding: 4px 0 20px; }
 .check-group { margin: 8px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-.check-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; height: auto; justify-content: flex-start; text-align: left;
-  border-radius: 0; border-top: 1px solid var(--line); background: none; padding: 9px 14px; font-weight: 400; white-space: normal;
+.check-item { border-top: 1px solid var(--line); }
+.check-row { display: flex; align-items: center; gap: 6px; padding-right: 10px; }
+.check-row:hover { background: var(--surface-2); }
+.check-main {
+  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: auto; justify-content: flex-start; text-align: left;
+  border-radius: 0; background: none; padding: 9px 14px; font-weight: 400; white-space: normal;
 }
-.check-row:hover:not(:disabled) { background: var(--surface-2); }
+.check-main:hover:not(:disabled) { background: none; }
+.check-row > button.small { height: 28px; font-size: 12px; flex: none; }
 .check-icon { width: 18px; text-align: center; color: var(--orange); }
+.check-item.hidden .check-main { color: var(--muted); }
+.check-item.hidden .check-icon { color: var(--faint); }
+.check-reason { padding: 0 14px 9px 42px; margin-top: -4px; }
+.check-hide { gap: 6px; padding: 0 14px 12px 42px; }
+.check-hidden-head { width: 100%; height: auto; justify-content: flex-start; border-radius: 0; background: none; cursor: pointer; }
+.inline-notes { margin: 0 14px 12px 42px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.eco .inline-notes { margin: 0; }
+.badge.new { background: var(--blue); color: #fff; }
+.comment-row { border-bottom: 1px solid var(--line); }
+.comment-row.new { box-shadow: inset 3px 0 0 var(--blue); }
+.comment-row .todo-file { display: flex; align-items: baseline; gap: 4px; }
+.unread-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--blue); vertical-align: middle; flex: none; }
 .note-images { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .note-image {
   position: relative; width: 84px; height: 64px; display: inline-flex; align-items: center; justify-content: center; padding: 0;

@@ -190,6 +190,20 @@ export async function startFakeGitHub(opts: {
         }
         return json(200, { ok: true });
       }
+      // Accept every pending invitation of a user:  POST /fake/accept  {"login": "bertil"}
+      if (req.method === 'POST' && url.pathname === '/fake/accept') {
+        const login = String(params().login ?? '');
+        let accepted = 0;
+        for (const r of repos) {
+          for (const inv of r.invitations ?? []) {
+            if (inv.login !== login) continue;
+            (r.collaborators ??= new Map()).set(login, inv.role);
+            accepted++;
+          }
+          r.invitations = (r.invitations ?? []).filter((i) => i.login !== login);
+        }
+        return json(200, { ok: true, accepted });
+      }
 
       // ----- REST -----
       const u = user();
