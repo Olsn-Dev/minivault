@@ -1174,13 +1174,27 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <span className="muted small page-path" title={vault.dir}>{vault.owner}/{vault.repo}</span>
         </div>
         <div className="figures">
-          <div className="figure"><b>{fileCount}</b><span>{t('figure.files')}</span></div>
-          <div className="figure"><b className={mine > 0 ? 'accent' : ''}>{mine}</b><span>{t('figure.mine')}</span></div>
-          <div className="figure"><b className={newer > 0 ? 'warn' : ''}>{newer}</b><span>{t('figure.newer')}</span></div>
+          <div className="figure">
+            <span className="fig-icon tone-blue" aria-hidden="true"><Icon name="files" size={18} /></span>
+            <div className="fig-text"><b>{fileCount}</b><span>{t('figure.files')}</span></div>
+          </div>
+          <div className="figure">
+            <span className={`fig-icon${mine > 0 ? ' tone-yellow' : ''}`} aria-hidden="true"><Icon name="lock" size={18} /></span>
+            <div className="fig-text"><b className={mine > 0 ? 'accent' : ''}>{mine}</b><span>{t('figure.mine')}</span></div>
+          </div>
+          <div className="figure">
+            <span className={`fig-icon${newer > 0 ? ' tone-orange live' : ' tone-green'}`} aria-hidden="true">
+              <Icon name={newer > 0 ? 'download' : 'check'} size={18} />
+            </span>
+            <div className="fig-text"><b className={newer > 0 ? 'warn' : ''}>{newer}</b><span>{t('figure.newer')}</span></div>
+          </div>
           {usage && (
             <button className="figure link-figure" onClick={() => setPanel({ kind: 'storage' })}>
-              <b className={usageRatio >= 0.8 ? 'bad' : ''}>{Math.round(usageRatio * 100)}%</b>
-              <span>{t('figure.storage', { used: bytes(usage.lfsBytes), quota: bytes(quota) })}</span>
+              <StorageRing ratio={usageRatio} />
+              <div className="fig-text">
+                <b className={usageRatio >= 0.8 ? 'bad' : ''}>{Math.round(usageRatio * 100)}%</b>
+                <span>{t('figure.storage', { used: bytes(usage.lfsBytes), quota: bytes(quota) })}</span>
+              </div>
             </button>
           )}
         </div>
@@ -2196,5 +2210,19 @@ function ContextMenu<T extends { id: string; label: string; enabled: boolean; da
           onClick={() => onPick(a)}>{a.label}</button>
       ))}
     </div>
+  );
+}
+
+/** A small ring that fills up with the storage used: green, orange from 60 %, red from 80 %. */
+function StorageRing({ ratio }: { ratio: number }) {
+  const r = 13;
+  const c = 2 * Math.PI * r;
+  const shown = Math.min(1, Math.max(ratio, ratio > 0 ? 0.03 : 0));
+  const tone = ratio >= 0.8 ? 'bad' : ratio >= 0.6 ? 'warn' : 'ok';
+  return (
+    <svg className={`fig-ring ${tone}`} width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <circle className="track" cx="16" cy="16" r={r} />
+      <circle className="fill" cx="16" cy="16" r={r} strokeDasharray={`${shown * c} ${c}`} transform="rotate(-90 16 16)" />
+    </svg>
   );
 }
