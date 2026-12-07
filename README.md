@@ -69,17 +69,20 @@ MiniVault does the simplest thing that works:
 | **My check-outs** filter, and a reminder when you quit with files still checked out | ✅ Done |
 | *Notify me* when a file someone else has checked out becomes available (system notification) | ✅ Done |
 | **Ask for the file** from whoever has it checked out, and see who in the team is online (each person chooses what to share) | ✅ Done |
+| Your own status (online, away, hidden) in the sidebar; away by itself on sleep, screen lock or 10 minutes idle | ✅ Done |
 | Favorites, status filters (newer, modified, new, checked out by others) and sorting by column | ✅ Done |
 | Drag and drop files from Finder or Explorer | ✅ Done |
 | Pictures in comments (paste a screenshot) | ✅ Done |
 | `minivault://` links that open a file and its comments | ✅ Done |
-| **Check** tab: missing references, duplicate names, out-of-date drawings, long check-outs and very large files | ✅ Done |
+| **Check** tab: missing references, duplicate names, out-of-date drawings, long check-outs and very large files; hide an issue for everyone with a reason | ✅ Done |
 | **Activity** tab: who checked in, released, added, moved or deleted what, grouped by day | ✅ Done |
 | Storage at a glance: how much of the GitHub LFS quota the vault uses, which files use the most, and warnings at 80 % and 95 % | ✅ Done |
 | **Google Drive storage**: file contents in a shared Drive folder, history and locks on GitHub; switching there and back copies every version | 🧪 Beta |
 | Check-in shows how much each file uploads; unchanged files are handed back without uploading anything | ✅ Done |
 | Save points ("Save locally…") kept on your own computer only, restored from the history panel | ✅ Done |
-| **Comments and to-dos** on files, shared with the team, and a **To-do** tab with everything that is left | ✅ Done |
+| **Comments and to-dos** on files, change orders and check issues, shared with the team, and a **To-do** tab with everything that is left | ✅ Done |
+| **Comments** tab with every comment in the vault (unread, mentions me, all), and markers for new comments | ✅ Done |
+| *Copy diagnostics* in Settings for support, without tokens or passwords | ✅ Done |
 | Dark mode (light, dark or follow the system) and a built-in guide for new users | ✅ Done |
 | **Versions**: every check-in counts up, shown as *B.4* (revision B, fourth check-in since); moves do not count | ✅ Done |
 | Part number, description and material read from the SolidWorks custom properties: in the file list, the search, the panel and the BOM | ✅ Done |
@@ -291,6 +294,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Who is online, ask for a file, favorites, filters, drag and drop, pictures in comments, file links, vault check (1.0.3)
 - [x] New look: sidebar, key figures and a calm light and dark theme (1.1.0)
 - [x] Google Drive storage as a beta, with switching back to GitHub (1.2.0)
+- [x] Comments on change orders and checks, a Comments tab, your own status, copy diagnostics (1.2.1)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)

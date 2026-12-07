@@ -4,6 +4,22 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-07
+
+### Added
+- **Comments on change orders and check issues.** Each change order in the **Changes** tab and each issue in the **Check** tab has its own comments, with @mentions, to-dos and pictures like file comments. The author of a change order is notified of new comments on it.
+- **Comments tab.** Every comment in the vault in one list, newest first: *Unread*, *Mentions me* or *All*. Click a row to open the file, change order or check issue. The tab shows how many comments are new.
+- **New comment markers.** Files with comments you have not seen get a blue dot, and the Files tab has a *New comments* filter. *Mark all as read* clears them.
+- **Hide a check issue.** An issue that is fine as it is (a duplicate name on purpose, a big file) can be hidden for everyone with a reason. It no longer counts, and anyone can show it again.
+- **Your own status.** Your name at the bottom of the sidebar shows your status, and you can set it to *Online*, *Away* or *Hidden*. You are shown as away by yourself when the computer sleeps, the screen locks or it has not been used for 10 minutes, and online again when you are back. If sharing your status fails, it says so.
+- **Copy diagnostics** under **Settings → Troubleshooting**: the version, system, storage and recent errors, to paste when asking for help. Tokens, secrets and passwords are never included.
+
+### Changed
+- Notifications and what you share with the team are now plain settings under **Settings → This computer**, instead of a line with a *Change…* button.
+
+### Fixed
+- **Settings → File storage** draws at once instead of filling in a moment later and making the dialog jump.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added
