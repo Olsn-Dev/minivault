@@ -8,10 +8,18 @@
 export const DEFAULT_CLIENT_ID = 'Iv23liP0JFyRmn608DTy';
 /** The app's name in GitHub URLs (github.com/apps/<slug>), where people install it. */
 export const DEFAULT_APP_SLUG = 'minivault-plm';
+/**
+ * OAuth client ID of MiniVault's Google Cloud project ("TVs and Limited Input devices" client),
+ * for vaults that keep their files in Google Drive (2.0, see docs/drive-storage.md). Public by
+ * design, like the GitHub one. Its client secret is never stored in this repository.
+ */
+export const DEFAULT_GOOGLE_CLIENT_ID = '333204217346-p4rv4kdbdvn74rospc3ncstkdc4o3l56.apps.googleusercontent.com';
 
 export interface Endpoints {
   clientId: string;
   appSlug: string;
+  /** Google OAuth client for Drive storage. */
+  googleClientId: string;
   webUrl: string;
   apiUrl: string;
   /** Clone URL template with {owner} and {repo}. */
@@ -28,6 +36,7 @@ export function loadEndpoints(env: NodeJS.ProcessEnv = process.env): Endpoints {
   return {
     clientId: env.MINIVAULT_CLIENT_ID ?? DEFAULT_CLIENT_ID,
     appSlug: env.MINIVAULT_APP_SLUG ?? DEFAULT_APP_SLUG,
+    googleClientId: env.MINIVAULT_GOOGLE_CLIENT_ID ?? DEFAULT_GOOGLE_CLIENT_ID,
     webUrl: env.MINIVAULT_GITHUB_WEB ?? 'https://github.com',
     apiUrl: env.MINIVAULT_GITHUB_API ?? 'https://api.github.com',
     remoteTemplate: env.MINIVAULT_GIT_REMOTE ?? 'https://github.com/{owner}/{repo}.git',

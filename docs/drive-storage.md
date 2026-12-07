@@ -170,6 +170,12 @@ running step 2 again.
 
 ## What the person who owns MiniVault must do (not done by Claude)
 
+Status 2026-12-07: steps 1 to 3 are done. The project exists, the Drive and Picker APIs are
+enabled, the consent screen is "External", in "Testing", with only `drive.file`, and the client
+"MiniVault Desktop" exists. Its client ID is `DEFAULT_GOOGLE_CLIENT_ID` in `src/main/config.ts`
+(it can be overridden with `MINIVAULT_GOOGLE_CLIENT_ID`). The client secret is kept outside the
+repository. Still open: make sure the testers are listed as test users, and step 4.
+
 1. Create a Google Cloud project (free), enable the **Google Drive API** (and the **Google
    Picker API** if the Picker is used).
 2. Configure the OAuth consent screen ("External", app name, support e-mail, the `drive.file`
