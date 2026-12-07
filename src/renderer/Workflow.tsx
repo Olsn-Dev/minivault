@@ -8,7 +8,7 @@ import { description, partNumber, versionLabel } from '../core/labels.ts';
 import type { ErrorInfo, VersionView } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename, dirname } from './ui.tsx';
+import { Modal, basename, dirname, StickyBar } from './ui.tsx';
 import { PersonSelect, WithMentions, useWhen, type Person } from './Notes.tsx';
 
 // ----- Review -----
@@ -205,7 +205,7 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
 
   return (
     <div className="todo-tab">
-      <div className="structure-bar">
+      <StickyBar>
         <div className="seg" role="radiogroup">
           {(['open', 'closed'] as const).map((k) => (
             <button key={k} role="radio" aria-checked={show === k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{t(`eco.show.${k}`)}</button>
@@ -214,7 +214,7 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
         <span className="spacer" />
         <span className="muted small">{t('eco.summary', { open, total: changes.length })}</span>
         <button className="primary" disabled={offline} onClick={() => setEditing('new')}>{t('eco.new')}</button>
-      </div>
+      </StickyBar>
       {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
       {list.length === 0 && <div className="empty">{t(changes.length ? 'eco.emptyShown' : 'eco.empty')}</div>}
       {list.map((c) => {

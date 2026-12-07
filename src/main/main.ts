@@ -6,7 +6,7 @@ import { git, GitError } from '../core/git.ts';
 import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode, type TokenSet } from '../core/github.ts';
 import { Vault, VaultError, type CheckinResult } from '../core/vault.ts';
 import { isLang, t, type MessageKey } from '../i18n/index.ts';
-import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView } from '../shared/api.ts';
+import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState } from '../shared/api.ts';
 import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadSession, saveSession } from './token-store.ts';
@@ -16,6 +16,7 @@ import { UpdateError } from '../core/update.ts';
 import { csvSeparator, toCsv } from '../core/export.ts';
 import { billOfMaterials, totals } from '../core/structure.ts';
 import { description, material, partNumber, versionLabel } from '../core/labels.ts';
+import { setAppMenu } from './menu.ts';
 import { exportFiles, exportTarget, solidWorksAvailable, writeProperties } from './solidworks-bridge.ts';
 
 // Point dugite at the bundled Git folder. In the packaged app it lives in resources/git.
@@ -248,6 +249,11 @@ const api: MiniVaultApi = {
     if (!isLang(lang)) return;
     settings = { ...settings, language: lang };
     saveSettings(settings);
+    refreshMenu();
+  },
+  async setMenuState(state) {
+    menuState = { vault: Boolean(state?.vault), enabled: { ...(state?.enabled ?? {}) } };
+    refreshMenu();
   },
 
   // ----- Sign-in -----
@@ -395,6 +401,8 @@ const api: MiniVaultApi = {
       return { ...s, names: Object.fromEntries(owners.map((o) => [o, displayNames.get(o) ?? o])), checkedAt: new Date().toISOString() };
     }),
   getLatest: (overwrite) => wrap(() => requireVault().getLatest({ overwrite })),
+  newerOf: (paths) => wrap(() => requireVault().newerOf(paths.map(String))),
+  updateFiles: (paths) => wrap(() => requireVault().updateFiles(paths.map(String))),
   checkout: (paths, overwrite) =>
     wrap(async () => {
       const r = await requireVault().checkout(paths, { overwrite });
@@ -697,6 +705,15 @@ for (const name of API_METHODS) {
 
 // ---------- Window ----------
 
+let menuState: MenuState = { vault: false, enabled: {} };
+let lastMenu = '';
+function refreshMenu() {
+  const key = JSON.stringify([settings.language, menuState]);
+  if (key === lastMenu) return;
+  lastMenu = key;
+  setAppMenu(settings.language, menuState, () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1180,
@@ -711,7 +728,8 @@ function createWindow() {
       sandbox: true,
     },
   });
-  win.removeMenu();
+  if (process.platform === 'darwin') refreshMenu();
+  else win.removeMenu();
   win.loadFile(path.join(import.meta.dirname, 'index.html'));
   // Links open in the user's browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {

@@ -3,7 +3,7 @@ import { Fragment, useState, type ReactNode } from 'react';
 import type { FileEntry } from '../core/vault.ts';
 import type { Note } from '../core/notes.ts';
 import { useI18n } from './i18n.tsx';
-import { basename, dirname } from './ui.tsx';
+import { basename, dirname, StickyBar } from './ui.tsx';
 
 export interface Person {
   login: string;
@@ -192,7 +192,7 @@ export function TodoTab({ notes, offline, byPath, filter, actions, onFile, top }
   return (
     <div className="todo-tab">
       {top}
-      <div className="structure-bar">
+      <StickyBar>
         <div className="seg" role="radiogroup">
           {(['open', 'done', 'all'] as const).map((k) => (
             <button key={k} role="radio" aria-checked={show === k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{t(`todo.${k}`)}</button>
@@ -207,7 +207,7 @@ export function TodoTab({ notes, offline, byPath, filter, actions, onFile, top }
         </div>
         <span className="spacer" />
         <span className="muted small">{t('todo.summary', { open, done: todos.length - open })}</span>
-      </div>
+      </StickyBar>
       {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
       {paths.length === 0 && <div className="empty">{t(todos.length === 0 ? 'todo.emptyAll' : show === 'done' ? 'todo.emptyDone' : 'todo.empty')}</div>}
       {paths.map((p) => (

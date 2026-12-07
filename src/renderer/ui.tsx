@@ -1,5 +1,5 @@
 // Small shared UI pieces.
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
@@ -77,4 +77,26 @@ export function basename(p: string): string {
 export function dirname(p: string): string {
   const i = p.lastIndexOf('/');
   return i < 0 ? '' : p.slice(0, i);
+}
+
+/**
+ * The bar above a table that stays in view when the table scrolls. It tells the table header
+ * how tall it is (--bar-h), so the header sticks just below it instead of covering it.
+ */
+export function StickyBar({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    const set = () => parent.style.setProperty('--bar-h', `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      parent.style.removeProperty('--bar-h');
+    };
+  }, []);
+  return <div ref={ref} className="structure-bar">{children}</div>;
 }

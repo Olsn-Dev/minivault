@@ -4,6 +4,16 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+### Added
+- **Check before opening.** Opening a file (double-click or **Open**) first checks whether it, or a file it uses, has a newer version on the server. Only those files are offered for download, and the rest of the vault stays as it is until **Get latest**, which saves data and Git LFS bandwidth. Opening a file you have not checked out shows a warning that changes cannot be saved, with an option to check it out first.
+- **Right-click menu** on files in the Files and Structure tabs, with the same actions as the bar at the bottom, plus **Show in folder**.
+- **Menu bar on macOS**: File, Edit, Actions, View, Window and Help, with keyboard shortcuts (for example ⌘1–⌘5 for the tabs, ⌘O to add files, ⌘F to search). Copy and paste now work with ⌘C and ⌘V.
+
+### Changed
+- The banner about newer versions on the server is gone; **Get latest** still shows how many there are.
+- **Comments** and **History** open separate panels.
+- The bar above the Structure, Files, To-do and Changes lists stays in view when the list scrolls.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added

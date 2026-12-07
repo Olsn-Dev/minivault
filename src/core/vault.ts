@@ -480,7 +480,39 @@ export class Vault {
 
   private async changedUpstream(): Promise<string[]> {
     if (!(await this.hasUpstream())) return [];
-    return splitZ((await this.g(['diff', '--name-only', '-z', `HEAD...${UPSTREAM}`])).stdout);
+    const changed = splitZ((await this.g(['diff', '--name-only', '-z', `HEAD...${UPSTREAM}`])).stdout);
+    const fetched = await this.fetchedAhead();
+    return fetched.size ? changed.filter((p) => !fetched.has(p)) : changed;
+  }
+
+  /**
+   * Files already brought up to the server version on their own (see `updateFiles`), while the
+   * rest of the vault stays at the older version. They are staged in the index with exactly the
+   * server's content and are unchanged on disk, so they count neither as changed nor as newer.
+   */
+  private async fetchedAhead(): Promise<Set<string>> {
+    if (!(await this.hasUpstream())) return new Set();
+    const staged = splitZ((await this.g(['diff', '--cached', '--name-only', '-z', 'HEAD'])).stdout);
+    if (!staged.length) return new Set();
+    const notServer = new Set(splitZ((await this.g(['diff', '--cached', '--name-only', '-z', UPSTREAM, '--', ...staged])).stdout));
+    const onDisk = new Set(splitZ((await this.g(['diff', '--name-only', '-z', '--', ...staged])).stdout));
+    return new Set(staged.filter((p) => !notServer.has(p) && !onDisk.has(p)));
+  }
+
+  /**
+   * Puts files brought up to date on their own back to the vault's version before a rebase,
+   * which needs a clean index. Their content is in the local LFS store, so nothing is downloaded,
+   * and the rebase brings them to the server version again.
+   */
+  private async dropFetchedAhead(): Promise<void> {
+    const fetched = [...(await this.fetchedAhead())];
+    if (!fetched.length) return;
+    const inHead = await this.blobs('HEAD', fetched);
+    await this.g(['reset', '-q', '--', ...fetched]);
+    for (const p of fetched) {
+      if (inHead.has(p)) await this.forceRestore(p);
+      else await fsp.rm(path.join(this.dir, p), { force: true });
+    }
   }
 
   private async changedLocallyCommitted(): Promise<string[]> {
@@ -493,6 +525,7 @@ export class Vault {
     const r = await this.g(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
     const modified = new Set<string>();
     const untracked = new Set<string>();
+    let staged = false;
     const parts = r.stdout.split('\0');
     for (let i = 0; i < parts.length; i++) {
       const entry = parts[i];
@@ -501,8 +534,10 @@ export class Vault {
       const p = entry.slice(3);
       if (code === '??') untracked.add(p);
       else modified.add(p);
+      if (code[0] !== ' ' && code[0] !== '?') staged = true;
       if (code[0] === 'R' || code[0] === 'C') i++; // the next part is the original name
     }
+    if (staged) for (const p of await this.fetchedAhead()) modified.delete(p);
     return { modified, untracked };
   }
 
@@ -585,7 +620,8 @@ export class Vault {
     const onServerOnly: string[] = [];
     if (await this.hasUpstream()) {
       const r = await this.g(['diff', '--name-only', '--diff-filter=A', '-z', `HEAD...${UPSTREAM}`]);
-      onServerOnly.push(...splitZ(r.stdout));
+      const fetched = await this.fetchedAhead();
+      onServerOnly.push(...splitZ(r.stdout).filter((p) => !fetched.has(p)));
     }
 
     const files: FileEntry[] = [];
@@ -629,6 +665,18 @@ export class Vault {
     }));
     files.sort((a, b) => a.path.localeCompare(b.path));
     return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders(), viewOnly: await this.isViewOnly() };
+  }
+
+  /** Content id (blob) of each path in the index. */
+  private async indexBlobs(paths: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!paths.length) return out;
+    const r = await this.g(['ls-files', '-s', '-z', '--', ...paths], true);
+    for (const e of splitZ(r.stdout)) {
+      const m = e.match(/^\d+ ([0-9a-f]+) 0\t(.*)$/s);
+      if (m) out.set(m[2], m[1]);
+    }
+    return out;
   }
 
   /** Content id (blob) of each path in `ref`, read in one call. */
@@ -781,6 +829,7 @@ export class Vault {
 
     if (ahead > 0) {
       // Own check-ins waiting for upload: replay them on top of the server version.
+      await this.dropFetchedAhead();
       const r = await this.g(['rebase', UPSTREAM], true);
       if (r.exitCode !== 0) {
         await this.g(['rebase', '--abort'], true);
@@ -791,6 +840,62 @@ export class Vault {
     }
     await this.enforceReadOnly();
     return { ok: true, updated: changed, backupDir };
+  }
+
+  /**
+   * Which of these files have a newer version on the server (downloads only the list of
+   * changes, not file content). Used before opening a file: the file and what it references.
+   * Files outside the folders synced to this computer are left out.
+   */
+  async newerOf(paths: string[]): Promise<string[]> {
+    try {
+      await this.serial(() => this.fetch());
+    } catch {
+      // Offline: answer from the last download.
+    }
+    return this.serial(async () => {
+      const upstream = new Set(await this.changedUpstream());
+      const want = [...new Set(paths)].filter((p) => upstream.has(p));
+      if (!want.length) return [];
+      const onServer = await this.blobs(UPSTREAM, want);
+      const folders = await this.sparseFolders();
+      const tags = new Map(splitZ((await this.g(['ls-files', '-z', '-t', '--', ...want])).stdout).map((e) => [e.slice(2), e[0]]));
+      const inScope = (p: string) => {
+        const tag = tags.get(p);
+        if (tag) return tag !== 'S';
+        return folders === null || folders.some((f) => p.startsWith(`${f.replace(/^\/|\/$/g, '')}/`));
+      };
+      return want.filter((p) => onServer.has(p) && inScope(p));
+    });
+  }
+
+  /**
+   * Downloads the server version of just these files and leaves the rest of the vault as it is,
+   * to save data. Files changed on this computer or open in another program are not touched.
+   * "Get latest" later brings everything else up to date as usual.
+   */
+  updateFiles(paths: string[]): Promise<GetLatestResult> {
+    return this.serial(async () => {
+      await this.assertWritable();
+      const upstream = new Set(await this.changedUpstream());
+      const onServer = await this.blobs(UPSTREAM, [...new Set(paths)].filter((p) => upstream.has(p)));
+      const todo = [...onServer.keys()];
+      if (!todo.length) return { ok: true, updated: [] };
+      const { modified, untracked } = await this.dirtyFiles();
+      const conflicts = todo.filter((p) => modified.has(p) || untracked.has(p));
+      if (conflicts.length) return { ok: false, reason: 'local-changes', conflicts };
+      const inUse = await this.filesInUse(todo);
+      if (inUse.length) return { ok: false, reason: 'files-in-use', inUse };
+      // The files are read-only (not checked out); make them writable so they can be replaced.
+      for (const p of todo) {
+        const abs = path.join(this.dir, p);
+        const st = await fsp.stat(abs).catch(() => null);
+        if (st) await fsp.chmod(abs, st.mode | 0o200);
+      }
+      await this.g(['checkout', UPSTREAM, '--', ...todo]);
+      await this.enforceReadOnly();
+      return { ok: true, updated: todo };
+    });
   }
 
   /** Restores a file to HEAD even if it is read-only. */
@@ -1015,6 +1120,7 @@ export class Vault {
         } catch (e) {
           return { status: 'pending', uploaded: false, error: toVaultError(e) };
         }
+        await this.dropFetchedAhead();
         const rb = await this.g(['rebase', UPSTREAM], true);
         if (rb.exitCode !== 0) {
           await this.g(['rebase', '--abort'], true);
@@ -1955,7 +2061,8 @@ export class Vault {
       const { modified } = await this.dirtyFiles();
       const local = ls.filter((e) => e.tag !== 'S' && kindOf(e.path) && !modified.has(e.path)).map((e) => e.path);
       if (!local.length) return out;
-      const blobs = await this.blobs('HEAD', local);
+      // The index, not HEAD: files brought up to date on their own are newer than HEAD.
+      const blobs = await this.indexBlobs(local);
       for (const p of local) {
         const blob = blobs.get(p);
         if (!blob || have.has(blob) || out.has(blob)) continue;

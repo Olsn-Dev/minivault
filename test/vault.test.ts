@@ -886,3 +886,52 @@ test('files added to an assembly and ignored missing files are shared with the t
   assert.deepEqual(after.children.map((c) => [c.name, c.path]), [['Gone.SLDPRT', null]]);
   assert.equal(after.ignored, undefined);
 });
+
+test('before opening, only the opened file and its references are brought up to date', async () => {
+  const put = (v: Vault, p: string, data: Buffer) => fsp.mkdir(path.dirname(file(v, p)), { recursive: true }).then(() => fsp.writeFile(file(v, p), data));
+  const A = 'Lazy/a.sldprt';
+  const B = 'Lazy/b.sldprt';
+  const N = 'Lazy/new.sldprt';
+  const D = 'Lazy/d.slddrw';
+  await anna.getLatest();
+  await put(anna, A, randomBytes(2000));
+  await put(anna, B, randomBytes(2000));
+  await put(anna, D, randomBytes(500));
+  assert.equal((await anna.checkin([A, B, D], 'Lazy parts')).status, 'done');
+  const b = await freshBertil();
+  await b.getLatest();
+  const oldB = await read(b, B);
+
+  // Anna changes both parts and adds a new one.
+  await anna.checkout([A, B]);
+  const a2 = randomBytes(3000);
+  await fsp.writeFile(file(anna, A), a2);
+  await fsp.writeFile(file(anna, B), randomBytes(3000));
+  await put(anna, N, randomBytes(100));
+  assert.equal((await anna.checkin([A, B, N], 'Lazy v2')).status, 'done');
+
+  assert.deepEqual((await b.newerOf([A, N, D])).sort(), [A, N].sort());
+  const r = await b.updateFiles([A, N, D]);
+  assert.ok(r.ok);
+  assert.deepEqual(r.updated.sort(), [A, N].sort());
+  assert.deepEqual(await read(b, A), a2);
+  assert.deepEqual(await read(b, B), oldB, 'files that were not asked for stay as they were');
+  assert.equal(isWritable(b, A), false);
+  const s = await b.status();
+  const at = (p: string) => s.files.find((f) => f.path === p)!;
+  assert.equal(at(A).newerOnServer, false);
+  assert.equal(at(A).modified, false);
+  assert.equal(at(N).inWorkspace, true);
+  assert.equal(at(N).modified, false);
+  assert.equal(at(B).newerOnServer, true);
+  assert.deepEqual(await b.newerOf([A, B]), [B]);
+
+  // Checking in something else still works, and Get latest brings the rest.
+  assert.deepEqual((await b.checkout([D])).locked, [D]);
+  await fsp.writeFile(file(b, D), randomBytes(600));
+  assert.equal((await b.checkin([D], 'Drawing')).status, 'done');
+  assert.ok((await b.getLatest()).ok);
+  assert.deepEqual(await read(b, B), await read(anna, B));
+  const s2 = await b.status();
+  assert.ok(s2.files.filter((f) => f.path.startsWith('Lazy/')).every((f) => !f.modified && !f.newerOnServer));
+});

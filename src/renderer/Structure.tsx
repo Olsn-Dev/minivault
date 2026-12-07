@@ -12,7 +12,7 @@ import { billOfMaterials, descendants, drawingHomes } from '../core/structure.ts
 import { description, partNumber, versionLabel } from '../core/labels.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename } from './ui.tsx';
+import { Modal, StickyBar, basename } from './ui.tsx';
 
 // ----- Preview pictures -----
 
@@ -86,6 +86,8 @@ interface Props {
   selected: Set<string>;
   filter: string;
   onToggle(path: string, additive: boolean): void;
+  /** Right-click on a file. */
+  onContext?(path: string, e: React.MouseEvent): void;
   onSelectMany(paths: string[]): void;
   onOpen(path: string): void;
   onOpenMany(paths: string[]): void;
@@ -279,6 +281,7 @@ export function StructureTab(props: Props) {
           className={`file ${isSel ? 'selected' : ''} ${!path ? 'missing' : ''}`}
           onClick={(e) => path && props.onToggle(path, e.ctrlKey || e.metaKey || e.shiftKey)}
           onDoubleClick={() => f?.inWorkspace && props.onOpen(f.path)}
+          onContextMenu={(e) => { if (path && f) props.onContext?.(path, e); }}
         >
           <td className="check" onClick={(e) => e.stopPropagation()}>
             {path && <input type="checkbox" checked={isSel} onChange={() => props.onToggle(path, true)} aria-label={path} />}
@@ -340,7 +343,7 @@ export function StructureTab(props: Props) {
   return (
     <div className="structure">
       {addFor && <AddToDialog index={index} path={addFor} onClose={() => setAddFor(null)} onAdd={(a, n) => props.onLink(a, addFor, n)} />}
-      <div className="structure-bar">
+      <StickyBar>
         {single ? (
           <span className="grow small">
             <b>{basename(single)}</b>
@@ -362,7 +365,7 @@ export function StructureTab(props: Props) {
         {singleNode && singleNode.kind !== 'drawing' && <button onClick={() => setAddFor(single)}>{t('structure.addTo')}</button>}
         {ignoredCount > 0 && <button onClick={() => setShowIgnored(!showIgnored)}>{showIgnored ? t('structure.hideIgnored') : t('structure.showIgnored', { count: ignoredCount })}</button>}
         <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>
-      </div>
+      </StickyBar>
       {roots.length === 0 && loose.length === 0 ? (
         <div className="empty">{t('structure.empty')}</div>
       ) : (

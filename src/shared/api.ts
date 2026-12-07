@@ -16,6 +16,19 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: ErrorInfo }
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** Commands from the menu bar (macOS), carried out by the UI. */
+export type MenuCommand =
+  | 'addFiles' | 'newFolder' | 'getLatest' | 'switchVault' | 'settings' | 'team' | 'guide' | 'checkUpdate' | 'find'
+  | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity'
+  | 'open' | 'showInFolder' | 'checkout' | 'checkin' | 'undo' | 'snapshot' | 'comments' | 'history' | 'release'
+  | 'move' | 'delete' | 'forceUnlock';
+
+/** Which menu commands can be used right now (sent by the UI when it changes). */
+export interface MenuState {
+  vault: boolean;
+  enabled: Partial<Record<MenuCommand, boolean>>;
+}
+
 export interface AppInfo {
   platform: NodeJS.Platform;
   version: string;
@@ -114,6 +127,12 @@ export interface MiniVaultApi {
 
   status(fetch: boolean): Promise<Result<StatusView>>;
   getLatest(overwrite?: string[]): Promise<Result<GetLatestResult>>;
+  /** Tells the menu bar which commands can be used. */
+  setMenuState(state: MenuState): Promise<void>;
+  /** Which of these files are newer on the server (before opening a file and its references). */
+  newerOf(paths: string[]): Promise<Result<string[]>>;
+  /** Downloads the server version of just these files. */
+  updateFiles(paths: string[]): Promise<Result<GetLatestResult>>;
   checkout(paths: string[], overwrite?: string[]): Promise<Result<CheckoutView>>;
   checkin(paths: string[], message: string): Promise<Result<CheckinView>>;
   resumeUpload(): Promise<Result<CheckinView>>;
@@ -202,7 +221,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
-  'status', 'getLatest', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
+  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',

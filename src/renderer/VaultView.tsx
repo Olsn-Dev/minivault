@@ -1,16 +1,16 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
 import { descendants, groupByAssembly, type StructureIndex } from '../core/structure.ts';
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
-import type { ErrorInfo, Result, StatusView, VaultRef } from '../shared/api.ts';
-import { mv } from './api.ts';
+import type { ErrorInfo, MenuCommand, Result, StatusView, VaultRef } from '../shared/api.ts';
+import { mv, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Busy, LanguagePicker, Modal, Toast, basename, dirname } from './ui.tsx';
+import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { NoteList, TodoTab, type NoteActions, type Person } from './Notes.tsx';
-import { GuideButton, ThemePicker } from './Prefs.tsx';
+import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
 import type { BoardSettings, Change, Note } from '../core/notes.ts';
 import { mentions, reviewState, type Review } from '../core/workflow.ts';
 import { versionLabel } from '../core/labels.ts';
@@ -37,6 +37,15 @@ function allDirs(files: FileEntry[]): string[] {
     for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'));
   }
   return [...out].sort((a, b) => a.localeCompare(b));
+}
+
+/** What the "before opening" dialog shows. */
+interface BeforeOpen {
+  paths: string[];
+  /** The files and what they use, newer on the server. */
+  newer: string[];
+  /** Files that are not checked out by me. */
+  notMine: FileEntry[];
 }
 
 type Dialog =
@@ -78,6 +87,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const [toast, setToast] = useState<string | null>(null);
   const [backupDir, setBackupDir] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [sideMode, setSideMode] = useState<'comments' | 'history'>('comments');
+  const [beforeOpen, setBeforeOpen] = useState<BeforeOpen | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'changes' | 'activity'>('files');
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -100,6 +112,21 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
   }, [moreOpen]);
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('click', close);
+    window.addEventListener('blur', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
   const bytes = useBytes();
   const sizeNote = useSizeNote();
   const seenKey = `minivault.activitySeen.${vault.dir}`;
@@ -515,6 +542,63 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const canMove = online && sel.length > 0 && sel.every((f) => f.inWorkspace && !f.pendingUpload);
   const canDelete = canMove;
 
+  const openLabel = () => (single && platform === 'win32' && SOLIDWORKS.test(single.path) ? t('action.openSolidWorks') : t('action.open'));
+
+  /** The file actions, as in the action bar: for the right-click menu and the menu bar. */
+  const fileActions: { id: MenuCommand; label: string; enabled: boolean; run(): void; danger?: boolean; group: number }[] = [
+    { id: 'open', group: 0, label: openLabel(), enabled: !viewOnly && canOpen, run: () => single && void open(single) },
+    { id: 'showInFolder', group: 0, label: t(platform === 'darwin' ? 'action.showInFinder' : 'action.showInFolder'), enabled: Boolean(single?.inWorkspace), run: () => single && void mv.showInFolder(single.path) },
+    { id: 'checkout', group: 1, label: t('action.checkout'), enabled: !viewOnly && canCheckout, run: () => startCheckout(sel) },
+    { id: 'checkin', group: 1, label: t('action.checkin'), enabled: !viewOnly && canCheckin, run: openCheckin },
+    { id: 'undo', group: 1, label: t('action.undo'), enabled: !viewOnly && canUndo, run: () => void undo(sel.map((f) => f.path), false) },
+    { id: 'snapshot', group: 1, label: t('action.snapshot'), enabled: !viewOnly && canSnapshot, run: () => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) }) },
+    { id: 'comments', group: 2, label: t('action.comments'), enabled: Boolean(single), run: () => single && showSide(single.path, 'comments') },
+    { id: 'history', group: 2, label: t('action.history'), enabled: canHistory, run: () => single && showSide(single.path, 'history') },
+    { id: 'release', group: 2, label: t('action.release'), enabled: !viewOnly && canRelease, run: () => openRelease() },
+    { id: 'move', group: 3, label: t('action.move'), enabled: !viewOnly && canMove, run: openMove },
+    { id: 'delete', group: 3, label: t('action.delete'), enabled: !viewOnly && canDelete, run: () => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }) },
+    { id: 'forceUnlock', group: 3, label: t('action.forceUnlock'), enabled: !viewOnly && canForce, danger: true, run: () => single && setDialog({ kind: 'forceUnlock', file: single }) },
+  ];
+
+  // ----- Menu bar (macOS) -----
+  const { openGuide } = usePrefs();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const menuHandler = useRef<(c: MenuCommand) => void>(() => {});
+  menuHandler.current = (c) => {
+    if (busy) return;
+    if (c.startsWith('tab:')) return setTab(c.slice(4) as typeof tab);
+    switch (c) {
+      case 'addFiles': return setDialog({ kind: 'add' });
+      case 'newFolder': return setDialog({ kind: 'newFolder' });
+      case 'getLatest': return void getLatest();
+      case 'switchVault': return onClose();
+      case 'settings': return setPanel({ kind: 'settings' });
+      case 'team': return setPanel({ kind: 'team' });
+      case 'guide': return openGuide();
+      case 'checkUpdate': return update.checkNow();
+      case 'find': return searchRef.current?.focus();
+    }
+    const a = fileActions.find((x) => x.id === c);
+    if (a?.enabled) a.run();
+  };
+  useEffect(() => onMenu((c) => menuHandler.current(c)), []);
+  const menuKey = JSON.stringify({
+    ...Object.fromEntries(fileActions.map((a) => [a.id, a.enabled])),
+    addFiles: !viewOnly, newFolder: !viewOnly && online, getLatest: !viewOnly && online,
+  });
+  useEffect(() => {
+    void mv.setMenuState({ vault: true, enabled: JSON.parse(menuKey) });
+  }, [menuKey]);
+  useEffect(() => () => void mv.setMenuState({ vault: false, enabled: {} }), []);
+
+  /** Right-click on a file: select it (unless it is already part of the selection) and show the menu. */
+  function contextMenu(p: string, e: React.MouseEvent) {
+    e.preventDefault();
+    if (!selected.has(p)) setSelected(new Set([p]));
+    setMoreOpen(false);
+    setCtxMenu({ x: e.clientX, y: e.clientY });
+  }
+
   // ----- Actions -----
 
   function handleBlocked(b: { reason: 'local-changes'; conflicts: string[] } | { reason: 'files-in-use'; inUse: string[] }, retry: (o: string[]) => Promise<void>) {
@@ -596,10 +680,70 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   }
 
   async function openMany(paths: string[]) {
+    await openFiles(paths);
+  }
+
+  /**
+   * Opens files. First checks whether they or the files they use have newer versions on the
+   * server (only those are offered for download, not the whole vault), and warns when a file is
+   * not checked out, since changes to it cannot be saved.
+   */
+  async function openFiles(paths: string[]) {
+    const refs = new Set(paths);
+    if (structure) for (const p of paths) for (const d of descendants(structure, p)) refs.add(d);
+    let newer: string[] = [];
+    if (online && !viewOnly) {
+      setBusy(t('busy.checkingNewer'));
+      try {
+        const r = await mv.newerOf([...refs]);
+        if (r.ok) newer = r.value;
+      } finally {
+        setBusy(null);
+      }
+    }
+    const notMine = paths.map((p) => byPath.get(p)).filter((f): f is FileEntry => Boolean(f && f.tracked && f.lockable && f.lockState !== 'locked-by-me'));
+    if (newer.length || notMine.length) setBeforeOpen({ paths, newer, notMine });
+    else await launch(paths);
+  }
+
+  async function launch(paths: string[]) {
     for (const p of paths) {
       const r = await mv.openFile(p);
       if (!r.ok) return setDialog({ kind: 'error', error: r.error });
     }
+  }
+
+  /** After the "before opening" dialog: download what was chosen, check out if asked, then open. */
+  async function confirmOpen(update: string[], lock: string[]) {
+    const b = beforeOpen;
+    setBeforeOpen(null);
+    if (!b) return;
+    let stop = false;
+    if (update.length) {
+      const apply = async (list: string[]) => {
+        await run(t('busy.updatingFiles'), () => mv.updateFiles(list), async (r) => {
+          if (r.ok) return;
+          if (r.reason === 'files-in-use') {
+            stop = true;
+            setDialog({ kind: 'inUse', files: r.inUse });
+          } else {
+            // Changed on this computer: leave those alone and update the rest.
+            const rest = list.filter((p) => !r.conflicts.includes(p));
+            setToast(t('toast.keptLocal', { count: r.conflicts.length }));
+            if (rest.length) await apply(rest);
+          }
+        });
+      };
+      await apply(update);
+    }
+    if (stop) return;
+    if (lock.length) await checkout(lock);
+    await launch(b.paths);
+  }
+
+  function showSide(p: string, mode: 'comments' | 'history') {
+    setSideMode(mode);
+    setHistoryFor(p);
   }
 
   async function exportBom(root: string, summed: boolean) {
@@ -753,8 +897,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   }
 
   async function open(f: FileEntry) {
-    const r = await mv.openFile(f.path);
-    if (!r.ok) setDialog({ kind: 'error', error: r.error });
+    await openFiles([f.path]);
   }
 
   function toggle(p: string, additive: boolean) {
@@ -768,7 +911,6 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
 
   // ----- Render -----
 
-  const openLabel = single && platform === 'win32' && SOLIDWORKS.test(single.path) ? t('action.openSolidWorks') : t('action.open');
 
   return (
     <div className="app">
@@ -811,7 +953,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
             {t('filter.mine', { count: mine })}
           </button>
         )}
-        <input type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <input ref={searchRef} type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}>⟳</button>
       </div>
 
@@ -827,12 +969,6 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <b>{t('vault.pendingTitle')}</b>
           <span className="grow">{t('vault.pendingText', { count: status.pending.unlock.length })}</span>
           <button onClick={resume} disabled={!online}>{t('vault.pendingRetry')}</button>
-        </div>
-      )}
-      {newer > 0 && online && !viewOnly && (
-        <div className="banner info">
-          <span className="grow">{t('vault.newerText', { count: newer })}</span>
-          <button onClick={() => getLatest()}>{t('action.getLatest')}</button>
         </div>
       )}
       {usage && usageRatio >= 0.8 && !storageHidden && (
@@ -867,7 +1003,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <div className="table-wrap">
             <StructureTab index={structure} byPath={byPath} selected={selected} filter={filter}
               onToggle={toggle} onSelectMany={(ps) => setSelected(new Set(ps))} onOpen={(p) => { const f = byPath.get(p); if (f) void open(f); }}
-              onOpenMany={openMany} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
+              onOpenMany={openMany} onContext={contextMenu} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
               onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} storageKey={vault.dir}
               onLink={(a, p, n) => structureOp(() => mv.addLink(a, p, n))}
               onUnlink={(id) => void structureOp(() => mv.removeLink(id))}
@@ -878,8 +1014,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         {tab === 'todo' && (
           <div className="table-wrap">
             <TodoTab notes={notes} offline={notesOffline} byPath={byPath} filter={filter} actions={noteActions}
-              onFile={(p) => { showFile(p); setHistoryFor(p); }}
-              top={<ReviewQueue reviews={reviews} byPath={byPath} actions={reviewActions} onFile={(p) => { showFile(p); setHistoryFor(p); }} />} />
+              onFile={(p) => { showFile(p); showSide(p, 'comments'); }}
+              top={<ReviewQueue reviews={reviews} byPath={byPath} actions={reviewActions} onFile={(p) => { showFile(p); showSide(p, 'comments'); }} />} />
           </div>
         )}
         {tab === 'changes' && (
@@ -893,7 +1029,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         )}
         {tab === 'files' && <div className="table-wrap">
           {shown.length > 0 && (
-            <div className="structure-bar">
+            <StickyBar>
               <span className="muted small">{t('group.by')}</span>
               <div className="seg" role="radiogroup" aria-label={t('group.by')}>
                 {(['folder', 'assembly'] as const).map((k) => (
@@ -903,7 +1039,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                 ))}
               </div>
               {groupBy === 'assembly' && <span className="grow muted small">{t('group.assemblyHint')}</span>}
-            </div>
+            </StickyBar>
           )}
           {!status && !offline && <div className="empty"><span className="spinner" /></div>}
           {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
@@ -952,6 +1088,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                         className={`file ${selected.has(f.path) ? 'selected' : ''}`}
                         onClick={(e) => toggle(f.path, e.ctrlKey || e.metaKey || e.shiftKey)}
                         onDoubleClick={() => f.inWorkspace && open(f)}
+                        onContextMenu={(e) => contextMenu(f.path, e)}
                         data-path={f.path}
                       >
                         <td className="check" onClick={(e) => e.stopPropagation()}>
@@ -989,7 +1126,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                             const c = notesByPath.get(f.path);
                             if (!c) return null;
                             return (
-                              <button className={c.todos > 0 ? 'tag info link-tag' : 'tag link-tag'} onClick={(e) => { e.stopPropagation(); setSelected(new Set([f.path])); setHistoryFor(f.path); }}>
+                              <button className={c.todos > 0 ? 'tag info link-tag' : 'tag link-tag'} onClick={(e) => { e.stopPropagation(); setSelected(new Set([f.path])); showSide(f.path, 'comments'); }}>
                                 {c.todos > 0 ? t('tag.todos', { count: c.todos }) : t('tag.comments', { count: c.comments })}
                               </button>
                             );
@@ -1010,7 +1147,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           )}
         </div>}
         {historyFor && (
-          <HistoryPanel path={historyFor} onClose={() => setHistoryFor(null)} lang={lang}
+          <HistoryPanel path={historyFor} mode={sideMode} onClose={() => setHistoryFor(null)} lang={lang}
             tracked={Boolean(byPath.get(historyFor)?.tracked)}
             notes={<>
               {byPath.get(historyFor) && (
@@ -1033,10 +1170,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <button className="primary" disabled={!canCheckin} onClick={openCheckin}>{t('action.checkin')}</button>
           <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
           <button disabled={!canSnapshot} onClick={() => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) })}>{t('action.snapshot')}</button>
-          <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel}</button>
+          <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel()}</button>
         </>}
-        <button disabled={!single} onClick={() => single && setHistoryFor(single.path)}>{t('action.comments')}</button>
-        <button disabled={!canHistory} onClick={() => single && setHistoryFor(single.path)}>{t('action.history')}</button>
+        <button disabled={!single} className={historyFor && sideMode === 'comments' ? 'toggle on' : ''} onClick={() => single && showSide(single.path, 'comments')}>{t('action.comments')}</button>
+        <button disabled={!canHistory} className={historyFor && sideMode === 'history' ? 'toggle on' : ''} onClick={() => single && showSide(single.path, 'history')}>{t('action.history')}</button>
         {!viewOnly && <button disabled={!canRelease} onClick={() => openRelease()}>{t('action.release')}</button>}
         {!viewOnly && <div className="menu-wrap">
           <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canMove && !canDelete && !canForce}
@@ -1063,6 +1200,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <button className="link" onClick={update.checkNow}>{t('update.check')}</button>
       </div>
 
+      {ctxMenu && sel.length > 0 && (
+        <ContextMenu x={ctxMenu.x} y={ctxMenu.y} title={single ? basename(single.path) : t('vault.selected', { count: sel.length })}
+          items={fileActions.filter((a) => !viewOnly || a.enabled)} onPick={(a) => { setCtxMenu(null); a.run(); }} />
+      )}
+      {beforeOpen && (
+        <BeforeOpenDialog info={beforeOpen} viewOnly={viewOnly} online={online} name={name} onCancel={() => setBeforeOpen(null)}
+          onOpen={(u, l) => void confirmOpen(u, l)} />
+      )}
       {dialog && (
         <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files} reviewBlock={reviewBlock}
           canConvert={platform === 'win32' && solidWorks}
@@ -1119,8 +1264,9 @@ function StatePill({ file, online, name }: { file: FileEntry; online: boolean; n
   return <span className="pill available">● {t('state.available')}</span>;
 }
 
-function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, tracked }: {
+function HistoryPanel({ path, mode, onClose, lang, mine, onRestored, onError, notes, tracked }: {
   path: string;
+  mode: 'comments' | 'history';
   notes: ReactNode;
   tracked: boolean;
   onClose(): void;
@@ -1140,9 +1286,9 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, t
     setEntries(null);
     setError(null);
     setPicked([]);
-    if (!tracked) return setEntries([]);
+    if (!tracked || mode !== 'history') return setEntries([]);
     mv.history(path).then((r) => (r.ok ? setEntries(r.value) : setError(r.error)));
-  }, [path, tracked]);
+  }, [path, tracked, mode]);
 
   async function save(e: HistoryEntry, index: number) {
     const label = e.revisions.length ? `rev${e.revisions[e.revisions.length - 1]}` : `v${e.label.replace('–', '0')}`;
@@ -1153,20 +1299,21 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, t
   }
 
   return (
-    <aside className="side" aria-label={t('history.title')}>
+    <aside className="side" aria-label={t(mode === 'history' ? 'history.title' : 'notes.title')}>
       <header>
         <div className="grow">
           <h3>{basename(path)}</h3>
-          <div className="muted small">{t('panel.subtitle')}</div>
+          <div className="muted small">{t(mode === 'history' ? 'history.title' : 'notes.title')}</div>
         </div>
         <button onClick={onClose} aria-label={t('common.close')}>✕</button>
       </header>
       <div className="body">
         {error && <div className="warnbox" style={{ margin: 10 }}>{tErr(error)}</div>}
         {saved && <div className="banner info" style={{ margin: 10 }}>{t('history.saved', { file: saved })}</div>}
-        {notes}
-        <SnapshotList path={path} mine={mine} onRestored={onRestored} onError={onError} lang={lang} />
-        {tracked && (
+        {mode === 'comments' && notes}
+        {mode === 'history' && <SnapshotList path={path} mine={mine} onRestored={onRestored} onError={onError} lang={lang} />}
+        {mode === 'history' && !tracked && <div className="muted small notes-pad">{t('history.notTracked')}</div>}
+        {mode === 'history' && tracked && (
           <div className="hist-head row">
             <span className="grow">{t('history.title')}</span>
             {entries && entries.length > 1 && (
@@ -1176,8 +1323,8 @@ function HistoryPanel({ path, onClose, lang, mine, onRestored, onError, notes, t
             )}
           </div>
         )}
-        {!entries && !error && <div className="empty"><span className="spinner" /></div>}
-        {entries?.map((e, i) => (
+        {mode === 'history' && !entries && !error && <div className="empty"><span className="spinner" /></div>}
+        {mode === 'history' && entries?.map((e, i) => (
           <div className="hist" key={e.commit}>
             <div className="row">
               {entries.length > 1 && (
@@ -1611,4 +1758,94 @@ function Dialogs(props: {
 
 function topLevel(all: string[]): string[] {
   return all.filter((f) => !f.includes('/')).sort();
+}
+
+/** Shown before opening a file: newer versions of it and what it uses, and a warning when it is not checked out. */
+function BeforeOpenDialog({ info, viewOnly, online, name, onCancel, onOpen }: {
+  info: BeforeOpen;
+  viewOnly: boolean;
+  online: boolean;
+  name(login: string): string;
+  onCancel(): void;
+  onOpen(update: string[], lock: string[]): void;
+}) {
+  const { t } = useI18n();
+  const [getNewer, setGetNewer] = useState(true);
+  const available = info.notMine.filter((f) => f.lockState === 'available' && f.inWorkspace);
+  const [lockToo, setLockToo] = useState(false);
+  const title = info.paths.length === 1 ? t('open.title', { name: basename(info.paths[0]) }) : t('open.titleMany', { count: info.paths.length });
+  const opened = new Set(info.paths);
+  return (
+    <Modal title={title} onClose={onCancel} wide
+      footer={<>
+        <button onClick={onCancel}>{t('common.cancel')}</button>
+        <button className="primary" onClick={() => onOpen(getNewer ? info.newer : [], lockToo ? available.map((f) => f.path) : [])}>
+          {getNewer && info.newer.length ? t('open.getAndOpen', { count: info.newer.length }) : t('open.open')}
+        </button>
+      </>}>
+      {info.newer.length > 0 && <>
+        <p>{t('open.newerText', { count: info.newer.length })}</p>
+        <ul className="open-list">
+          {info.newer.map((p) => (
+            <li key={p}>
+              <code>{basename(p)}</code>
+              {dirname(p) && <span className="muted small"> {dirname(p)}</span>}
+              {!opened.has(p) && <span className="tag">{t('open.usedFile')}</span>}
+            </li>
+          ))}
+        </ul>
+        <label className="row"><input type="checkbox" checked={getNewer} onChange={(e) => setGetNewer(e.target.checked)} /> {t('open.getNewer')}</label>
+        <p className="muted small">{t('open.newerHint')}</p>
+      </>}
+      {info.notMine.length > 0 && (
+        <div className="warnbox">
+          <b>{t(info.notMine.length === 1 ? 'open.notMineTitle' : 'open.notMineTitleMany', { count: info.notMine.length })}</b>
+          <ul className="open-list">
+            {info.notMine.map((f) => (
+              <li key={f.path}>
+                <code>{basename(f.path)}</code>{' '}
+                {f.lockState === 'locked-by-other'
+                  ? <span className="tag bad">{t('open.lockedBy', { owner: name(f.lock!.owner) })}</span>
+                  : <span className="tag">{t('open.notCheckedOut')}</span>}
+              </li>
+            ))}
+          </ul>
+          <div className="small">{t('open.notMineText')}</div>
+          {available.length > 0 && !viewOnly && online && (
+            <label className="row" style={{ marginTop: 8 }}>
+              <input type="checkbox" checked={lockToo} onChange={(e) => setLockToo(e.target.checked)} />
+              {t('open.checkoutToo', { count: available.length })}
+            </label>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** The right-click menu, kept inside the window. */
+function ContextMenu<T extends { id: string; label: string; enabled: boolean; danger?: boolean; group: number }>({ x, y, title, items, onPick }: {
+  x: number;
+  y: number;
+  title: string;
+  items: T[];
+  onPick(item: T): void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const { width, height } = el.getBoundingClientRect();
+    setPos({ left: Math.max(4, Math.min(x, window.innerWidth - width - 4)), top: Math.max(4, Math.min(y, window.innerHeight - height - 4)) });
+  }, [x, y]);
+  return (
+    <div ref={ref} className="menu ctx" role="menu" style={pos} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
+      <div className="ctx-head muted small">{title}</div>
+      {items.map((a, i) => (
+        <button key={a.id} role="menuitem" disabled={!a.enabled} className={`${a.danger ? 'danger' : ''}${i > 0 && items[i - 1].group !== a.group ? ' sep' : ''}`}
+          onClick={() => onPick(a)}>{a.label}</button>
+      ))}
+    </div>
+  );
 }
