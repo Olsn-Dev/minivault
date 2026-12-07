@@ -25,6 +25,13 @@
   <p><a class="button" href="https://github.com/Olsn-Dev/minivault/releases/latest">Download</a></p>
 
   <div class="card">
+    <h2>Purpose</h2>
+    <p>MiniVault exists to help engineers keep track of their CAD files: who is working on which
+    file, what changed between versions, and which version was released. It is a file
+    management and version control tool, nothing else. MiniVault does not use artificial
+    intelligence, does not generate, edit or analyse images, and does not create any content
+    of its own.</p>
+
     <h2>What it does</h2>
     <ul>
       <li>Check out a file so others know you are working on it, and check it in with a note.</li>
@@ -36,8 +43,21 @@
     <h2>Google Drive storage (beta)</h2>
     <p>As an option, a team can keep the file contents in Google Drive instead of GitHub's file
     storage, while the history stays on GitHub. This feature is a beta: do not rely on it for files
-    you have no other copy of. MiniVault only asks for access to the files it creates itself in
-    your Drive (the <code>drive.file</code> permission), never to your other files.</p>
+    you have no other copy of.</p>
+
+    <h2>How MiniVault uses Google user data</h2>
+    <p>MiniVault uses Google APIs only when a team turns on Google Drive storage, and only for
+    that purpose. It asks for the <code>drive.file</code> permission, so it can only see the files
+    and folders it creates itself in your Drive, never your other files. With it, MiniVault:</p>
+    <ul>
+      <li>creates a MiniVault folder in your Drive and shares it with your team's Google addresses;</li>
+      <li>uploads the versions of your CAD files to that folder, and downloads them again when
+      you or a teammate open them;</li>
+      <li>shows the Google account you signed in with and how much of your Google storage is used.</li>
+    </ul>
+    <p>The data goes only between your computer and Google. It is not sent to the makers of
+    MiniVault or to anyone else, and it is not used for advertising or to train AI models. See the
+    <a href="privacy.html">privacy policy</a>.</p>
   </div>
 
   <footer>
