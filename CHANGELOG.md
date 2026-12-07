@@ -4,6 +4,8 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-07
+
 ### Added
 - **Check before opening.** Opening a file (double-click or **Open**) first checks whether it, or a file it uses, has a newer version on the server. Only those files are offered for download, and the rest of the vault stays as it is until **Get latest**, which saves data and Git LFS bandwidth. Opening a file you have not checked out shows a warning that changes cannot be saved, with an option to check it out first.
 - **Right-click menu** on files in the Files and Structure tabs, with the same actions as the bar at the bottom, plus **Show in folder**.

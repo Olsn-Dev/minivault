@@ -1,6 +1,6 @@
 {
   "name": "minivault",
-  "version": "0.7.0",
+  "version": "1.0.2",
   "description": "Simple check-out/check-in and version control for SolidWorks, using a private GitHub repo with Git LFS as storage",
   "main": "dist/main.mjs",
   "scripts": {
