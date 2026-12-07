@@ -99,6 +99,9 @@ function buildEnv(ctx: GitContext, extra?: Record<string, string>): Record<strin
     env[`GIT_CONFIG_VALUE_${i}`] = v;
   });
   if (ctx.globalConfigPath) env.GIT_CONFIG_GLOBAL = ctx.globalConfigPath;
+  // Git LFS may start MiniVault's Drive transfer agent with the app's own executable (see
+  // drive.ts); in Electron that only runs as plain Node with this set. Git itself ignores it.
+  if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = '1';
   return { ...env, ...extra };
 }
 

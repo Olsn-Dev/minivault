@@ -13,6 +13,8 @@
 //   reviews/<id>.json   a request to review one version of a file (Review)
 //   changes/<id>.json   a change order that groups files (Change)
 //   settings.json       vault-wide settings (BoardSettings)
+//   storage.json        where file contents live: GitHub LFS (no file) or a Google Drive folder
+//                       (StorageSetting, see drive.ts). The admin's choice, followed by everyone.
 //   links/<id>.json     a file added to an assembly in MiniVault only (StructureLink)
 //   ignores/<id>.json   a missing reference of an assembly the team chose to ignore (IgnoredReference)
 //   requests/<id>.json  someone asks the person who has a file checked out for it (FileRequest)
@@ -29,6 +31,7 @@ import { retryRefRace, type RunOptions, type RunResult } from './git.ts';
 import type { Review } from './workflow.ts';
 import type { SwReference } from './solidworks.ts';
 import type { SwKind } from './structure.ts';
+import { isStorageSetting, type StorageSetting } from './drive.ts';
 
 export { latestReview, mentions, reviewState } from './workflow.ts';
 
@@ -37,6 +40,8 @@ const PRESENCE_REFS = 'refs/minivault/presence/';
 const PRESENCE_LOCAL = 'refs/minivault-presence/';
 const REMOTE_REF = `refs/remotes/origin/${NOTES_BRANCH}`;
 const SETTINGS_FILE = 'settings.json';
+const STORAGE_FILE = 'storage.json';
+export const DEFAULT_STORAGE: StorageSetting = { kind: 'github-lfs' };
 
 export interface Note {
   id: string;
@@ -147,6 +152,8 @@ export interface Board {
   ignores: IgnoredReference[];
   requests: FileRequest[];
   settings: BoardSettings;
+  /** Where file contents live. A vault without storage.json uses GitHub LFS, as before 2.0. */
+  storage: StorageSetting;
   /** True when the server could not be reached and this is the copy from the last download. */
   offline: boolean;
 }
@@ -282,10 +289,10 @@ export class Notes {
   }
 
   private async read(commit: string | null): Promise<Omit<Board, 'offline'>> {
-    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], requests: [], settings: { ...DEFAULT_BOARD_SETTINGS } };
+    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], requests: [], settings: { ...DEFAULT_BOARD_SETTINGS }, storage: { ...DEFAULT_STORAGE } };
     if (!commit) return board;
     const ls = await this.run(['ls-tree', '-r', '--name-only', commit]);
-    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || /^(notes|reviews|changes|links|ignores|requests)\/[^/]+\.json$/.test(f));
+    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || f === STORAGE_FILE || /^(notes|reviews|changes|links|ignores|requests)\/[^/]+\.json$/.test(f));
     if (files.length === 0) return board;
     const out = await this.run(['cat-file', '--batch'], { input: files.map((f) => `${commit}:${f}`).join('\n') + '\n' });
     const texts = parseBatch(out.stdout);
@@ -299,6 +306,8 @@ export class Notes {
       if (f === SETTINGS_FILE) {
         const s = v as Partial<BoardSettings>;
         board.settings = { requireReview: s?.requireReview === true };
+      } else if (f === STORAGE_FILE) {
+        if (isStorageSetting(v)) board.storage = v;
       } else if (f.startsWith('notes/') && isNote(v)) board.notes.push(v);
       else if (f.startsWith('reviews/') && isReview(v)) board.reviews.push(v);
       else if (f.startsWith('changes/') && isChange(v)) board.changes.push(v);
@@ -665,6 +674,19 @@ export class Notes {
   setSettings(patch: Partial<BoardSettings>): Promise<void> {
     return this.write('Change vault settings', (b) => ({
       put: [{ file: SETTINGS_FILE, data: { ...b.settings, ...patch } }],
+      remove: [],
+    }));
+  }
+
+  /**
+   * Chooses where the vault's file contents live, for everyone (only admins should be offered
+   * this). Copy the existing objects to Drive before switching (see copyObjectsToDrive).
+   */
+  setStorage(storage: StorageSetting): Promise<void> {
+    if (!isStorageSetting(storage)) return Promise.reject(new NotesError('empty'));
+    const data: StorageSetting = { ...storage, setBy: this.me, setAt: new Date().toISOString() };
+    return this.write(storage.kind === 'google-drive' ? 'Store files in Google Drive' : 'Store files with GitHub LFS', () => ({
+      put: [{ file: STORAGE_FILE, data }],
       remove: [],
     }));
   }

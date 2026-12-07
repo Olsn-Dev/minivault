@@ -13,6 +13,8 @@ await build({
   external: ['electron'],
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
+// Git LFS starts this as a separate program for vaults that keep files in Google Drive (see src/core/drive.ts).
+await build({ ...common, entryPoints: ['src/core/drive-agent.ts'], outfile: 'dist/drive-agent.mjs', platform: 'node', format: 'esm' });
 await build({ ...common, entryPoints: ['src/main/preload.ts'], outfile: 'dist/preload.cjs', platform: 'node', format: 'cjs', external: ['electron'] });
 await build({ ...common, entryPoints: ['src/renderer/index.tsx'], outfile: 'dist/renderer.js', platform: 'browser', format: 'iife', target: 'chrome130', jsx: 'automatic' });
 await cp('src/renderer/index.html', 'dist/index.html');
