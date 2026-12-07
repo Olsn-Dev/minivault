@@ -504,7 +504,7 @@ export const sv: Record<MessageKey, string> = {
   'guide.release.title': 'Släpp revisioner',
   'guide.release.text': 'Be en kollega granska detaljen innan den går till tillverkning. Släpp revision ger den sedan bokstaven A, B, C … Större ändringar kan samlas i ett ändringsärende under Ändringar. Exportera sparar släppta filer till leverantörer.',
   'guide.more.title': 'Struktur, händelser och inställningar',
-  'guide.more.text': 'Struktur visar sammanställningar och stycklistor. Händelser visar vad laget har gjort. Team bjuder in fler, och ⚙ har inställningarna. Den här guiden öppnar du igen med knappen Guide högst upp.',
+  'guide.more.text': 'Struktur visar sammanställningar och stycklistor. Händelser visar vad laget har gjort. Team bjuder in fler, och Inställningar har inställningarna. De finns, liksom knappen Guide som öppnar den här guiden igen, i kolumnen till vänster.',
   // ----- Versioner, egenskaper, granskning, ändringsärenden (0.5.0) -----
   'action.settings': 'Inställningar',
   'col.description': 'Beskrivning',
@@ -785,4 +785,8 @@ export const sv: Record<MessageKey, string> = {
   'dlg.dupAddAnyway': 'Lägg till ändå',
   'dlg.dupExists': 'finns redan i',
   'dlg.dupHint': 'Byt namn på filen först om det är en annan detalj.',
+  'figure.files': 'Filer',
+  'figure.mine': 'Utcheckade av mig',
+  'figure.newer': 'Nyare på servern',
+  'figure.storage': 'Lagring, {used} av {quota}',
 };

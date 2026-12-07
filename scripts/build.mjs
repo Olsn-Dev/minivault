@@ -18,11 +18,3 @@ await build({ ...common, entryPoints: ['src/renderer/index.tsx'], outfile: 'dist
 await cp('src/renderer/index.html', 'dist/index.html');
 await cp('src/renderer/styles.css', 'dist/styles.css');
 await cp('assets/logo-mono.svg', 'dist/logo-mono.svg');
-// Fonts are bundled (the app works offline): Anton and Space Mono, both SIL Open Font License.
-const fonts = {
-  'anton-400.woff2': '@fontsource/anton/files/anton-latin-400-normal.woff2',
-  'space-mono-400.woff2': '@fontsource/space-mono/files/space-mono-latin-400-normal.woff2',
-  'space-mono-700.woff2': '@fontsource/space-mono/files/space-mono-latin-700-normal.woff2',
-};
-await mkdir('dist/fonts', { recursive: true });
-for (const [name, src] of Object.entries(fonts)) await cp(`node_modules/${src}`, `dist/fonts/${name}`);

@@ -516,7 +516,7 @@ export const en = {
   'guide.release.title': 'Release revisions',
   'guide.release.text': 'Before a part goes to manufacturing, ask a colleague to review it. Release revision then gives it the letter A, B, C … Bigger changes can be collected in a change order under Changes. Export saves released files for suppliers.',
   'guide.more.title': 'Structure, activity and settings',
-  'guide.more.text': 'Structure shows assemblies and bills of materials. Activity shows what the team has done. Team invites more people, and ⚙ holds the settings. You can open this guide again with the Guide button at the top.',
+  'guide.more.text': 'Structure shows assemblies and bills of materials. Activity shows what the team has done. Team invites more people, and Settings holds the settings. You find them, and the Guide button to open this guide again, in the column on the left.',
   // ----- Versions, properties, reviews, change orders (0.5.0) -----
   'action.settings': 'Settings',
   'col.description': 'Description',
@@ -797,4 +797,8 @@ export const en = {
   'dlg.dupAddAnyway': 'Add anyway',
   'dlg.dupExists': 'already exists in',
   'dlg.dupHint': 'Rename the file first if it is a different part.',
+  'figure.files': 'Files',
+  'figure.mine': 'Checked out by me',
+  'figure.newer': 'Newer on server',
+  'figure.storage': 'Storage, {used} of {quota}',
 } as const;
