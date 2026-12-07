@@ -3,7 +3,7 @@ import type { Lang, MessageKey, Params } from '../i18n/index.ts';
 import type { GitHubOrg, GitHubRepo, GitHubUser, TeamInfo } from '../core/github.ts';
 import type { ActivityEntry, CheckoutResult, GetLatestResult, HistoryEntry, PropertyProblem, Snapshot, StorageUsage, VaultStatus } from '../core/vault.ts';
 import type { StructureIndex } from '../core/structure.ts';
-import type { Board, BoardSettings, Change, ChangeStatus, Note, Review } from '../core/notes.ts';
+import type { Board, BoardSettings, Change, ChangeStatus, CommentImage, FileRequest, Note, Presence, Review } from '../core/notes.ts';
 import type { SwReference } from '../core/solidworks.ts';
 import type { NoteBlock } from '../core/update.ts';
 
@@ -19,7 +19,8 @@ export type Theme = 'system' | 'light' | 'dark';
 /** Commands from the menu bar (macOS), carried out by the UI. */
 export type MenuCommand =
   | 'addFiles' | 'newFolder' | 'getLatest' | 'switchVault' | 'settings' | 'team' | 'guide' | 'checkUpdate' | 'find'
-  | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity'
+  | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity' | 'tab:check'
+  | 'getSelected' | 'favorite' | 'copyLink' | 'requestFile'
   | 'open' | 'showInFolder' | 'checkout' | 'checkin' | 'undo' | 'snapshot' | 'comments' | 'history' | 'release'
   | 'move' | 'delete' | 'forceUnlock';
 
@@ -40,6 +41,20 @@ export interface AppInfo {
   solidWorks: boolean;
   /** Write the version and revision into SolidWorks files at check-in and release. */
   writeProperties: boolean;
+  /** Notifications for mentions, to-dos and reviews; undefined until chosen at the first start. */
+  notifications?: boolean;
+  /** What this person shares with the team; undefined until chosen at the first start. */
+  presence?: PresenceMode;
+}
+
+/** What a person shares with the team: nothing, only that they are online, or also what they work on. */
+export type PresenceMode = 'off' | 'online' | 'activity';
+
+/** A link to a file in a vault, opened from outside (minivault://open?vault=owner/repo&file=path). */
+export interface FileLink {
+  owner: string;
+  repo: string;
+  file: string;
 }
 
 export interface VaultRef {
@@ -101,6 +116,14 @@ export interface MiniVaultApi {
   setTheme(theme: Theme): Promise<void>;
   setTutorialSeen(): Promise<void>;
   setWriteProperties(on: boolean): Promise<void>;
+  /** The choices made at the first start (or later in Settings). */
+  setSharing(choice: { notifications?: boolean; presence?: PresenceMode }): Promise<void>;
+  /** Brings the window to the front (e.g. after a click on a notification). */
+  focusWindow(): Promise<void>;
+  /** A file link that started or woke the app and has not been handled yet. */
+  takeLink(): Promise<FileLink | null>;
+  /** Copies a minivault:// link to a file in the open vault; resolves to the link. */
+  copyLink(file: string): Promise<Result<string>>;
 
   /** oldSignIn: a sign-in from before 0.3.0 was dropped; the user must sign in again. */
   currentUser(): Promise<Result<{ user: GitHubUser | null; configured: boolean; oldSignIn?: boolean }>>;
@@ -138,7 +161,10 @@ export interface MiniVaultApi {
   resumeUpload(): Promise<Result<CheckinView>>;
   undoCheckout(paths: string[], discard: boolean): Promise<Result<{ ok: true; backupDir?: string } | { ok: false; modified: string[] }>>;
   forceUnlock(path: string): Promise<Result<void>>;
-  addFiles(destFolder: string): Promise<Result<string[]>>;
+  /** Lets the user pick files to add (nothing is added yet). */
+  chooseFiles(): Promise<Result<string[]>>;
+  /** Copies these files (full paths on this computer) into the vault folder `destFolder`. */
+  addFiles(paths: string[], destFolder: string): Promise<Result<string[]>>;
   createFolder(folder: string): Promise<Result<CheckinView>>;
   moveFiles(paths: string[], destFolder: string): Promise<Result<CheckinView>>;
   deleteFiles(paths: string[], message: string): Promise<Result<CheckinView & { backupDir?: string }>>;
@@ -172,7 +198,13 @@ export interface MiniVaultApi {
   deleteSnapshots(ids: string[] | null): Promise<Result<void>>;
   /** Comments and to-dos on files, shared through the vault. offline: shown from the last download. */
   notes(): Promise<Result<{ notes: Note[]; offline: boolean }>>;
-  addNote(path: string, text: string, todo: boolean, assignee?: string, due?: string): Promise<Result<Note>>;
+  addNote(path: string, text: string, todo: boolean, assignee?: string, due?: string, images?: Omit<CommentImage, 'id'>[]): Promise<Result<Note>>;
+  commentImage(id: string): Promise<Result<CommentImage | null>>;
+  /** Asks the person who has the file checked out for it. */
+  requestFile(path: string, message?: string): Promise<Result<FileRequest>>;
+  closeRequest(id: string): Promise<Result<void>>;
+  /** What the team shares about being online. */
+  presence(): Promise<Result<Presence[]>>;
   setNoteDone(id: string, done: boolean): Promise<Result<void>>;
   /** Who a to-do is for and when it is due; null clears. */
   updateTodo(id: string, patch: { assignee?: string | null; due?: string | null }): Promise<Result<void>>;
@@ -217,15 +249,15 @@ export interface MiniVaultApi {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'focusWindow', 'takeLink', 'copyLink',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
-  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'addFiles',
+  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'chooseFiles', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
-  'notes', 'addNote', 'setNoteDone', 'updateTodo', 'deleteNote',
+  'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',

@@ -15,14 +15,14 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { git, GitError, looksLikeNetworkError, type GitContext, type RunResult } from './git.ts';
+import { git, GitError, looksLikeNetworkError, retryRefRace, type GitContext, type RunResult } from './git.ts';
 import { t, type MessageKey, type Params } from '../i18n/index.ts';
 import type { ExportRow } from './export.ts';
 import { createHash } from 'node:crypto';
 import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
 import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
-import { Notes, NotesError, reviewState, type FileSummary, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
+import { Notes, NotesError, reviewState, type FileSummary, type CommentImage, type FileRequest, type Presence, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
 import { PROP_REVISION, PROP_VERSION, versionLabel } from './labels.ts';
 
 export const LOCKABLE_EXTENSIONS = ['sldprt', 'sldasm', 'slddrw', 'step', 'stp', 'pdf'];
@@ -422,7 +422,9 @@ export class Vault {
   // ----- Status -----
 
   async fetch(): Promise<void> {
-    await this.g(['fetch', REMOTE, '--tags', '--force']);
+    const args = ['fetch', REMOTE, '--tags', '--force'];
+    const r = await retryRefRace(() => this.g(args, true));
+    if (r.exitCode !== 0) throw new GitError(args, r.exitCode, r.stdout, r.stderr);
   }
 
   /** The LFS server address, e.g. https://github.com/org/repo.git/info/lfs */
@@ -853,20 +855,23 @@ export class Vault {
     } catch {
       // Offline: answer from the last download.
     }
-    return this.serial(async () => {
-      const upstream = new Set(await this.changedUpstream());
-      const want = [...new Set(paths)].filter((p) => upstream.has(p));
-      if (!want.length) return [];
-      const onServer = await this.blobs(UPSTREAM, want);
-      const folders = await this.sparseFolders();
-      const tags = new Map(splitZ((await this.g(['ls-files', '-z', '-t', '--', ...want])).stdout).map((e) => [e.slice(2), e[0]]));
-      const inScope = (p: string) => {
-        const tag = tags.get(p);
-        if (tag) return tag !== 'S';
-        return folders === null || folders.some((f) => p.startsWith(`${f.replace(/^\/|\/$/g, '')}/`));
-      };
-      return want.filter((p) => onServer.has(p) && inScope(p));
-    });
+    return this.serial(() => this.newerInScope(paths));
+  }
+
+  /** The files among `paths` that are newer on the server, still exist there, and belong on this computer. */
+  private async newerInScope(paths: string[]): Promise<string[]> {
+    const upstream = new Set(await this.changedUpstream());
+    const want = [...new Set(paths)].filter((p) => upstream.has(p));
+    if (!want.length) return [];
+    const onServer = await this.blobs(UPSTREAM, want);
+    const folders = await this.sparseFolders();
+    const tags = new Map(splitZ((await this.g(['ls-files', '-z', '-t', '--', ...want])).stdout).map((e) => [e.slice(2), e[0]]));
+    const inScope = (p: string) => {
+      const tag = tags.get(p);
+      if (tag) return tag !== 'S';
+      return folders === null || folders.some((f) => p.startsWith(`${f.replace(/^\/|\/$/g, '')}/`));
+    };
+    return want.filter((p) => onServer.has(p) && inScope(p));
   }
 
   /**
@@ -877,9 +882,7 @@ export class Vault {
   updateFiles(paths: string[]): Promise<GetLatestResult> {
     return this.serial(async () => {
       await this.assertWritable();
-      const upstream = new Set(await this.changedUpstream());
-      const onServer = await this.blobs(UPSTREAM, [...new Set(paths)].filter((p) => upstream.has(p)));
-      const todo = [...onServer.keys()];
+      const todo = await this.newerInScope(paths);
       if (!todo.length) return { ok: true, updated: [] };
       const { modified, untracked } = await this.dirtyFiles();
       const conflicts = todo.filter((p) => modified.has(p) || untracked.has(p));
@@ -2117,7 +2120,7 @@ export class Vault {
     }
   }
 
-  addNote(filePath: string, text: string, todo: boolean, extra: { assignee?: string; due?: string } = {}): Promise<Note> {
+  addNote(filePath: string, text: string, todo: boolean, extra: { assignee?: string; due?: string; images?: Omit<CommentImage, 'id'>[] } = {}): Promise<Note> {
     return this.onBoard(() => this.notesApi.add(filePath, text, todo, extra));
   }
 
@@ -2131,6 +2134,34 @@ export class Vault {
 
   deleteNote(id: string): Promise<void> {
     return this.onBoard(() => this.notesApi.remove(id));
+  }
+
+  /** A picture pasted into a comment. */
+  commentImage(id: string): Promise<CommentImage | null> {
+    return this.notesApi.image(id);
+  }
+
+  /** Asks the person who has `p` checked out for it. */
+  requestFile(p: string, message = ''): Promise<FileRequest> {
+    return this.onBoard(async () => {
+      const lock = (await this.locks()).find((l) => l.path === p);
+      if (!lock || lock.owner === this.opts.me) throw new VaultError('err.requestNotLocked');
+      return this.notesApi.requestFile(p, lock.owner, message);
+    });
+  }
+
+  closeRequest(id: string): Promise<void> {
+    return this.onBoard(() => this.notesApi.closeRequest(id));
+  }
+
+  /** Shares whether this person is online (and, if they want, what they work on). */
+  setPresence(p: Omit<Presence, 'login' | 'at'>): Promise<void> {
+    return this.notesApi.setPresence(p);
+  }
+
+  /** What everyone in the team shares. */
+  presence(): Promise<Presence[]> {
+    return this.notesApi.presence();
   }
 
   /** Asks someone to review the version of `p` on the server. It must be checked in and uploaded. */

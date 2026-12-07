@@ -101,6 +101,10 @@ interface Props {
   onUnlink(id: string): void;
   onIgnore(assembly: string, name: string): void;
   onUnignore(id: string): void;
+  /** Gets the latest version of these files (left out when that is not possible). */
+  onGetLatest?(paths: string[]): void;
+  /** Starred files: shown first among the top assemblies, with a star. */
+  favorites?: Set<string>;
 }
 
 /** Picks the assembly to show a file under, and how many. */
@@ -188,7 +192,9 @@ export function StructureTab(props: Props) {
     .map((n) => n.path)
     .filter(matches)
     .sort((a, b) => basename(a).localeCompare(basename(b)));
-  const roots = index.roots.filter(matches);
+  const fav = props.favorites ?? new Set<string>();
+  // Starred top assemblies first, the rest in their usual order.
+  const roots = index.roots.filter(matches).sort((a, b) => Number(fav.has(b)) - Number(fav.has(a)));
 
   const isOpen = (key: string, depth: number) => openRows[key] ?? depth === 0;
   const toggleOpen = (key: string, depth: number) => saveOpen({ ...openRows, [key]: !isOpen(key, depth) });
@@ -294,6 +300,7 @@ export function StructureTab(props: Props) {
                 : <span className="twisty" />}
               <Thumb file={f} onShow={props.onPreview} />
               <span className="type">{TYPE[kind]}</span>
+              {path && fav.has(path) && <span className="star on" aria-label={t('fav.title')}>★</span>}
               <span className="name" title={path ?? child?.name}>{path ? basename(path) : child?.name}</span>
               {hasKids && !open && summary && <span className="tree-count">{summary}</span>}
               {dw.elsewhere.length > 0 && (
@@ -360,6 +367,9 @@ export function StructureTab(props: Props) {
           </span>
         ) : <span className="grow muted small">{t('structure.hint')}</span>}
         {asm && <button onClick={() => props.onOpenMany([asm, ...below].filter((p) => byPath.get(p)?.inWorkspace))}>{t('structure.openAll')}</button>}
+        {asm && props.onGetLatest && [asm, ...below].some((p) => byPath.get(p)?.newerOnServer) && (
+          <button onClick={() => props.onGetLatest!([asm, ...below].filter((p) => byPath.has(p)))}>{t('structure.getLatest')}</button>
+        )}
         {asm && <button onClick={() => props.onSelectMany([asm, ...below].filter((p) => byPath.has(p)))}>{t('structure.selectAll')}</button>}
         {asm && <button onClick={() => props.onBom(asm)}>{t('structure.bom')}</button>}
         {singleNode && singleNode.kind !== 'drawing' && <button onClick={() => setAddFor(single)}>{t('structure.addTo')}</button>}

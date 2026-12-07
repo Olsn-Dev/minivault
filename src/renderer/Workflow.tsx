@@ -5,7 +5,7 @@ import type { FileEntry, HistoryEntry } from '../core/vault.ts';
 import type { BoardSettings, Change, ChangeStatus } from '../core/notes.ts';
 import { reviewState, type Review } from '../core/workflow.ts';
 import { description, partNumber, versionLabel } from '../core/labels.ts';
-import type { ErrorInfo, VersionView } from '../shared/api.ts';
+import type { ErrorInfo, PresenceMode, VersionView } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
@@ -314,16 +314,24 @@ function ChangeDialog({ change, files, onClose, onSave }: { change: Change | nul
 // ----- Properties -----
 
 /** The custom properties read from a SolidWorks file. */
+/** The file's custom properties, folded away until opened (the choice is remembered). */
 export function PropertiesBox({ properties }: { properties?: Record<string, string> }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(() => localStorage.getItem('minivault.propsOpen') === '1');
   const entries = Object.entries(properties ?? {}).sort((a, b) => a[0].localeCompare(b[0]));
   if (!entries.length) return null;
+  const toggle = () => {
+    localStorage.setItem('minivault.propsOpen', open ? '0' : '1');
+    setOpen(!open);
+  };
   return (
     <section className="notes-section">
-      <div className="hist-head">{t('props.title')}</div>
-      <table className="props">
-        <tbody>{entries.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody>
-      </table>
+      <button className="hist-head fold" aria-expanded={open} onClick={toggle}>{open ? '▾' : '▸'} {t('props.title')} ({entries.length})</button>
+      {open && (
+        <table className="props">
+          <tbody>{entries.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody>
+        </table>
+      )}
     </section>
   );
 }
@@ -444,8 +452,11 @@ export function CompareDialog({ path, a, b, onClose }: { path: string; a: Histor
 
 // ----- Settings -----
 
-export function SettingsDialog({ board, offline, isWindows, viewOnly, onClose, onBoard, onViewOnly }: {
+export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, onSharing, onClose, onBoard, onViewOnly }: {
   board: BoardSettings | null;
+  /** Notifications and what is shared with the team, chosen at the first start. */
+  sharing: { notifications?: boolean; presence?: PresenceMode } | null;
+  onSharing(): void;
   offline: boolean;
   isWindows: boolean;
   viewOnly: boolean;
@@ -485,6 +496,15 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, onClose, o
           {t('settings.viewOnly')}
         </label>
         <p className="muted small">{t(viewOnly ? 'settings.viewOnlyOffHint' : 'settings.viewOnlyHint')}</p>
+        <div className="row">
+          <span className="grow small">
+            {t('settings.sharingNow', {
+              notify: t(sharing?.notifications ? 'sharing.notifyYes' : 'sharing.notifyNo'),
+              presence: t(`sharing.presence.${sharing?.presence ?? 'off'}`),
+            })}
+          </span>
+          <button onClick={onSharing}>{t('settings.sharingChange')}</button>
+        </div>
       </div>
       <hr />
       <div className="stack" style={{ gap: 6 }}>

@@ -935,3 +935,39 @@ test('before opening, only the opened file and its references are brought up to 
   const s2 = await b.status();
   assert.ok(s2.files.filter((f) => f.path.startsWith('Lazy/')).every((f) => !f.modified && !f.newerOnServer));
 });
+
+test('pictures in comments, asking for a checked-out file, and who is online', async () => {
+  const A_FILE = 'Ask/x.sldprt';
+  const b = await freshBertil();
+  await anna.getLatest();
+  await fsp.mkdir(path.dirname(file(anna, A_FILE)), { recursive: true });
+  await fsp.writeFile(file(anna, A_FILE), randomBytes(500));
+  assert.equal((await anna.checkin([A_FILE], 'Ask')).status, 'done');
+  await b.getLatest();
+  const pic = randomBytes(3000).toString('base64');
+  const note = await anna.addNote(A_FILE, '', false, { images: [{ type: 'image/png', data: pic }] });
+  assert.equal(note.images?.length, 1);
+  await b.board();
+  assert.equal((await b.commentImage(note.images![0]))?.data, pic);
+  await rejectsWith(b.addNote(A_FILE, '  ', false), 'err.noteEmpty');
+
+  // Bertil asks Anna for a file she has checked out.
+  assert.deepEqual((await anna.checkout([A_FILE])).locked, [A_FILE]);
+  await rejectsWith(anna.requestFile(A_FILE), 'err.requestNotLocked');
+  const req = await b.requestFile(A_FILE, 'Need it for the frame');
+  assert.equal(req.to, 'anna');
+  assert.equal((await anna.board()).requests.length, 1);
+  await b.requestFile(A_FILE); // asking again replaces the first request
+  assert.equal((await anna.board()).requests.length, 1);
+  await anna.undoCheckout([A_FILE]);
+  await b.closeRequest((await b.board()).requests[0].id);
+  assert.equal((await anna.board()).requests.length, 0);
+
+  // Presence: one ref per person, replaced each time.
+  await anna.setPresence({ online: true, file: 'Lazy/a.sldprt', checkedOut: 2 });
+  await b.setPresence({ online: true });
+  await anna.setPresence({ online: false });
+  const seen = await b.presence();
+  assert.deepEqual(seen.map((p) => [p.login, p.online]).sort(), [['anna', false], ['bertil', true]]);
+  assert.equal(seen.find((p) => p.login === 'anna')!.file, undefined);
+});

@@ -40,3 +40,8 @@ export function formatBytes(n: number, decimal = '.'): string {
   const s = i === 0 ? String(v) : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
   return `${s.replace('.', decimal)} ${units[i]}`;
 }
+
+/** The largest picture in a comment, as base64 (about 450 KB). */
+export const MAX_IMAGE_BASE64 = 600_000;
+/** The most pictures in one comment. */
+export const MAX_IMAGES = 4;

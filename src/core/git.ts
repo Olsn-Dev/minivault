@@ -25,6 +25,21 @@ export interface GitContext {
   globalConfigPath?: string;
 }
 
+/**
+ * Two fetches at once (the vault's and the board's) may both update the same remote-tracking
+ * ref; the second then fails to lock it. Harmless: running it again a moment later works.
+ */
+export const REF_LOCK_RACE = /cannot lock ref|unable to update local ref|but expected [0-9a-f]{7,}/i;
+
+/** Runs a fetch again (up to 3 times) when it only lost a ref-lock race with another fetch. */
+export async function retryRefRace(run: () => Promise<RunResult>): Promise<RunResult> {
+  for (let i = 0; ; i++) {
+    const r = await run();
+    if (r.exitCode === 0 || i >= 3 || !REF_LOCK_RACE.test(r.stderr)) return r;
+    await new Promise((ok) => setTimeout(ok, 200 * (i + 1)));
+  }
+}
+
 export class GitError extends Error {
   readonly exitCode: number;
   readonly stderr: string;

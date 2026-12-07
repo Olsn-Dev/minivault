@@ -15,6 +15,8 @@
 //   settings.json       vault-wide settings (BoardSettings)
 //   links/<id>.json     a file added to an assembly in MiniVault only (StructureLink)
 //   ignores/<id>.json   a missing reference of an assembly the team chose to ignore (IgnoredReference)
+//   requests/<id>.json  someone asks the person who has a file checked out for it (FileRequest)
+//   images/<id>.json    a picture pasted into a comment (CommentImage), read only when shown
 //   summaries/<blob>.json  what a SolidWorks file version holds (FileSummary), keyed by its Git
 //                       blob, so computers that do not download the files can still show the
 //                       structure, properties and previews. A version never changes, so neither
@@ -22,7 +24,8 @@
 import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import type { RunOptions, RunResult } from './git.ts';
+import { MAX_IMAGE_BASE64, MAX_IMAGES } from './limits.ts';
+import { retryRefRace, type RunOptions, type RunResult } from './git.ts';
 import type { Review } from './workflow.ts';
 import type { SwReference } from './solidworks.ts';
 import type { SwKind } from './structure.ts';
@@ -30,6 +33,8 @@ import type { SwKind } from './structure.ts';
 export { latestReview, mentions, reviewState } from './workflow.ts';
 
 export const NOTES_BRANCH = 'minivault-notes';
+const PRESENCE_REFS = 'refs/minivault/presence/';
+const PRESENCE_LOCAL = 'refs/minivault-presence/';
 const REMOTE_REF = `refs/remotes/origin/${NOTES_BRANCH}`;
 const SETTINGS_FILE = 'settings.json';
 
@@ -49,7 +54,46 @@ export interface Note {
   assignee?: string;
   /** Due date, YYYY-MM-DD. */
   due?: string;
+  /** Pictures pasted into the comment (ids of images/<id>.json). */
+  images?: string[];
 }
+
+/** A picture in a comment, stored apart so the board stays quick to read. */
+export interface CommentImage {
+  id: string;
+  type: 'image/jpeg' | 'image/png';
+  /** base64 */
+  data: string;
+}
+
+/** Someone asks the person who has a file checked out to check it in. */
+export interface FileRequest {
+  id: string;
+  path: string;
+  /** Who asks. */
+  from: string;
+  /** Who had the file checked out when asked. */
+  to: string;
+  createdAt: string;
+  message?: string;
+}
+
+/** What a person shares about themself while MiniVault runs (see Notes.setPresence). */
+export interface Presence {
+  login: string;
+  /** Their display name on GitHub, for people the vault's member list does not show. */
+  name?: string;
+  /** When this was written (ISO time). Older than a few minutes = not online. */
+  at: string;
+  /** False when MiniVault was closed. */
+  online: boolean;
+  /** The file last opened through MiniVault (only when they share what they work on). */
+  file?: string;
+  /** How many files they have checked out (only when they share what they work on). */
+  checkedOut?: number;
+}
+
+export { MAX_IMAGE_BASE64, MAX_IMAGES };
 
 export type { Review, ReviewState } from './workflow.ts';
 
@@ -101,6 +145,7 @@ export interface Board {
   changes: Change[];
   links: StructureLink[];
   ignores: IgnoredReference[];
+  requests: FileRequest[];
   settings: BoardSettings;
   /** True when the server could not be reached and this is the copy from the last download. */
   offline: boolean;
@@ -167,6 +212,18 @@ export function isIgnore(v: unknown): v is IgnoredReference {
     typeof g.author === 'string' && typeof g.createdAt === 'string';
 }
 
+export function isRequest(v: unknown): v is FileRequest {
+  const r = v as FileRequest;
+  return !!r && typeof r.id === 'string' && ID.test(r.id) && typeof r.path === 'string' && typeof r.from === 'string' &&
+    typeof r.to === 'string' && typeof r.createdAt === 'string';
+}
+
+export function isPresence(v: unknown): v is Presence {
+  const p = v as Presence;
+  return !!p && typeof p.login === 'string' && typeof p.at === 'string' && typeof p.online === 'boolean' &&
+    (p.file === undefined || typeof p.file === 'string') && (p.checkedOut === undefined || typeof p.checkedOut === 'number') && (p.name === undefined || typeof p.name === 'string');
+}
+
 export function isChange(v: unknown): v is Change {
   const c = v as Change;
   return !!c && typeof c.id === 'string' && ID.test(c.id) && typeof c.number === 'number' && typeof c.title === 'string' &&
@@ -210,7 +267,7 @@ export class Notes {
 
   /** Downloads the newest board. False when there is none on the server yet. */
   private async fetch(): Promise<boolean> {
-    const r = await this.run(['fetch', '--no-tags', 'origin', `+refs/heads/${NOTES_BRANCH}:${REMOTE_REF}`], { allowFail: true });
+    const r = await retryRefRace(() => this.run(['fetch', '--no-tags', 'origin', `+refs/heads/${NOTES_BRANCH}:${REMOTE_REF}`], { allowFail: true }));
     if (r.exitCode === 0) return true;
     if (/couldn't find remote ref|could not find remote ref/i.test(r.stderr)) {
       await this.run(['update-ref', '-d', REMOTE_REF], { allowFail: true });
@@ -225,10 +282,10 @@ export class Notes {
   }
 
   private async read(commit: string | null): Promise<Omit<Board, 'offline'>> {
-    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], settings: { ...DEFAULT_BOARD_SETTINGS } };
+    const board: Omit<Board, 'offline'> = { notes: [], reviews: [], changes: [], links: [], ignores: [], requests: [], settings: { ...DEFAULT_BOARD_SETTINGS } };
     if (!commit) return board;
     const ls = await this.run(['ls-tree', '-r', '--name-only', commit]);
-    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || /^(notes|reviews|changes|links|ignores)\/[^/]+\.json$/.test(f));
+    const files = ls.stdout.split('\n').filter((f) => f === SETTINGS_FILE || /^(notes|reviews|changes|links|ignores|requests)\/[^/]+\.json$/.test(f));
     if (files.length === 0) return board;
     const out = await this.run(['cat-file', '--batch'], { input: files.map((f) => `${commit}:${f}`).join('\n') + '\n' });
     const texts = parseBatch(out.stdout);
@@ -247,6 +304,7 @@ export class Notes {
       else if (f.startsWith('changes/') && isChange(v)) board.changes.push(v);
       else if (f.startsWith('links/') && isLink(v)) board.links.push(v);
       else if (f.startsWith('ignores/') && isIgnore(v)) board.ignores.push(v);
+      else if (f.startsWith('requests/') && isRequest(v)) board.requests.push(v);
     });
     board.notes.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     board.reviews.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
@@ -281,9 +339,11 @@ export class Notes {
 
   // ----- Comments and to-dos -----
 
-  add(filePath: string, text: string, todo: boolean, extra: { assignee?: string; due?: string } = {}): Promise<Note> {
+  add(filePath: string, text: string, todo: boolean, extra: { assignee?: string; due?: string; images?: Omit<CommentImage, 'id'>[] } = {}): Promise<Note> {
     const clean = text.trim();
-    if (!clean) return Promise.reject(new NotesError('empty'));
+    const pics = (extra.images ?? []).filter((i) => (i.type === 'image/jpeg' || i.type === 'image/png') && typeof i.data === 'string' &&
+      i.data.length > 0 && i.data.length <= MAX_IMAGE_BASE64 && /^[A-Za-z0-9+/=]+$/.test(i.data)).slice(0, MAX_IMAGES);
+    if (!clean && !pics.length) return Promise.reject(new NotesError('empty'));
     const note: Note = {
       id: newId(),
       path: filePath,
@@ -296,7 +356,12 @@ export class Notes {
     const due = cleanDate(extra.due);
     if (todo && assignee) note.assignee = assignee;
     if (todo && due) note.due = due;
-    return this.write(`Comment on ${filePath}`, () => ({ put: [noteItem(note)], remove: [] })).then(() => note);
+    const images: CommentImage[] = pics.map((i) => ({ id: newId(), type: i.type, data: i.data }));
+    if (images.length) note.images = images.map((i) => i.id);
+    return this.write(`Comment on ${filePath}`, () => ({
+      put: [noteItem(note), ...images.map((i) => ({ file: `images/${i.id}.json`, data: i }))],
+      remove: [],
+    })).then(() => note);
   }
 
   /** Marks a to-do as done or not done. Anyone with the vault may do this. */
@@ -340,8 +405,73 @@ export class Notes {
       const n = b.notes.find((x) => x.id === id);
       if (!n) return { put: [], remove: [] };
       if (n.author !== this.me) throw new NotesError('notYours');
-      return { put: [], remove: [`notes/${id}.json`] };
+      return { put: [], remove: [`notes/${id}.json`, ...(n.images ?? []).filter((i) => ID.test(i)).map((i) => `images/${i}.json`)] };
     });
+  }
+
+  /** A picture of a comment (from the last download of the board). */
+  async image(id: string): Promise<CommentImage | null> {
+    const head = await this.head();
+    if (!head || !ID.test(id)) return null;
+    const r = await this.run(['cat-file', 'blob', `${head}:images/${id}.json`], { allowFail: true });
+    if (r.exitCode !== 0) return null;
+    try {
+      const v = JSON.parse(r.stdout) as CommentImage;
+      return v && (v.type === 'image/jpeg' || v.type === 'image/png') && typeof v.data === 'string' ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ----- Asking for a checked-out file -----
+
+  /** Asks `to`, who has the file checked out, to check it in. One open request per person and file. */
+  requestFile(filePath: string, to: string, message = ''): Promise<FileRequest> {
+    const req: FileRequest = { id: newId(), path: filePath, from: this.me, to, createdAt: new Date().toISOString() };
+    if (message.trim()) req.message = message.trim().slice(0, 1000);
+    return this.write(`Ask for ${filePath}`, (b) => ({
+      put: [{ file: `requests/${req.id}.json`, data: req }],
+      remove: b.requests.filter((r) => r.path === filePath && r.from === this.me).map((r) => `requests/${r.id}.json`),
+    })).then(() => req);
+  }
+
+  /** Closes a request (the file is free again, or it was taken back). */
+  closeRequest(id: string): Promise<void> {
+    return this.write('Close a file request', (b) => ({ put: [], remove: b.requests.some((r) => r.id === id) ? [`requests/${id}.json`] : [] }));
+  }
+
+  // ----- Who is online -----
+
+  /**
+   * Shares what this person is up to. Each person has their own ref, replaced every time by a
+   * commit without parents, so it never builds up history and never conflicts with anyone.
+   */
+  async setPresence(p: Omit<Presence, 'login' | 'at'>): Promise<void> {
+    const data: Presence = { login: this.me, at: new Date().toISOString(), ...p };
+    const blob = (await this.run(['hash-object', '-w', '--stdin'], { input: JSON.stringify(data) + '\n' })).stdout.trim();
+    const tree = (await this.run(['mktree'], { input: `100644 blob ${blob}\tpresence.json\n` })).stdout.trim();
+    const commit = (await this.run(['commit-tree', tree, '-m', 'Presence'])).stdout.trim();
+    const r = await this.run(['push', '--no-verify', '--force', 'origin', `${commit}:${PRESENCE_REFS}${this.me}`], { allowFail: true });
+    if (r.exitCode !== 0) throw new Error(r.stderr.trim() || 'git push failed');
+  }
+
+  /** What everyone shares, newest from the server. */
+  async presence(): Promise<Presence[]> {
+    const f = await this.run(['fetch', '--no-tags', '--prune', 'origin', `+${PRESENCE_REFS}*:${PRESENCE_LOCAL}*`], { allowFail: true });
+    if (f.exitCode !== 0 && !/couldn't find remote ref|could not find remote ref/i.test(f.stderr)) throw new Error(f.stderr.trim() || 'git fetch failed');
+    const refs = (await this.run(['for-each-ref', '--format=%(refname)', PRESENCE_LOCAL])).stdout.split('\n').filter(Boolean);
+    if (!refs.length) return [];
+    const out = await this.run(['cat-file', '--batch'], { input: refs.map((r) => `${r}:presence.json`).join('\n') + '\n' });
+    const list: Presence[] = [];
+    for (const text of parseBatch(out.stdout)) {
+      try {
+        const v = JSON.parse(text) as unknown;
+        if (isPresence(v)) list.push(v);
+      } catch {
+        // skipped
+      }
+    }
+    return list;
   }
 
   // ----- Reviews -----

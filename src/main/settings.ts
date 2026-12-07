@@ -3,7 +3,7 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { detectLanguage, isLang, type Lang } from '../i18n/index.ts';
-import type { Theme, VaultRef } from '../shared/api.ts';
+import type { PresenceMode, Theme, VaultRef } from '../shared/api.ts';
 
 export interface Settings {
   language: Lang;
@@ -15,6 +15,10 @@ export interface Settings {
   tutorialSeen: boolean;
   /** Write the version and revision into SolidWorks files (Windows, needs SolidWorks). */
   writeProperties: boolean;
+  /** Notifications for mentions, to-dos and reviews (undefined: not chosen yet). */
+  notifications?: boolean;
+  /** What to share with the team (undefined: not chosen yet). */
+  presence?: PresenceMode;
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -33,6 +37,8 @@ export function loadSettings(): Settings {
     theme: stored.theme === 'light' || stored.theme === 'dark' ? stored.theme : 'system',
     tutorialSeen: stored.tutorialSeen === true,
     writeProperties: stored.writeProperties === true,
+    notifications: typeof stored.notifications === 'boolean' ? stored.notifications : undefined,
+    presence: stored.presence === 'off' || stored.presence === 'online' || stored.presence === 'activity' ? stored.presence : undefined,
   };
 }
 

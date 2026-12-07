@@ -67,6 +67,12 @@ MiniVault does the simplest thing that works:
 | Bill of materials as CSV, indented per level or summed per file | ✅ Done |
 | **My check-outs** filter, and a reminder when you quit with files still checked out | ✅ Done |
 | *Notify me* when a file someone else has checked out becomes available (system notification) | ✅ Done |
+| **Ask for the file** from whoever has it checked out, and see who in the team is online (each person chooses what to share) | ✅ Done |
+| Favorites, status filters (newer, modified, new, checked out by others) and sorting by column | ✅ Done |
+| Drag and drop files from Finder or Explorer | ✅ Done |
+| Pictures in comments (paste a screenshot) | ✅ Done |
+| `minivault://` links that open a file and its comments | ✅ Done |
+| **Check** tab: missing references, duplicate names, out-of-date drawings, long check-outs and very large files | ✅ Done |
 | **Activity** tab: who checked in, released, added, moved or deleted what, grouped by day | ✅ Done |
 | Storage at a glance: how much of the GitHub LFS quota the vault uses, which files use the most, and warnings at 80 % and 95 % | ✅ Done |
 | Check-in shows how much each file uploads; unchanged files are handed back without uploading anything | ✅ Done |
@@ -278,6 +284,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Storage overview, intermediate versions, team invitations, revision protection (0.2.5)
 - [x] Comments and to-dos, To-do tab, dark mode, built-in guide (0.4.0)
 - [x] Versions, part numbers and properties in the BOM, reviews, change orders, compare (0.5.0)
+- [x] Who is online, ask for a file, favorites, filters, drag and drop, pictures in comments, file links, vault check (1.0.3)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)

@@ -4,14 +4,16 @@ import { descendants, groupByAssembly, type StructureIndex } from '../core/struc
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
-import type { ErrorInfo, MenuCommand, Result, StatusView, VaultRef } from '../shared/api.ts';
-import { mv, onMenu } from './api.ts';
+import type { ErrorInfo, FileLink, MenuCommand, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
+import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { NoteList, TodoTab, type NoteActions, type Person } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
-import type { BoardSettings, Change, Note } from '../core/notes.ts';
+import { CheckTab, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDialog, daysSince, duplicateNames, isOnline, useIssues } from './Team.tsx';
+import { partNumber } from '../core/labels.ts';
+import type { BoardSettings, Change, FileRequest, Note, Presence } from '../core/notes.ts';
 import { mentions, reviewState, type Review } from '../core/workflow.ts';
 import { versionLabel } from '../core/labels.ts';
 import type { PropertyProblem } from '../core/vault.ts';
@@ -39,6 +41,9 @@ function allDirs(files: FileEntry[]): string[] {
   return [...out].sort((a, b) => a.localeCompare(b));
 }
 
+type StatusFilter = 'all' | 'favorites' | 'newer' | 'modified' | 'new' | 'others';
+type SortKey = 'name' | 'part' | 'status' | 'version';
+
 /** What the "before opening" dialog shows. */
 interface BeforeOpen {
   paths: string[];
@@ -59,7 +64,8 @@ type Dialog =
   | { kind: 'asmCheckout'; paths: string[]; candidates: string[]; released: string[] }
   | { kind: 'export'; paths: string[]; bomRoot: string | null }
   | { kind: 'preview'; path: string }
-  | { kind: 'add' }
+  | { kind: 'add'; paths?: string[] }
+  | { kind: 'duplicates'; paths: string[]; dest: string; dups: { name: string; existing: string[] }[] }
   | { kind: 'newFolder' }
   | { kind: 'move'; paths: string[]; usedIn: string[] }
   | { kind: 'delete'; paths: string[] }
@@ -69,12 +75,14 @@ type Dialog =
   | { kind: 'exportProblems'; problems: PropertyProblem[] }
   | { kind: 'error'; error: ErrorInfo };
 
-export function VaultView({ vault, user, platform, onClose, onSignOut }: {
+export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   vault: VaultRef;
   user: GitHubUser;
   platform: string;
   onClose(): void;
   onSignOut(): void;
+  /** A link to a file in this vault that was clicked outside the app (a new object each time). */
+  link?: FileLink | null;
 }) {
   const { t, tErr, lang } = useI18n();
   const update = useUpdate();
@@ -90,7 +98,30 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const [sideMode, setSideMode] = useState<'comments' | 'history'>('comments');
   const [beforeOpen, setBeforeOpen] = useState<BeforeOpen | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'changes' | 'activity'>('files');
+  const [requests, setRequests] = useState<FileRequest[]>([]);
+  const requestsRef = useRef<FileRequest[]>([]);
+  const [presence, setPresence] = useState<Presence[]>([]);
+  const [sharing, setSharing] = useState<{ notifications?: boolean; presence?: PresenceMode } | null>(null);
+  const sharingRef = useRef(sharing);
+  sharingRef.current = sharing;
+  const [askSharing, setAskSharing] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
+  const favKey = `minivault.favorites.${vault.dir}`;
+  const [favorites, setFavorites] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(favKey) ?? '[]') as string[]));
+  const toggleFavorite = (paths: string[]) => {
+    const next = new Set(favorites);
+    const add = paths.some((p) => !next.has(p));
+    for (const p of paths) {
+      if (add) next.add(p);
+      else next.delete(p);
+    }
+    setFavorites(next);
+    localStorage.setItem(favKey, JSON.stringify([...next]));
+  };
+  const [oldHidden, setOldHidden] = useState(false);
+  const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'changes' | 'activity' | 'check'>('files');
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [changes, setChanges] = useState<Change[] | null>(null);
@@ -188,13 +219,31 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     for (const p of freed) {
       const body = t('watch.body', { file: basename(p) });
       setToast(body);
-      try {
-        new Notification(t('watch.title'), { body });
-      } catch {
-        // Notifications are not available; the message in the app is enough.
-      }
+      notify(t('watch.title'), body, p);
+      // My request for the file is answered: take it off the board.
+      for (const r of requestsRef.current) if (r.path === p && r.from === user.login) void mv.closeRequest(r.id);
     }
     saveWatch(new Set([...watchRef.current].filter((p) => !freed.includes(p))));
+  }
+
+  /** What the newest functions need from inside timers and notification clicks. */
+  const latest = useRef({ showFile: (_p: string) => {}, showSide: (_p: string, _m: 'comments' | 'history') => {} });
+
+  /** A system notification, if the user wants them; a click shows the file's comments. */
+  function notify(title: string, body: string, filePath?: string) {
+    if (sharingRef.current?.notifications === false) return;
+    try {
+      const n = new Notification(title, { body });
+      n.onclick = () => {
+        void mv.focusWindow();
+        if (filePath) {
+          latest.current.showFile(filePath);
+          latest.current.showSide(filePath, 'comments');
+        }
+      };
+    } catch {
+      // Notifications are not available; the message in the app is enough.
+    }
   }
 
   function saveWatch(next: Set<string>) {
@@ -274,7 +323,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       setChanges(r.value.changes);
       setBoardSettings(r.value.settings);
       setNotesOffline(r.value.offline);
-      notifyBoard(r.value.notes, r.value.reviews);
+      setRequests(r.value.requests);
+      requestsRef.current = r.value.requests;
+      notifyBoard(r.value.notes, r.value.reviews, r.value.requests);
     } else {
       setNotes((n) => n ?? []);
       setChanges((c) => c ?? []);
@@ -286,15 +337,18 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   }, [status?.checkedAt, tab]);
 
   /** Tells me about new to-dos for me, mentions of me and review requests for me, written by others. */
-  function notifyBoard(list: Note[], revs: Review[]) {
-    const items: { at: string; body: string }[] = [];
+  function notifyBoard(list: Note[], revs: Review[], reqs: FileRequest[]) {
+    const items: { at: string; body: string; path?: string }[] = [];
     const meLower = user.login.toLowerCase();
     for (const n of list) {
       if (n.author === user.login || n.done) continue;
-      if (n.todo && n.assignee === user.login) items.push({ at: n.createdAt, body: t('notify.todo', { name: n.author, file: basename(n.path) }) });
-      else if (mentions(n.text).includes(meLower)) items.push({ at: n.createdAt, body: t('notify.mention', { name: n.author, file: basename(n.path) }) });
+      if (n.todo && n.assignee === user.login) items.push({ at: n.createdAt, path: n.path, body: t('notify.todo', { name: personName(n.author), file: basename(n.path) }) });
+      else if (mentions(n.text).includes(meLower)) items.push({ at: n.createdAt, path: n.path, body: t('notify.mention', { name: personName(n.author), file: basename(n.path) }) });
     }
-    for (const r of revs) if (canDecide(r, user.login)) items.push({ at: r.requestedAt, body: t('notify.review', { name: r.requestedBy, file: basename(r.path) }) });
+    for (const r of revs) if (canDecide(r, user.login)) items.push({ at: r.requestedAt, path: r.path, body: t('notify.review', { name: personName(r.requestedBy), file: basename(r.path) }) });
+    for (const r of reqs) {
+      if (r.to === user.login && r.from !== user.login) items.push({ at: r.createdAt, path: r.path, body: t('notify.request', { name: personName(r.from), file: basename(r.path) }) });
+    }
     const seenAt = localStorage.getItem(boardSeenKey);
     const newest = items.reduce((m, i) => (i.at > m ? i.at : m), seenAt ?? '');
     if (seenAt) {
@@ -302,11 +356,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       const shown = fresh.length > 3 ? [{ at: '', body: t('notify.many', { count: fresh.length }) }] : fresh;
       for (const i of shown) {
         setToast(i.body);
-        try {
-          new Notification('MiniVault', { body: i.body });
-        } catch {
-          // Notifications are not available; the message in the app is enough.
-        }
+        notify('MiniVault', i.body, fresh.length > 3 ? undefined : i.path);
       }
     }
     localStorage.setItem(boardSeenKey, newest || new Date().toISOString());
@@ -322,11 +372,37 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       const nameOf = (l: string) => (names.ok ? names.value[l] : undefined) ?? (l === user.login ? user.name || l : l);
       setPeople([...logins].map((l) => ({ login: l, name: nameOf(l) })).sort((a, b) => a.name.localeCompare(b.name)));
     })();
-    void mv.appInfo().then((i) => setSolidWorks(i.solidWorks));
+    void mv.appInfo().then((i) => {
+      setSolidWorks(i.solidWorks);
+      setSharing({ notifications: i.notifications, presence: i.presence });
+      // Asked once on every computer, the first time a vault is opened.
+      if (i.notifications === undefined || i.presence === undefined) setAskSharing(true);
+    });
   }, [vault.dir]);
   useEffect(() => {
     if (historyFor) void loadNotes();
   }, [historyFor]);
+
+  // Who in the team is online: read every minute (only a few small refs are fetched).
+  useEffect(() => {
+    let alive = true;
+    const load = () => mv.presence().then((r) => alive && r.ok && setPresence(r.value));
+    void load();
+    const id = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [vault.dir]);
+
+  // A link to a file in this vault: show the file and its comments once the list is there.
+  useEffect(() => {
+    if (!link || !status) return;
+    if (byPath.has(link.file)) {
+      showFile(link.file);
+      showSide(link.file, 'comments');
+    } else setToast(t('link.notFound', { file: basename(link.file) }));
+  }, [link, Boolean(status)]);
   // Everyone who has written on the board counts too (e.g. people with access through an organization team).
   const everyone = useMemo(() => {
     const known = new Map(people.map((p) => [p.login, p]));
@@ -336,12 +412,20 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   }, [people, notes, reviews, status?.names]);
   const personName = (login: string) =>
     status?.names[login] ?? people.find((p) => p.login === login)?.name ?? (login === user.login ? user.name || login : login);
+  const imageCache = useRef(new Map<string, string>());
   const noteActions: NoteActions = {
     me: user.login,
     name: personName,
     people: everyone,
-    async onAdd(path, text, todo, assignee, due) {
-      const r = await mv.addNote(path, text, todo, assignee, due);
+    async loadImage(id) {
+      if (imageCache.current.has(id)) return imageCache.current.get(id)!;
+      const r = await mv.commentImage(id);
+      const url = r.ok && r.value ? `data:${r.value.type};base64,${r.value.data}` : null;
+      if (url) imageCache.current.set(id, url);
+      return url;
+    },
+    async onAdd(path, text, todo, assignee, due, images) {
+      const r = await mv.addNote(path, text, todo, assignee, due, images);
       if (!r.ok) {
         setDialog({ kind: 'error', error: r.error });
         return false;
@@ -483,9 +567,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     return files
       .filter((f) => !q || (!isKeep(f.path) && (f.path.toLowerCase().includes(q) || propertyText(structure?.nodes[f.path]?.properties).includes(q))))
       .filter((f) => !myOnly || f.lockState === 'locked-by-me')
+      .filter((f) => statusFilter === 'all' || isKeep(f.path) || matchesStatus(f, statusFilter, favorites))
       // Group by folder, so a subfolder never splits its parent's files in two.
-      .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || a.path.localeCompare(b.path));
-  }, [files, filter, myOnly, structure]);
+      .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || compareFiles(a, b, sort, structure) || a.path.localeCompare(b.path));
+  }, [files, filter, myOnly, structure, statusFilter, favorites, sort]);
   // Group the file list by folder (as on disk) or by assembly (virtual folders: nothing moves).
   const [groupBy, setGroupByState] = useState<'folder' | 'assembly'>(() => (localStorage.getItem('minivault.groupBy') === 'assembly' ? 'assembly' : 'folder'));
   const setGroupBy = (g: 'folder' | 'assembly') => {
@@ -494,17 +579,26 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   };
   /** The rows of the file list, each with the group header to show above it (if it starts a group). */
   const listing = useMemo(() => {
-    const out: { f: FileEntry; header: { label: string; dir?: string } | null }[] = [];
+    const out: { f: FileEntry; header: { label: string; dir?: string } | null; pinned?: boolean }[] = [];
+    // Favorites first, as a group of their own (they also stay in their usual place).
+    const pinFavorites = (list: FileEntry[]) => {
+      if (statusFilter === 'favorites') return;
+      list.filter((f) => favorites.has(f.path)).sort((a, b) => basename(a.path).localeCompare(basename(b.path)))
+        .forEach((f, i) => out.push({ f, header: i === 0 ? { label: `★ ${t('fav.title')}` } : null, pinned: true }));
+    };
     if (groupBy === 'assembly' && structure) {
       const visible = shown.filter((f) => !isKeep(f.path));
       const by = new Map(visible.map((f) => [f.path, f]));
+      pinFavorites(visible);
       for (const g of groupByAssembly(structure, visible.map((f) => f.path))) {
         const label = g.kind === 'assembly' ? g.trail.map(basename).join(' / ')
           : t(g.kind === 'shared' ? 'group.shared' : g.kind === 'loose' ? 'group.loose' : 'group.other');
-        g.files.forEach((p, i) => out.push({ f: by.get(p)!, header: i === 0 ? { label } : null }));
+        const list = sort ? [...g.files].sort((a, b) => compareFiles(by.get(a)!, by.get(b)!, sort, structure)) : g.files;
+        list.forEach((p, i) => out.push({ f: by.get(p)!, header: i === 0 ? { label } : null }));
       }
       return out;
     }
+    pinFavorites(shown.filter((f) => !isKeep(f.path)));
     let last: string | null = null;
     for (const f of shown) {
       const dir = dirname(f.path);
@@ -512,8 +606,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       last = dir;
     }
     return out;
-  }, [shown, groupBy, structure, t]);
+  }, [shown, groupBy, structure, t, favorites, statusFilter, sort]);
   const mine = files.filter((f) => f.lockState === 'locked-by-me').length;
+  const myOld = files.filter((f) => f.lockState === 'locked-by-me' && daysSince(f.lock?.lockedAt) >= OLD_CHECKOUT_DAYS);
+  const dupNames = useMemo(() => duplicateNames(files), [files]);
+  const issues = useIssues(files, structure, (l) => status?.names[l] ?? l);
+  const counts = Object.fromEntries((['favorites', 'newer', 'modified', 'new', 'others'] as const).map((k) => [k, files.filter((f) => !isKeep(f.path) && matchesStatus(f, k, favorites)).length])) as Record<Exclude<StatusFilter, 'all'>, number>;
   const shownFiles = shown.filter((f) => !isKeep(f.path));
   const fileCount = files.filter((f) => !isKeep(f.path)).length;
   const newer = files.filter((f) => f.newerOnServer).length;
@@ -542,6 +640,16 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   const canMove = online && sel.length > 0 && sel.every((f) => f.inWorkspace && !f.pendingUpload);
   const canDelete = canMove;
 
+  /** Selected files, and what they use, that are newer on the server. */
+  const selectedNewer = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of sel) {
+      set.add(f.path);
+      if (structure) for (const d of descendants(structure, f.path)) set.add(d);
+    }
+    return [...set].filter((p) => byPath.get(p)?.newerOnServer);
+  }, [sel, structure, byPath]);
+
   const openLabel = () => (single && platform === 'win32' && SOLIDWORKS.test(single.path) ? t('action.openSolidWorks') : t('action.open'));
 
   /** The file actions, as in the action bar: for the right-click menu and the menu bar. */
@@ -552,6 +660,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     { id: 'checkin', group: 1, label: t('action.checkin'), enabled: !viewOnly && canCheckin, run: openCheckin },
     { id: 'undo', group: 1, label: t('action.undo'), enabled: !viewOnly && canUndo, run: () => void undo(sel.map((f) => f.path), false) },
     { id: 'snapshot', group: 1, label: t('action.snapshot'), enabled: !viewOnly && canSnapshot, run: () => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) }) },
+    { id: 'getSelected', group: 0, label: t('action.getSelected'), enabled: !viewOnly && online && selectedNewer.length > 0, run: () => void getSelected(sel.map((f) => f.path)) },
+    { id: 'favorite', group: 0, label: t(sel.length && sel.every((f) => favorites.has(f.path)) ? 'fav.remove' : 'fav.add'), enabled: sel.length > 0, run: () => toggleFavorite(sel.map((f) => f.path)) },
+    { id: 'copyLink', group: 0, label: t('action.copyLink'), enabled: Boolean(single), run: () => single && void copyLink(single.path) },
+    { id: 'requestFile', group: 1, label: t('action.requestFile'), enabled: !viewOnly && online && single?.lockState === 'locked-by-other', run: () => single && void requestFile(single.path) },
     { id: 'comments', group: 2, label: t('action.comments'), enabled: Boolean(single), run: () => single && showSide(single.path, 'comments') },
     { id: 'history', group: 2, label: t('action.history'), enabled: canHistory, run: () => single && showSide(single.path, 'history') },
     { id: 'release', group: 2, label: t('action.release'), enabled: !viewOnly && canRelease, run: () => openRelease() },
@@ -559,6 +671,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     { id: 'delete', group: 3, label: t('action.delete'), enabled: !viewOnly && canDelete, run: () => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }) },
     { id: 'forceUnlock', group: 3, label: t('action.forceUnlock'), enabled: !viewOnly && canForce, danger: true, run: () => single && setDialog({ kind: 'forceUnlock', file: single }) },
   ];
+
+  latest.current = { showFile, showSide };
 
   // ----- Menu bar (macOS) -----
   const { openGuide } = usePrefs();
@@ -746,6 +860,40 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     setHistoryFor(p);
   }
 
+  /** Downloads the newer versions of these files and of what they use, and nothing else. */
+  async function getSelected(paths: string[]) {
+    const all = new Set(paths);
+    if (structure) for (const p of paths) for (const d of descendants(structure, p)) all.add(d);
+    const list = [...all].filter((p) => byPath.get(p)?.newerOnServer);
+    if (!list.length) return setToast(t('toast.upToDate'));
+    const apply = async (todo: string[]) => {
+      await run(t('busy.updatingFiles'), () => mv.updateFiles(todo), async (r) => {
+        if (r.ok) return setToast(t('toast.updated', { count: r.updated.length }));
+        if (r.reason === 'files-in-use') return setDialog({ kind: 'inUse', files: r.inUse });
+        setToast(t('toast.keptLocal', { count: r.conflicts.length }));
+        const rest = todo.filter((p) => !r.conflicts.includes(p));
+        if (rest.length) await apply(rest);
+      });
+    };
+    await apply(list);
+  }
+
+  /** A link that opens this file in MiniVault, for a chat or an e-mail. */
+  async function copyLink(p: string) {
+    const r = await mv.copyLink(p);
+    if (r.ok) setToast(t('toast.linkCopied'));
+    else setDialog({ kind: 'error', error: r.error });
+  }
+
+  /** Asks the person who has the file checked out for it, and tells me when it is free. */
+  async function requestFile(p: string) {
+    const r = await mv.requestFile(p);
+    if (!r.ok) return setDialog({ kind: 'error', error: r.error });
+    saveWatch(new Set([...watchRef.current, p]));
+    setToast(t('toast.requested', { name: personName(r.value.to) }));
+    void loadNotes();
+  }
+
   async function exportBom(root: string, summed: boolean) {
     setDialog(null);
     await run(t('busy.exporting'), () => mv.exportBom(root, summed), (r) => {
@@ -764,10 +912,24 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   }
 
   function renderStatus(f: FileEntry) {
+    const asked = requests.some((r) => r.path === f.path && r.from === user.login);
+    const days = daysSince(f.lock?.lockedAt);
+    const waiting = f.lockState === 'locked-by-me' ? requests.filter((r) => r.path === f.path && r.to === user.login && r.from !== user.login) : [];
     return (
       <div className="status-cell">
-        <StatePill file={f} online={online} name={name} />
-        {f.lockState === 'locked-by-other' && online && (
+        <StatePill file={f} online={online} name={name} ownerOnline={f.lock ? presenceOnline(f.lock.owner) : undefined} />
+        {f.lock && days >= 1 && <span className={days >= OLD_CHECKOUT_DAYS ? 'tag warn' : 'tag'} title={t('checkout.sinceHint')}>{t('checkout.since', { days })}</span>}
+        {waiting.length > 0 && (
+          <span className="tag warn" title={waiting.map((r) => `${personName(r.from)}${r.message ? `: ${r.message}` : ''}`).join('\n')}>
+            {t('request.waiting', { name: waiting.map((r) => personName(r.from)).join(', ') })}
+          </span>
+        )}
+        {f.lockState === 'locked-by-other' && online && !viewOnly && (
+          asked
+            ? <span className="muted small">{t('request.asked')}</span>
+            : <button className="link small" title={t('request.hint', { name: name(f.lock!.owner) })} onClick={(e) => { e.stopPropagation(); void requestFile(f.path); }}>{t('action.requestFile')}</button>
+        )}
+        {f.lockState === 'locked-by-other' && online && (viewOnly || asked) && (
           <button className="link small" onClick={(e) => {
             e.stopPropagation();
             const next = new Set(watch);
@@ -778,6 +940,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         )}
       </div>
     );
+  }
+
+  /** Whether a person is online (undefined when they share nothing). */
+  function presenceOnline(login: string): boolean | undefined {
+    const p = presence.find((x) => x.login.toLowerCase() === login.toLowerCase());
+    return p ? isOnline(p) : undefined;
   }
 
   async function exportRevisions(paths: string[], convert: boolean) {
@@ -851,9 +1019,34 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
     });
   }
 
-  async function addFiles(dest: string) {
+  /**
+   * Adds files to the vault folder `dest`: chosen in a dialog, or dropped on the window. A file
+   * whose name is already used in another folder gets a warning first, since SolidWorks finds
+   * referenced files by name and could pick the wrong one.
+   */
+  async function addFiles(dest: string, paths?: string[], confirmed = false) {
     setDialog(null);
-    await run(t('busy.adding'), () => mv.addFiles(dest), (added) => {
+    let list = paths;
+    if (!list) {
+      const r = await mv.chooseFiles();
+      if (!r.ok) return setDialog({ kind: 'error', error: r.error });
+      list = r.value;
+    }
+    if (!list.length) return;
+    if (!confirmed) {
+      const known = new Map<string, string[]>();
+      for (const f of files) {
+        if (isKeep(f.path) || !SOLIDWORKS.test(f.path)) continue;
+        const k = basename(f.path).toLowerCase();
+        known.set(k, [...(known.get(k) ?? []), f.path]);
+      }
+      const dups = list.map((p) => p.split(/[\\/]/).pop() ?? p).filter((n) => SOLIDWORKS.test(n))
+        .map((n) => ({ name: n, existing: (known.get(n.toLowerCase()) ?? []).filter((x) => dirname(x) !== dest) }))
+        .filter((d) => d.existing.length > 0);
+      if (dups.length) return setDialog({ kind: 'duplicates', paths: list, dest, dups });
+    }
+    const chosen = list;
+    await run(t('busy.adding'), () => mv.addFiles(chosen, dest), (added) => {
       if (added.length === 0) return;
       setSelected(new Set(added));
       setToast(t('toast.added', { count: added.length }));
@@ -913,7 +1106,26 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
 
 
   return (
-    <div className="app">
+    <div className="app"
+      onDragOver={(e) => {
+        if (viewOnly || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(e) => { if (!e.relatedTarget) setDragging(false); }}
+      onDrop={(e) => {
+        if (viewOnly || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragging(false);
+        const paths = droppedPaths(e.dataTransfer.files);
+        if (!paths.length) return setToast(t('drop.nothing'));
+        // Dropped on a folder in the file list: straight into that folder.
+        const dir = (e.target as Element).closest?.('tr[data-dir]')?.getAttribute('data-dir');
+        if (dir !== null && dir !== undefined) void addFiles(dir, paths);
+        else setDialog({ kind: 'add', paths });
+      }}>
+      {dragging && <div className="drop-overlay"><div>{t('drop.hint')}</div></div>}
       <div className="topbar">
         <img src="logo-mono.svg" alt="" />
         <div>
@@ -921,7 +1133,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <div className="muted small">{vault.dir}</div>
         </div>
         <div className="spacer" />
-        <span className="muted">{user.name || user.login}</span>
+        <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
+        <span className="muted me-name" title={user.login}>{user.name || user.login}</span>
         <GuideButton />
         <ThemePicker />
         <LanguagePicker />
@@ -979,6 +1192,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <button className="link" onClick={() => setStorageHidden(true)}>{t('common.dismiss')}</button>
         </div>
       )}
+      {!oldHidden && myOld.length > 0 && (
+        <div className="banner warn">
+          <span className="grow">{t('checkout.oldText', { count: myOld.length, days: OLD_CHECKOUT_DAYS })}</span>
+          <button onClick={() => { setMyOnly(true); setTab('files'); }}>{t('checkout.oldShow')}</button>
+          <button className="link" onClick={() => setOldHidden(true)}>{t('common.dismiss')}</button>
+        </div>
+      )}
       {backupDir && (
         <div className="banner info">
           <span className="grow">{t('vault.backupText')}</span>
@@ -988,12 +1208,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       )}
 
       <div className="vault-tabs" role="tablist">
-        {(['files', 'structure', 'todo', 'changes', 'activity'] as const).map((k) => (
+        {(['files', 'structure', 'todo', 'changes', 'activity', 'check'] as const).map((k) => (
           <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
             {t(`tab.${k}`)}{k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
             {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
             {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
             {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
+            {k === 'check' && issues.length > 0 ? <span className="badge info">{issues.length}</span> : null}
           </button>
         ))}
       </div>
@@ -1003,7 +1224,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <div className="table-wrap">
             <StructureTab index={structure} byPath={byPath} selected={selected} filter={filter}
               onToggle={toggle} onSelectMany={(ps) => setSelected(new Set(ps))} onOpen={(p) => { const f = byPath.get(p); if (f) void open(f); }}
-              onOpenMany={openMany} onContext={contextMenu} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
+              onOpenMany={openMany} onContext={contextMenu} onGetLatest={online && !viewOnly ? (ps) => void getSelected(ps) : undefined}
+              favorites={favorites} onBom={(root) => setDialog({ kind: 'export', paths: [], bomRoot: root })}
               onPreview={(p) => setDialog({ kind: 'preview', path: p })} status={renderStatus} storageKey={vault.dir}
               onLink={(a, p, n) => structureOp(() => mv.addLink(a, p, n))}
               onUnlink={(id) => void structureOp(() => mv.removeLink(id))}
@@ -1024,12 +1246,29 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
               filter={filter} name={personName} actions={changeActions} />
           </div>
         )}
+        {tab === 'check' && (
+          <div className="table-wrap">
+            <CheckTab issues={issues} onShow={(p, where) => {
+              if (where === 'structure') {
+                setSelected(new Set([p]));
+                setTab('structure');
+              } else showFile(p);
+            }} />
+          </div>
+        )}
         {tab === 'activity' && (
           <div className="table-wrap"><ActivityTab entries={activity} seen={seen} onFile={showFile} /></div>
         )}
         {tab === 'files' && <div className="table-wrap">
-          {shown.length > 0 && (
+          {(shown.length > 0 || statusFilter !== 'all') && (
             <StickyBar>
+              <div className="seg" role="radiogroup" aria-label={t('filter.label')}>
+                {(['all', 'favorites', 'newer', 'modified', 'new', 'others'] as const).map((k) => (
+                  <button key={k} role="radio" aria-checked={statusFilter === k} className={statusFilter === k ? 'on' : ''} onClick={() => setStatusFilter(k)}>
+                    {t(`filter.${k}`)}{k !== 'all' && counts[k] > 0 ? ` (${counts[k]})` : ''}
+                  </button>
+                ))}
+              </div>
               <span className="muted small">{t('group.by')}</span>
               <div className="seg" role="radiogroup" aria-label={t('group.by')}>
                 {(['folder', 'assembly'] as const).map((k) => (
@@ -1043,6 +1282,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           )}
           {!status && !offline && <div className="empty"><span className="spinner" /></div>}
           {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
+          {status && fileCount > 0 && shown.length === 0 && statusFilter !== 'all' && <div className="empty">{t('filter.none')}</div>}
           {shown.length > 0 && (
             <table>
               <thead>
@@ -1055,23 +1295,23 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                       onChange={(e) => setSelected(e.target.checked ? new Set(shownFiles.map((f) => f.path)) : new Set())}
                     />
                   </th>
-                  <th>{t('col.name')}</th>
-                  <th>{t('col.part')}</th>
-                  <th>{t('col.status')}</th>
-                  <th title={t('col.versionHint')}>{t('col.version')}</th>
+                  <SortHeader k="name" label={t('col.name')} sort={sort} setSort={setSort} />
+                  <SortHeader k="part" label={t('col.part')} sort={sort} setSort={setSort} />
+                  <SortHeader k="status" label={t('col.status')} sort={sort} setSort={setSort} />
+                  <SortHeader k="version" label={t('col.version')} title={t('col.versionHint')} sort={sort} setSort={setSort} />
                   <th>{t('col.info')}</th>
                 </tr>
               </thead>
               <tbody>
-                {listing.map(({ f, header }) => {
+                {listing.map(({ f, header, pinned }) => {
                   const dir = dirname(f.path);
                   const keep = isKeep(f.path);
                   // A folder that holds nothing but its placeholder is empty and can be deleted.
                   const empty = keep && !files.some((x) => x.path !== f.path && x.path.startsWith(`${dir}/`));
                   return (
-                    <Fragment key={f.path}>
+                    <Fragment key={pinned ? `★${f.path}` : f.path}>
                       {header && (
-                        <tr className="folder">
+                        <tr className={`folder${pinned ? ' fav' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
                           <td colSpan={6}>
                             <div className="row">
                               <span>{header.label}</span>
@@ -1096,6 +1336,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                         </td>
                         <td>
                           <div className="filename">
+                            <button className={`star${favorites.has(f.path) ? ' on' : ''}`} aria-pressed={favorites.has(f.path)}
+                              title={t(favorites.has(f.path) ? 'fav.remove' : 'fav.add')} aria-label={t(favorites.has(f.path) ? 'fav.remove' : 'fav.add')}
+                              onClick={(e) => { e.stopPropagation(); toggleFavorite([f.path]); }}>{favorites.has(f.path) ? '★' : '☆'}</button>
                             <Thumb file={f} onShow={(p) => setDialog({ kind: 'preview', path: p })} />
                             <span>{basename(f.path)}</span>
                           </div>
@@ -1109,6 +1352,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
                           {!f.tracked && <span className="tag info">{t('tag.new')}</span>}
                           {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
                           {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
+                          {dupNames.has(basename(f.path).toLowerCase()) && (
+                            <span className="tag warn" title={t('tag.duplicateHint', { paths: dupNames.get(basename(f.path).toLowerCase())!.join('\n') })}>{t('tag.duplicate')}</span>
+                          )}
                           {f.pendingUpload && <span className="tag warn">{t('tag.pending')}</span>}
                           {!f.inWorkspace && !viewOnly && <span className="tag">{t('tag.notDownloaded')}</span>}
                           {(() => {
@@ -1150,11 +1396,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
           <HistoryPanel path={historyFor} mode={sideMode} onClose={() => setHistoryFor(null)} lang={lang}
             tracked={Boolean(byPath.get(historyFor)?.tracked)}
             notes={<>
+              <NoteList path={historyFor} notes={notes} offline={notesOffline} actions={noteActions} />
               {byPath.get(historyFor) && (
                 <ReviewBox file={byPath.get(historyFor)!} reviews={reviews} requireReview={Boolean(boardSettings?.requireReview)} actions={reviewActions} />
               )}
               <PropertiesBox properties={structure?.nodes[historyFor]?.properties} />
-              <NoteList path={historyFor} notes={notes} offline={notesOffline} actions={noteActions} />
             </>}
             mine={byPath.get(historyFor)?.lockState === 'locked-by-me'}
             onRestored={(dir) => { setBackupDir(dir); setToast(t('toast.snapshotRestored')); void refresh(false); }}
@@ -1204,6 +1450,15 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} title={single ? basename(single.path) : t('vault.selected', { count: sel.length })}
           items={fileActions.filter((a) => !viewOnly || a.enabled)} onPick={(a) => { setCtxMenu(null); a.run(); }} />
       )}
+      {askSharing && sharing && (
+        <SharingDialog initial={sharing} onClose={sharing.notifications !== undefined && sharing.presence !== undefined ? () => setAskSharing(false) : undefined}
+          onSave={async (c) => {
+            setAskSharing(false);
+            setSharing(c);
+            await mv.setSharing(c);
+            if (c.notifications && typeof Notification !== 'undefined' && Notification.permission === 'default') void Notification.requestPermission();
+          }} />
+      )}
       {beforeOpen && (
         <BeforeOpenDialog info={beforeOpen} viewOnly={viewOnly} online={online} name={name} onCancel={() => setBeforeOpen(null)}
           onOpen={(u, l) => void confirmOpen(u, l)} />
@@ -1223,6 +1478,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
       {panel?.kind === 'settings' && (
         <SettingsDialog board={boardSettings} offline={notesOffline || !online} isWindows={platform === 'win32'} onClose={() => setPanel(null)}
           viewOnly={viewOnly}
+          sharing={sharing}
+          onSharing={() => { setPanel(null); setAskSharing(true); }}
           onViewOnly={async (on) => {
             let ok = false;
             await run(t(on ? 'busy.viewOnlyOn' : 'busy.viewOnlyOff'), () => mv.setViewOnly(on), () => {
@@ -1255,12 +1512,18 @@ export function VaultView({ vault, user, platform, onClose, onSignOut }: {
   );
 }
 
-function StatePill({ file, online, name }: { file: FileEntry; online: boolean; name(login: string): string }) {
+function StatePill({ file, online, name, ownerOnline }: { file: FileEntry; online: boolean; name(login: string): string; ownerOnline?: boolean }) {
   const { t } = useI18n();
   if (!file.lockable) return <span className="muted small">{t('state.notLockable')}</span>;
   if (!online) return <span className="pill unknown">{t('state.unknown')}</span>;
   if (file.lockState === 'locked-by-me') return <span className="pill mine">● {t('state.lockedByMe')}</span>;
-  if (file.lockState === 'locked-by-other') return <span className="pill other">● {t('state.lockedByOther', { owner: name(file.lock!.owner) })}</span>;
+  if (file.lockState === 'locked-by-other') {
+    return (
+      <span className="pill other">● {t('state.lockedByOther', { owner: name(file.lock!.owner) })}
+        {ownerOnline !== undefined && <span className={`presence-dot${ownerOnline ? ' on' : ''}`} title={t(ownerOnline ? 'presence.online' : 'presence.away')} />}
+      </span>
+    );
+  }
   return <span className="pill available">● {t('state.available')}</span>;
 }
 
@@ -1363,7 +1626,7 @@ function Dialogs(props: {
   onUndo(paths: string[], discard: boolean): void;
   onForce(f: FileEntry): void;
   onRelease(paths: string[], message: string, change?: Change): void;
-  onAdd(dest: string): void;
+  onAdd(dest: string, paths?: string[], confirmed?: boolean): void;
   onFolders(list: string[] | null): void;
   onNewFolder(folder: string): void;
   onMove(paths: string[], dest: string): void;
@@ -1688,8 +1951,10 @@ function Dialogs(props: {
       const target = newFolder.trim() ? (dest ? `${dest}/` : '') + newFolder.trim() : dest;
       return (
         <Modal title={t('dlg.addTitle')} onClose={close}
-          footer={<>{cancel}<button className="primary" onClick={() => props.onAdd(target)}>{t('dlg.addChoose')}</button></>}>
-          <p>{t('dlg.addText')}</p>
+          footer={<>{cancel}<button className="primary" onClick={() => props.onAdd(target, d.paths)}>
+            {d.paths ? t('dlg.addDropped', { count: d.paths.length }) : t('dlg.addChoose')}
+          </button></>}>
+          {d.paths ? fileList(d.paths.map((p) => p.split(/[\\/]/).pop() ?? p)) : <p>{t('dlg.addText')}</p>}
           <label className="stack" style={{ gap: 6 }}>
             <b>{t('dlg.addFolder')}</b>
             <select value={dest} onChange={(e) => setDest(e.target.value)}>
@@ -1705,6 +1970,19 @@ function Dialogs(props: {
         </Modal>
       );
     }
+    case 'duplicates':
+      return (
+        <Modal title={t('dlg.dupTitle')} onClose={close} wide
+          footer={<>{cancel}<button className="primary" onClick={() => props.onAdd(d.dest, d.paths, true)}>{t('dlg.dupAddAnyway')}</button></>}>
+          <p>{t('dlg.dupText')}</p>
+          <ul>
+            {d.dups.map((x) => (
+              <li key={x.name}><code>{x.name}</code> {t('dlg.dupExists')} {x.existing.map((p) => <code key={p} className="dup-path">/{dirname(p)}</code>)}</li>
+            ))}
+          </ul>
+          <p className="muted small">{t('dlg.dupHint')}</p>
+        </Modal>
+      );
     case 'folders': {
       const tops = topLevel(d.all);
       return (
@@ -1761,6 +2039,52 @@ function topLevel(all: string[]): string[] {
 }
 
 /** Shown before opening a file: newer versions of it and what it uses, and a warning when it is not checked out. */
+/** A column header that sorts the file list: click to sort, again to reverse, a third time to stop. */
+function SortHeader({ k, label, title, sort, setSort }: {
+  k: SortKey;
+  label: string;
+  title?: string;
+  sort: { key: SortKey; dir: 1 | -1 } | null;
+  setSort(s: { key: SortKey; dir: 1 | -1 } | null): void;
+}) {
+  const on = sort?.key === k;
+  return (
+    <th title={title} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button className="sort-head" onClick={() => setSort(!on ? { key: k, dir: 1 } : sort!.dir === 1 ? { key: k, dir: -1 } : null)}>
+        {label}<span className="sort-mark">{on ? (sort!.dir === 1 ? ' ▲' : ' ▼') : ''}</span>
+      </button>
+    </th>
+  );
+}
+
+/** Whether a file passes the status filter of the file list. */
+function matchesStatus(f: FileEntry, filter: StatusFilter, favorites: Set<string>): boolean {
+  switch (filter) {
+    case 'favorites': return favorites.has(f.path);
+    case 'newer': return f.newerOnServer;
+    case 'modified': return f.tracked && f.modified;
+    case 'new': return !f.tracked;
+    case 'others': return f.lockState === 'locked-by-other';
+    default: return true;
+  }
+}
+
+const STATUS_ORDER = { 'locked-by-me': 0, 'locked-by-other': 1, available: 2 } as const;
+
+/** Sorts the file list by a column (0 when equal or not sorted). */
+function compareFiles(a: FileEntry, b: FileEntry, sort: { key: SortKey; dir: 1 | -1 } | null, structure: StructureIndex | null): number {
+  if (!sort) return 0;
+  let c = 0;
+  if (sort.key === 'name') c = basename(a.path).localeCompare(basename(b.path), undefined, { numeric: true });
+  else if (sort.key === 'part') {
+    const pa = partNumber(structure?.nodes[a.path]?.properties) ?? '';
+    const pb = partNumber(structure?.nodes[b.path]?.properties) ?? '';
+    c = pa && pb ? pa.localeCompare(pb, undefined, { numeric: true }) : pa ? -1 : pb ? 1 : 0;
+  } else if (sort.key === 'status') c = STATUS_ORDER[a.lockState] - STATUS_ORDER[b.lockState];
+  else c = (a.revision ?? '').localeCompare(b.revision ?? '') || (a.version ?? -1) - (b.version ?? -1);
+  return c * sort.dir;
+}
+
 function BeforeOpenDialog({ info, viewOnly, online, name, onCancel, onOpen }: {
   info: BeforeOpen;
   viewOnly: boolean;

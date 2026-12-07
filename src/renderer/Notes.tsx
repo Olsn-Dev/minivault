@@ -1,9 +1,10 @@
 // Comments and to-dos on files: the list in the file panel, and the To-do tab.
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FileEntry } from '../core/vault.ts';
-import type { Note } from '../core/notes.ts';
+import type { CommentImage, Note } from '../core/notes.ts';
+import { MAX_IMAGE_BASE64, MAX_IMAGES } from '../core/limits.ts';
 import { useI18n } from './i18n.tsx';
-import { basename, dirname, StickyBar } from './ui.tsx';
+import { Modal, basename, dirname, StickyBar } from './ui.tsx';
 
 export interface Person {
   login: string;
@@ -15,7 +16,9 @@ export interface NoteActions {
   name(login: string): string;
   /** People who can be given a to-do (the vault's members). */
   people: Person[];
-  onAdd(path: string, text: string, todo: boolean, assignee?: string, due?: string): Promise<boolean>;
+  onAdd(path: string, text: string, todo: boolean, assignee?: string, due?: string, images?: Omit<CommentImage, 'id'>[]): Promise<boolean>;
+  /** A picture of a comment as a data URL, or null. */
+  loadImage(id: string): Promise<string | null>;
   onDone(id: string, done: boolean): void;
   onUpdate(id: string, patch: { assignee?: string | null; due?: string | null }): void;
   onDelete(id: string): void;
@@ -64,6 +67,61 @@ function DueTag({ due }: { due: string }) {
   return <span className={late ? 'tag bad' : due === today() ? 'tag warn' : 'tag'}>{t(late ? 'todo.overdue' : 'todo.due', { date: label })}</span>;
 }
 
+type NewImage = Omit<CommentImage, 'id'>;
+
+/**
+ * Makes a pasted or chosen picture small enough to share: at most 1600 pixels wide or high, as
+ * JPEG, lowering the quality until it fits.
+ */
+async function shrinkImage(blob: Blob): Promise<NewImage | null> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    return null;
+  }
+  for (const [max, quality] of [[1600, 0.85], [1600, 0.7], [1200, 0.7], [900, 0.6]] as const) {
+    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL('image/jpeg', quality).split(',')[1] ?? '';
+    if (data.length <= MAX_IMAGE_BASE64) return { type: 'image/jpeg', data };
+  }
+  return null;
+}
+
+/** The pictures of a comment, loaded when shown; a click shows one large. */
+function NoteImages({ ids, load }: { ids: string[]; load(id: string): Promise<string | null> }) {
+  const { t } = useI18n();
+  const [urls, setUrls] = useState<Record<string, string | null>>({});
+  const [big, setBig] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    for (const id of ids) void load(id).then((u) => alive && setUrls((m) => ({ ...m, [id]: u })));
+    return () => {
+      alive = false;
+    };
+  }, [ids.join(',')]);
+  return (
+    <div className="note-images">
+      {ids.map((id) => (urls[id]
+        ? <button key={id} className="note-image" onClick={() => setBig(urls[id]!)}><img src={urls[id]!} alt={t('notes.picture')} /></button>
+        : <span key={id} className="note-image loading">{urls[id] === null ? '?' : <span className="spinner" />}</span>))}
+      {big && (
+        <Modal title={t('notes.picture')} wide onClose={() => setBig(null)} footer={<button className="primary" onClick={() => setBig(null)}>{t('common.close')}</button>}>
+          <img className="note-image-big" src={big} alt={t('notes.picture')} />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 /** One comment, with its to-do box and delete button. */
 function NoteItem({ note, actions, extra }: { note: Note; actions: NoteActions; extra?: ReactNode }) {
   const { t } = useI18n();
@@ -88,7 +146,8 @@ function NoteItem({ note, actions, extra }: { note: Note; actions: NoteActions; 
         )}
       </div>
       {extra}
-      <div className="note-text"><WithMentions text={note.text} me={actions.me} /></div>
+      {note.text && <div className="note-text"><WithMentions text={note.text} me={actions.me} /></div>}
+      {note.images?.length ? <NoteImages ids={note.images} load={actions.loadImage} /> : null}
       {editing && (
         <div className="row note-edit">
           <PersonSelect value={note.assignee ?? ''} people={actions.people} label={t('todo.assignee')} empty={t('todo.nobody')}
@@ -113,17 +172,31 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
   const [assignee, setAssignee] = useState('');
   const [due, setDue] = useState('');
   const [sending, setSending] = useState(false);
+  const [images, setImages] = useState<NewImage[]>([]);
+  const [imageError, setImageError] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const mine = (notes ?? []).filter((n) => n.path === path);
+  const canSend = (text.trim() || images.length > 0) && !sending && !offline;
+
+  async function addImages(blobs: Blob[]) {
+    setImageError(false);
+    for (const b of blobs.slice(0, MAX_IMAGES)) {
+      const img = await shrinkImage(b);
+      if (!img) setImageError(true);
+      else setImages((list) => (list.length < MAX_IMAGES ? [...list, img] : list));
+    }
+  }
 
   async function send() {
-    if (!text.trim() || sending) return;
+    if (!canSend) return;
     setSending(true);
     try {
-      if (await actions.onAdd(path, text, todo, todo && assignee ? assignee : undefined, todo && due ? due : undefined)) {
+      if (await actions.onAdd(path, text, todo, todo && assignee ? assignee : undefined, todo && due ? due : undefined, images.length ? images : undefined)) {
         setText('');
         setTodo(false);
         setAssignee('');
         setDue('');
+        setImages([]);
       }
     } finally {
       setSending(false);
@@ -139,7 +212,27 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
       {mine.map((n) => <NoteItem key={n.id} note={n} actions={actions} />)}
       <div className="note-compose">
         <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t('notes.placeholder')} maxLength={4000}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void send(); }} />
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void send(); }}
+          onPaste={(e) => {
+            const pics = Array.from(e.clipboardData.items).filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile()).filter((f): f is File => Boolean(f));
+            if (pics.length) {
+              e.preventDefault();
+              void addImages(pics);
+            }
+          }} />
+        {images.length > 0 && (
+          <div className="note-images">
+            {images.map((img, i) => (
+              <span key={i} className="note-image pending">
+                <img src={`data:${img.type};base64,${img.data}`} alt={t('notes.picture')} />
+                <button className="remove" aria-label={t('notes.removePicture')} title={t('notes.removePicture')} onClick={() => setImages((l) => l.filter((_, j) => j !== i))}>✕</button>
+              </span>
+            ))}
+          </div>
+        )}
+        {imageError && <div className="muted small">{t('notes.pictureTooBig')}</div>}
+        <input ref={fileInput} type="file" accept="image/*" multiple hidden
+          onChange={(e) => { void addImages(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
         <div className="row wrap">
           <label className="row small"><input type="checkbox" checked={todo} onChange={(e) => setTodo(e.target.checked)} /> {t('notes.makeTodo')}</label>
           {todo && <>
@@ -147,7 +240,8 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
             <input type="date" aria-label={t('todo.dueLabel')} title={t('todo.dueLabel')} value={due} onChange={(e) => setDue(e.target.value)} />
           </>}
           <span className="spacer" />
-          <button className="primary" disabled={!text.trim() || sending || offline} onClick={send}>
+          <button className="link small" disabled={images.length >= MAX_IMAGES} onClick={() => fileInput.current?.click()} title={t('notes.pictureHint')}>{t('notes.addPicture')}</button>
+          <button className="primary" disabled={!canSend} onClick={send}>
             {sending ? <span className="spinner" /> : t('notes.add')}
           </button>
         </div>

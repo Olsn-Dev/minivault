@@ -4,6 +4,29 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-07
+
+### Added
+- **Who is online.** Small badges in the top bar show who in the team has MiniVault open, and a dot next to the name of whoever has a file checked out. Each person chooses what to share: nothing, only that they are online, or also what they are working on (the file last opened and how many files they have checked out). It is shared through the vault on GitHub, under a ref of its own that does not grow the history.
+- **First-start choices.** The first time MiniVault opens a vault on a computer, it asks whether to show system notifications and what to share with the team. Nothing is shared until a choice is made. Change it any time under **Settings → This computer**.
+- **Ask for the file.** On a file someone else has checked out, **Ask for the file** tells them (with a notification) that you are waiting. They see *… is waiting* on the file, and you are notified as soon as it is free.
+- **Get latest for selected** in the right-click menu and the menu bar, and **Get latest for the assembly** in the Structure tab. Only those files are downloaded.
+- **Favorites.** Star files to keep them at the top of the Files tab and the Structure tab (⌘D / Ctrl+D).
+- **Filters and sorting in the Files tab**: All, Favorites, Newer on server, Modified, New and Checked out by others, with counts. Click a column header to sort. The *Mine* filter is still there.
+- **Drag and drop** files from Finder or Explorer into MiniVault. Drop them on a folder to put them there, or anywhere else to choose the folder.
+- **Pictures in comments.** Paste a screenshot into a comment (or click *add a picture*). Pictures are shrunk automatically and shown as thumbnails; click one to see it large.
+- **Copy link.** A `minivault://` link opens MiniVault on that file and its comments, for anyone who has MiniVault and access to the vault. Paste it in a chat or an email.
+- **Check tab**: one list of what may need a look in the vault: missing references, the same file name in several folders, drawings older than their models, long check-outs and very large files. Click a row to show the file.
+- **Same name warning.** Adding a file whose name is already used in another folder asks first, since SolidWorks finds references by name. Such files are marked *Same name* in the list.
+- **Old check-outs.** Each check-out shows how many days it has lasted, and a reminder appears when you have had files checked out for 3 days or more.
+
+### Changed
+- The comments panel shows the comments and the comment box first, then the review, then the properties, which can be folded away.
+- Notifications for @mentions, to-dos and review requests (already there before) now follow the choice made at the first start, and clicking one shows the file's comments.
+
+### Fixed
+- A background check could fail with *cannot lock ref* when the file list and the comments were fetched at the same moment. It is now retried.
+
 ## [1.0.2] - 2026-12-07
 
 ### Added

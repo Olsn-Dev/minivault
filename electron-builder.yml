@@ -10,6 +10,12 @@ extraResources:
   - from: node_modules/dugite/git
     to: git
 asar: true
+# Links to files (minivault://open?vault=owner/repo&file=path) open MiniVault. On Windows the
+# app registers the scheme itself when it starts.
+protocols:
+  - name: MiniVault file link
+    schemes:
+      - minivault
 artifactName: MiniVault-${version}-${os}-${arch}.${ext}
 win:
   # Architecture comes from the command line (--x64 or --arm64). Each is built on a runner of

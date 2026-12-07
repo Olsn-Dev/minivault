@@ -6,7 +6,8 @@ import { git, GitError } from '../core/git.ts';
 import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode, type TokenSet } from '../core/github.ts';
 import { Vault, VaultError, type CheckinResult } from '../core/vault.ts';
 import { isLang, t, type MessageKey } from '../i18n/index.ts';
-import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState } from '../shared/api.ts';
+import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState, type FileLink } from '../shared/api.ts';
+import { makeLink, parseLink } from '../shared/link.ts';
 import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadSession, saveSession } from './token-store.ts';
@@ -108,6 +109,8 @@ let vault: Vault | null = null;
 /** Files I have checked out, from the latest status (for the reminder when the window closes). */
 let myCheckouts = 0;
 let vaultRef: VaultRef | null = null;
+/** The file last opened through MiniVault (shared with the team only if the user wants). */
+let lastOpened: string | undefined;
 const displayNames = new Map<string, string>();
 
 function globalGitConfig(): string {
@@ -228,8 +231,37 @@ const api: MiniVaultApi = {
     return {
       platform: process.platform, version: app.getVersion(), language: settings.language, theme: settings.theme,
       tutorialSeen: settings.tutorialSeen, solidWorks: await solidWorksAvailable(), writeProperties: settings.writeProperties,
+      notifications: settings.notifications, presence: settings.presence,
     };
   },
+  async setSharing(choice) {
+    const next = { ...settings };
+    if (typeof choice?.notifications === 'boolean') next.notifications = choice.notifications;
+    if (choice?.presence === 'off' || choice?.presence === 'online' || choice?.presence === 'activity') next.presence = choice.presence;
+    const presenceChanged = next.presence !== settings.presence;
+    settings = next;
+    saveSettings(settings);
+    if (presenceChanged) void sharePresence();
+  },
+  async focusWindow() {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  },
+  async takeLink() {
+    const l = pendingLink;
+    pendingLink = null;
+    return l;
+  },
+  copyLink: (file) =>
+    wrap(async () => {
+      const v = requireRef();
+      const link = makeLink({ owner: v.owner, repo: v.repo, file });
+      await outside('copy link', () => clipboard.writeText(link));
+      return link;
+    }),
   async setWriteProperties(on) {
     settings = { ...settings, writeProperties: on === true };
     saveSettings(settings);
@@ -361,6 +393,7 @@ const api: MiniVaultApi = {
       vaultRef = { dir, owner, repo };
       rememberVault(vaultRef);
       shareSummariesSoon(15_000);
+      startPresence();
       return vaultRef;
     }),
   openVault: (dir) =>
@@ -373,9 +406,11 @@ const api: MiniVaultApi = {
       vaultRef = ref;
       rememberVault(ref);
       shareSummariesSoon(15_000);
+      startPresence();
       return ref;
     }),
   async closeVault() {
+    await leavePresence();
     vault = null;
     vaultRef = null;
     settings = { ...settings, lastVault: undefined };
@@ -425,12 +460,21 @@ const api: MiniVaultApi = {
     wrap(async () => {
       await requireVault().forceUnlock(p);
     }),
-  addFiles: (destFolder) =>
+  chooseFiles: () => wrap(() => openDialog({ properties: ['openFile', 'multiSelections'] })),
+  addFiles: (paths, destFolder) =>
     wrap(async () => {
       const v = requireVault();
-      const files = await openDialog({ properties: ['openFile', 'multiSelections'] });
+      // Only files (a dropped folder is skipped), given as full paths outside the vault.
+      const files = (Array.isArray(paths) ? paths : []).filter((p): p is string => typeof p === 'string' && path.isAbsolute(p))
+        .filter((p) => {
+          try {
+            return fs.statSync(p).isFile();
+          } catch {
+            return false;
+          }
+        });
       if (files.length === 0) return [];
-      return v.addFiles(files, destFolder);
+      return v.addFiles(files, String(destFolder ?? ''));
     }),
   createFolder: (folder) => wrap(async () => checkinView(await requireVault().createFolder(folder))),
   moveFiles: (paths, dest) => wrap(async () => checkinView(await requireVault().moveFiles(paths, dest))),
@@ -564,10 +608,15 @@ const api: MiniVaultApi = {
   restoreSnapshot: (id, p) => wrap(async () => requireVault().restoreSnapshot(id, p)),
   deleteSnapshots: (ids) => wrap(async () => requireVault().deleteSnapshots(ids)),
   notes: () => wrap(async () => requireVault().notes()),
-  addNote: (p, text, todo, assignee, due) =>
+  addNote: (p, text, todo, assignee, due, images) =>
     wrap(async () => requireVault().addNote(String(p), String(text), todo === true, {
       assignee: typeof assignee === 'string' ? assignee : undefined, due: typeof due === 'string' ? due : undefined,
+      images: Array.isArray(images) ? images : undefined,
     })),
+  commentImage: (id) => wrap(() => requireVault().commentImage(String(id))),
+  requestFile: (p, message) => wrap(() => requireVault().requestFile(String(p), typeof message === 'string' ? message : '')),
+  closeRequest: (id) => wrap(() => requireVault().closeRequest(String(id))),
+  presence: () => wrap(() => requireVault().presence()),
   setNoteDone: (id, done) => wrap(async () => requireVault().setNoteDone(String(id), done === true)),
   updateTodo: (id, patch) => wrap(async () => requireVault().updateTodo(String(id), {
     assignee: patch?.assignee === null ? null : typeof patch?.assignee === 'string' ? patch.assignee : undefined,
@@ -655,6 +704,7 @@ const api: MiniVaultApi = {
     wrap(async () => {
       const v = requireVault();
       let err = '';
+      lastOpened = p;
       await outside(`open ${p}`, async () => (err = await shell.openPath(path.join(v.dir, p))));
       if (err) throw new VaultError('err.openFailed', { details: err });
     }),
@@ -701,6 +751,63 @@ function requireToken(): string {
 for (const name of API_METHODS) {
   const fn = api[name] as (...args: unknown[]) => Promise<unknown>;
   ipcMain.handle(`mv:${name}`, (_e, ...args: unknown[]) => fn(...args));
+}
+
+// ---------- Presence: who in the team is online ----------
+
+const PRESENCE_EVERY = 2 * 60_000;
+let presenceTimer: NodeJS.Timeout | null = null;
+let presenceShared = false;
+
+/** Tells the team this person is online (and maybe what they work on), as they chose. */
+async function sharePresence(): Promise<void> {
+  const v = vault;
+  const mode = settings.presence;
+  if (!v || !mode) return;
+  try {
+    if (mode === 'off') {
+      // Turned off: say once that they are gone, then nothing more.
+      if (presenceShared) await v.setPresence({ online: false });
+      presenceShared = false;
+      return;
+    }
+    const name = user?.name || undefined;
+    await v.setPresence(mode === 'activity' ? { online: true, name, file: lastOpened, checkedOut: myCheckouts } : { online: true, name });
+    presenceShared = true;
+  } catch (e) {
+    console.warn('sharing presence failed:', (e as Error).message);
+  }
+}
+
+function startPresence() {
+  if (presenceTimer) clearInterval(presenceTimer);
+  presenceTimer = setInterval(() => void sharePresence(), PRESENCE_EVERY);
+  setTimeout(() => void sharePresence(), 3_000);
+}
+
+/** When MiniVault closes or the vault is left: say so, but never wait more than a few seconds. */
+async function leavePresence(): Promise<void> {
+  const v = vault;
+  if (!v || !presenceShared) return;
+  presenceShared = false;
+  await Promise.race([v.setPresence({ online: false }).catch(() => undefined), new Promise((r) => setTimeout(r, 3_000))]);
+}
+
+// ---------- Links to files (minivault://open?vault=owner/repo&file=path) ----------
+
+let pendingLink: FileLink | null = null;
+
+/** A link was clicked somewhere: wake the window and let the UI show the file. */
+function handleLink(url: string | undefined) {
+  const link = url ? parseLink(url) : null;
+  if (!link) return;
+  pendingLink = link;
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  win.webContents.send('mv:link');
 }
 
 // ---------- Window ----------
@@ -759,7 +866,38 @@ const updateTest = process.env.MINIVAULT_UPDATE_TEST === '1'
   ? process.argv.find((a) => a.startsWith('--test-setup-update='))?.slice('--test-setup-update='.length)
   : undefined;
 
-if (!process.argv.includes('--selftest')) {
+// Links to files: MiniVault opens minivault:// links. One app at a time, so a link clicked while
+// it runs goes to the running app (Windows starts a second copy with the link; macOS sends an event).
+const singleInstance = process.argv.includes('--selftest') || updateTest ? true : app.requestSingleInstanceLock();
+if (!singleInstance) app.quit();
+if (app.isPackaged) app.setAsDefaultProtocolClient('minivault');
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  handleLink(url);
+});
+app.on('second-instance', (_e, argv) => {
+  handleLink(argv.find((a) => a.startsWith('minivault://')));
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win) {
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  }
+});
+{
+  const startLink = process.argv.find((a) => a.startsWith('minivault://'));
+  if (startLink) pendingLink = parseLink(startLink);
+}
+
+// Closing: tell the team this person is no longer online (waits at most a few seconds).
+let leaving = false;
+app.on('before-quit', (e) => {
+  if (leaving || !presenceShared) return;
+  e.preventDefault();
+  leaving = true;
+  void leavePresence().finally(() => app.quit());
+});
+
+if (!process.argv.includes('--selftest') && singleInstance) {
   app.whenReady().then(() => {
     createWindow();
     if (updateTest) {
