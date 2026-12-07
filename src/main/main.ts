@@ -14,6 +14,7 @@ import { deleteToken, loadSession, saveSession } from './token-store.ts';
 import { TokenKeeper } from '../core/token-keeper.ts';
 import { GoogleAuth, GoogleError } from '../core/google.ts';
 import { DriveClient, DriveError, folderUrl, tokenFromFile, type DriveAgentConfig, type DriveQuota, type StorageSetting } from '../core/drive.ts';
+import { embeddedGoogleSecret } from './embedded-secret.ts';
 import { accessTokenFile, clientFileHint, deleteGoogleSession, loadGoogleClientSecret, loadGoogleSession, saveGoogleSession } from './google-store.ts';
 import { checkUpdate, cleanUpdates, installUpdate, startSetupUpdate, updateProgress } from './updater.ts';
 import { UpdateError } from '../core/update.ts';
@@ -112,7 +113,8 @@ let user: GitHubUser | null = null;
 const googleAuth = new GoogleAuth({
   oauthUrl: endpoints.googleOauthUrl,
   clientId: endpoints.googleClientId,
-  clientSecret: endpoints.googleClientSecret ?? loadGoogleClientSecret(endpoints.googleClientId),
+  // Development: the dev server's or the downloaded client file; release builds: built in.
+  clientSecret: () => endpoints.googleClientSecret ?? embeddedGoogleSecret() ?? loadGoogleClientSecret(endpoints.googleClientId),
 });
 const googleKeeper = new TokenKeeper(googleAuth, (t) => {
   if (t) saveGoogleSession(t, remember);
@@ -693,7 +695,8 @@ const api: MiniVaultApi = {
       if (googleKeeper.tokens) {
         const c = driveClient();
         googleAccount ??= await c.me().catch(() => null);
-        quota = await c.quota().catch(() => undefined);
+        // The quota matters only where uploads go to Drive.
+        if (vault?.storageKind === 'google-drive') quota = await c.quota().catch(() => undefined);
       }
       return {
         configured: googleAuth.configured,
@@ -750,6 +753,26 @@ const api: MiniVaultApi = {
         await v.setStorage({ kind: 'google-drive', folderId: folder.id });
         await v.followStorage();
         return { folderId: folder.id, uploaded: r.uploaded, skipped: r.skipped };
+      } finally {
+        driveCopy = { ...driveCopy, running: false };
+      }
+    }),
+  switchToGitHub: () =>
+    wrap(async () => {
+      const v = requireVault();
+      const ref = requireRef();
+      if (!(await github.team(requireToken(), ref.owner, ref.repo)).isAdmin) throw new VaultError('err.driveAdminOnly');
+      const board = await v.board();
+      if (board.offline) throw new VaultError('err.driveOffline');
+      if (board.storage.kind !== 'google-drive') throw new VaultError('err.driveNotUsed');
+      if (driveCopy.running) throw new VaultError('err.driveBusy');
+      await v.followStorage(board.storage); // make sure this computer reads from Drive
+      driveCopy = { running: true, done: 0, total: 0 };
+      try {
+        const r = await v.copyToGitHub();
+        await v.setStorage({ kind: 'github-lfs' });
+        await v.followStorage({ kind: 'github-lfs' });
+        return r;
       } finally {
         driveCopy = { ...driveCopy, running: false };
       }

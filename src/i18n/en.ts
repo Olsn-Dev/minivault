@@ -847,4 +847,13 @@ export const en = {
   'figure.mine': 'Checked out by me',
   'figure.newer': 'Newer on server',
   'figure.storage': 'Storage, {used} of {quota}',
+  'figure.driveStorage': 'Your Google storage, {used} of {quota}',
+  'storage.driveWarnText': 'Your Google storage is at {used} of {quota} ({percent} %). What you upload to this vault counts against it.',
+  'storage.driveUsed': '{used} of {quota} used in your Google storage',
+  'storage.driveExplain': 'This vault keeps its files in Google Drive. What each person uploads counts against their own Google storage, which also holds their Gmail and Google Photos. All versions in the vault together are about {size}.',
+  'drive.switchBack': 'Switch back to GitHub LFS',
+  'drive.switchBackConfirm': 'Every version of every file is copied back to GitHub LFS, which counts against the GitHub LFS storage (1 GB free on GitHub Free). Then everyone in the vault switches back. The files also stay in Google Drive.',
+  'drive.switchBackNow': 'Copy back and switch',
+  'drive.copyingBack': 'Copying every version back to GitHub LFS…',
+  'drive.switchedBack': 'Done. {count} file versions are in GitHub LFS again.',
 } as const;

@@ -16,6 +16,7 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [device, setDevice] = useState<DeviceStart | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingBack, setConfirmingBack] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -67,6 +68,18 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
     setProgress(null);
     setBusy(false);
     if (r.ok) setNote(t('drive.switched', { uploaded: r.value.uploaded }));
+    else setError(r.error);
+    await load();
+  }
+
+  async function switchBack() {
+    setBusy(true);
+    setError(null);
+    setConfirmingBack(false);
+    const r = await mv.switchToGitHub();
+    if (!alive.current) return;
+    setBusy(false);
+    if (r.ok) setNote(t('drive.switchedBack', { count: r.value.objects }));
     else setError(r.error);
     await load();
   }
@@ -173,7 +186,23 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
               const r = await mv.openDriveFolder();
               if (!r.ok) setError(r.error);
             }}>{t('drive.openFolder')}</button>
+            {!confirmingBack && !busy && <button disabled={offline} onClick={() => setConfirmingBack(true)}>{t('drive.switchBack')}</button>}
           </div>
+          {confirmingBack && (
+            <div className="warnbox small stack" style={{ gap: 6 }}>
+              <span>{t('drive.switchBackConfirm')}</span>
+              <div className="row">
+                <button className="primary" onClick={switchBack}>{t('drive.switchBackNow')}</button>
+                <button onClick={() => setConfirmingBack(false)}>{t('common.cancel')}</button>
+              </div>
+            </div>
+          )}
+          {busy && (
+            <div className="row">
+              <span className="spinner" />
+              <span className="small">{t('drive.copyingBack')}</span>
+            </div>
+          )}
         </>
       )}
       {onDrive && !isAdmin && <p className="muted small">{t('drive.memberHint')}</p>}

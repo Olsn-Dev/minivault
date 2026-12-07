@@ -835,4 +835,13 @@ export const sv: Record<MessageKey, string> = {
   'figure.mine': 'Utcheckade av mig',
   'figure.newer': 'Nyare på servern',
   'figure.storage': 'Lagring, {used} av {quota}',
+  'figure.driveStorage': 'Ditt Google-utrymme, {used} av {quota}',
+  'storage.driveWarnText': 'Ditt Google-utrymme är fyllt till {used} av {quota} ({percent} %). Det du laddar upp till det här arkivet räknas mot det.',
+  'storage.driveUsed': '{used} av {quota} används av ditt Google-utrymme',
+  'storage.driveExplain': 'Det här arkivet sparar sina filer i Google Drive. Det var och en laddar upp räknas mot deras eget Google-utrymme, som också rymmer deras Gmail och Google Foto. Alla versioner i arkivet är tillsammans ungefär {size}.',
+  'drive.switchBack': 'Byt tillbaka till GitHub LFS',
+  'drive.switchBackConfirm': 'Alla versioner av alla filer kopieras tillbaka till GitHub LFS, och det räknas mot GitHub LFS-utrymmet (1 GB gratis med GitHub Free). Sedan byter alla i arkivet tillbaka. Filerna ligger också kvar i Google Drive.',
+  'drive.switchBackNow': 'Kopiera tillbaka och byt',
+  'drive.copyingBack': 'Kopierar alla versioner tillbaka till GitHub LFS…',
+  'drive.switchedBack': 'Klart. {count} filversioner finns i GitHub LFS igen.',
 };

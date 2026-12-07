@@ -53,8 +53,10 @@ function Bar({ used, total }: { used: number; total: number }) {
   );
 }
 
-export function StorageDialog({ usage, quotaGb, setQuotaGb, onClose, onChanged, onError, onToast }: {
+export function StorageDialog({ usage, drive, quotaGb, setQuotaGb, onClose, onChanged, onError, onToast }: {
   usage: StorageUsage | null;
+  /** The person's own Google storage, when the vault keeps its files in Google Drive. */
+  drive?: { usage: number; limit?: number } | null;
   quotaGb: number;
   setQuotaGb(gb: number): void;
   onClose(): void;
@@ -89,6 +91,13 @@ export function StorageDialog({ usage, quotaGb, setQuotaGb, onClose, onChanged, 
     <Modal title={t('storage.title')} onClose={onClose} wide footer={<button className="primary" onClick={onClose}>{t('common.close')}</button>}>
       {!usage ? <div className="empty"><span className="spinner" /></div> : (
         <>
+          {drive?.limit ? (
+            <>
+              <p><b>{t('storage.driveUsed', { used: bytes(drive.usage), quota: bytes(drive.limit) })}</b> · <span className="muted">{t('storage.versions', { count: usage.versions })}</span></p>
+              <Bar used={drive.usage} total={drive.limit} />
+              <p className="muted small">{t('storage.driveExplain', { size: bytes(usage.lfsBytes) })}</p>
+            </>
+          ) : <>
           <p><b>{t('storage.used', { used: bytes(usage.lfsBytes), quota: bytes(total) })}</b> · <span className="muted">{t('storage.versions', { count: usage.versions })}</span></p>
           <Bar used={usage.lfsBytes} total={total} />
           <p className="muted small">{t('storage.estimate')}</p>
@@ -99,6 +108,7 @@ export function StorageDialog({ usage, quotaGb, setQuotaGb, onClose, onChanged, 
               onBlur={() => { const n = Number(quotaText.replace(',', '.')); if (n > 0) setQuotaGb(n); else setQuotaText(String(quotaGb)); }} />
             <span className="muted small">{t('storage.quotaHint')}</span>
           </label>
+          </>}
           {usage.files.length > 0 && (
             <>
               <h4>{t('storage.largest')}</h4>

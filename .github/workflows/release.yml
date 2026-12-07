@@ -35,11 +35,24 @@ jobs:
       - run: npm run typecheck
       - name: Tests
         run: npm test
-      - run: npm run build
+      - name: Build
+        run: npm run build
+        env:
+          # Google OAuth client secret for Drive storage, built in scrambled (src/main/embedded-secret.ts).
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
       - name: Package
         run: npx electron-builder ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: The Google client secret is not in the app as plain text
+        shell: bash
+        env:
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          if [ -z "$GOOGLE_CLIENT_SECRET" ]; then echo "::warning::GOOGLE_CLIENT_SECRET is not set: this build has no Google sign-in"; exit 0; fi
+          if grep -rqaF -- "$GOOGLE_CLIENT_SECRET" dist release; then echo "::error::the Google client secret is readable in the build"; exit 1; fi
+          echo "ok: not found as plain text"
+
       - name: Self-test packaged app (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

@@ -422,3 +422,43 @@ test('without a Google sign-in, a Drive vault says so clearly', async () => {
   assert.ok((await bertil.getLatest()).ok);
   assert.deepEqual(await read(bertil, Q), lost);
 });
+
+test('switching back copies versions made in Drive to GitHub LFS', async () => {
+  const bare = await newBare('back.git');
+  const follow = (u: User) => (st: StorageSetting) => (st.folderId ? driveConfig(u, st.folderId) : null);
+  const target = (await client('cecilia').createFolder('MiniVault – back')).id;
+  const c = await Vault.clone(bare, path.join(root, 'cecilia-back'), { ...opts('cecilia', 'back.git', undefined), storageFor: follow('cecilia') });
+  await c.setStorage({ kind: 'google-drive', folderId: target });
+  assert.equal(await c.followStorage(), true);
+  const onlyInDrive = randomBytes(40_000);
+  await addAndCheckin(c, { [P]: onlyInDrive }, 'Made while on Drive');
+  assert.equal(lfs.objects.has(sha(onlyInDrive)), false);
+
+  const r = await c.copyToGitHub();
+  assert.ok(r.objects >= 1);
+  assert.deepEqual(lfs.objects.get(sha(onlyInDrive)), onlyInDrive);
+  await c.setStorage({ kind: 'github-lfs' });
+  assert.equal(await c.followStorage(), true);
+  assert.equal(c.storageKind, 'github-lfs');
+
+  // A new computer now gets the file from GitHub LFS, without asking Drive.
+  const driveCalls = drive.log.length;
+  const b = await Vault.clone(bare, path.join(root, 'bertil-back'), { ...opts('bertil', 'back.git', undefined), storageFor: follow('bertil') });
+  assert.equal(b.storageKind, 'github-lfs');
+  assert.deepEqual(await read(b, P), onlyInDrive);
+  assert.equal(drive.log.length, driveCalls);
+});
+
+test('the client secret is scrambled in release builds and read back', async () => {
+  // @ts-expect-error plain JavaScript build helper
+  const { scramble } = await import('../scripts/scramble.mjs');
+  const { unscramble } = await import('../src/main/embedded-secret.ts');
+  const secret = 'GOCSPX-example-not-a-real-secret_123';
+  const a = scramble(secret) as string;
+  const b = scramble(secret) as string;
+  assert.notEqual(a, b, 'a new key for every build');
+  assert.equal(a.includes(secret), false);
+  assert.equal(Buffer.from(a).toString('base64').includes(Buffer.from(secret).toString('base64')), false);
+  assert.equal(unscramble(a), secret);
+  assert.equal(unscramble(b), secret);
+});

@@ -7,8 +7,8 @@
 //   starts MiniVault's Drive transfer agent as a separate program, which reads it from here.
 //   Removed when MiniVault quits without "Remember me", and at sign-out.
 // - The OAuth client: Google wants its secret even for this kind of client. It is not part of
-//   MiniVault's source; MiniVault reads the JSON file downloaded from Google Cloud (see
-//   clientFileCandidates).
+//   MiniVault's source. Release builds carry it scrambled (embedded-secret.ts); otherwise
+//   MiniVault reads the JSON file downloaded from Google Cloud (see clientFileCandidates).
 import { app } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';

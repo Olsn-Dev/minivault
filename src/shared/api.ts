@@ -239,6 +239,8 @@ export interface MiniVaultApi {
   /** Admins: copy every file version to a new Drive folder and switch the vault to it, for everyone. */
   switchToDrive(): Promise<Result<{ folderId: string; uploaded: number; skipped: number }>>;
   driveProgress(): Promise<{ running: boolean; done: number; total: number }>;
+  /** Admins: copy every file version back to GitHub LFS and switch the vault back, for everyone. */
+  switchToGitHub(): Promise<Result<{ objects: number }>>;
   /** Gives a team member's Google account access to the vault's Drive folder. */
   shareDriveFolder(email: string): Promise<Result<void>>;
   openDriveFolder(): Promise<Result<void>>;
@@ -286,7 +288,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings',
   'googleStatus', 'startGoogleSignIn', 'waitGoogleSignIn', 'cancelGoogleSignIn', 'openGoogleSignInPage', 'googleSignOut',
-  'switchToDrive', 'driveProgress', 'shareDriveFolder', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
+  'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];

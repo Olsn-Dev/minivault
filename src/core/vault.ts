@@ -2337,6 +2337,25 @@ export class Vault {
    * from GitHub, even if this computer already uses Drive), then uploads the ones the folder
    * does not have yet, so it can be run again after an interruption.
    */
+  /**
+   * The way back: copies every version of every file from the Drive folder to GitHub LFS,
+   * before the vault switches back to GitHub storage. Downloads all objects through the Drive
+   * agent (this computer must use Drive now), then uploads them with the normal Git LFS
+   * transfer. Objects GitHub already has are skipped by Git LFS. The files also stay in Drive.
+   */
+  copyToGitHub(): Promise<{ objects: number }> {
+    return this.serial(async () => {
+      if (!this.opts.drive) throw new VaultError('err.driveNotUsed');
+      const fetchArgs = ['lfs', 'fetch', '--all', REMOTE];
+      const f = await this.g(fetchArgs, true);
+      if (f.exitCode !== 0) throw driveError(f.stderr) ?? new GitError(fetchArgs, f.exitCode, f.stdout, f.stderr);
+      const pushArgs = ['-c', 'lfs.standalonetransferagent=', 'lfs', 'push', '--all', REMOTE];
+      const p = await this.g(pushArgs, true);
+      if (p.exitCode !== 0) throw new VaultError('err.uploadFailed', { details: p.stderr.trim() });
+      return { objects: (await localObjects(path.join(this.dir, '.git'))).length };
+    });
+  }
+
   copyToDrive(client: DriveClient, folderId: string, onProgress?: (done: number, total: number) => void): Promise<{ uploaded: number; skipped: number }> {
     return this.serial(async () => {
       const args = ['-c', 'lfs.standalonetransferagent=', 'lfs', 'fetch', '--all', REMOTE];

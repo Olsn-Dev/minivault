@@ -1,6 +1,7 @@
 # Google Drive storage (MiniVault 2.0, prototype)
 
-Status: phase 1 on branch `v2-drive-storage`. Proven with tests against a fake Google Drive
+Status: phase 1 (plus switching back, the Google quota in the storage ring and the release
+secret) on branch `v2-drive-storage`. Proven with tests against a fake Google Drive
 (`test/drive.test.ts`) and in the dev app (`npm run dev -- 2`, which also starts a fake Google).
 The app has the Google sign-in and a "File storage" section in Settings. It has not run
 against real Google yet.
@@ -105,10 +106,11 @@ them count against the organization, not against each person.
 * `src/main/google-store.ts`: `google-session.json` (the refresh token, only with "Remember me")
   and `google-access.json` (the access token the agent reads), both mode 0600 in MiniVault's
   settings folder. Without "Remember me", the access-token file is removed when MiniVault quits.
-* The client secret is read from the JSON file downloaded from Google Cloud. MiniVault looks at
-  `MINIVAULT_GOOGLE_CLIENT_FILE`, then `google-client.json` in its settings folder, then
+* The client secret: release builds carry it scrambled (see "Shipping the client secret"
+  below). In development MiniVault reads the JSON file downloaded from Google Cloud: it looks
+  at `MINIVAULT_GOOGLE_CLIENT_FILE`, then `google-client.json` in its settings folder, then
   `~/MiniVault-google/client_secret*.json`. The file must hold the client ID in
-  `src/main/config.ts`. How to ship the secret in a release is still open (see the risks).
+  `src/main/config.ts`.
 * `VaultOptions.storageFor` + `Vault.followStorage()`: a clone reads `storage.json` before it
   downloads any file. An open vault follows it when it opens and every time the board is
   read, so the team switches when the admin does.
@@ -117,9 +119,42 @@ them count against the organization, not against each person.
   * the Google sign-in, with the account and its own quota;
   * for admins, "Switch to Google Drive storage". This creates the folder, copies every
     version with progress, writes `storage.json` and switches this computer;
-  * sharing the folder by Google e-mail, and opening the folder in Drive.
+  * sharing the folder by Google e-mail, and opening the folder in Drive;
+  * for admins of a Drive vault, "Switch back to GitHub storage" (`Vault.copyToGitHub()`:
+    `git lfs fetch --all` through the agent, then `git lfs push --all origin` with the normal
+    transfer, then `storage.json` back to GitHub LFS). The files stay in Drive as well.
+* The storage ring, its label, the warning banner and the storage dialog show the person's
+  Google quota for Drive vaults instead of the GitHub LFS figure.
 * Errors from the agent come back as clear messages: not signed in to Google, Drive full,
   and object missing.
+
+### Shipping the client secret
+
+Decided by the owner (alternative A): the secret lives only in the GitHub Actions secret
+`GOOGLE_CLIENT_SECRET` (set 2026-12-07). It is never in the repository.
+
+* `scripts/build.mjs` reads `GOOGLE_CLIENT_SECRET` and puts it in the main-process bundle
+  through esbuild `define` (`__MV_GOOGLE_CLIENT__`), scrambled by `scripts/scramble.mjs`:
+  XOR with a random 32-byte key made for each build, then base64, reversed. The plain secret
+  is never in any file of the app.
+* `src/main/embedded-secret.ts` unscrambles it only in the main process, and only when a token
+  request needs it (`GoogleEndpoints.clientSecret` is a function). The renderer and the Drive
+  agent never get it.
+* `.github/workflows/release.yml` fails the release if the plain secret is found anywhere in
+  `dist` or `release`, and warns when the Actions secret is not set.
+* Hardening of the packaged app (`electron-builder.yml`): no source maps are shipped, and the
+  Electron fuses turn off `NODE_OPTIONS` and `--inspect`, turn on asar integrity checks and
+  allow loading the app only from `app.asar`. `RunAsNode` must stay on: Git LFS starts the Drive
+  agent with `ELECTRON_RUN_AS_NODE`.
+
+Checked on 2026-12-07 with a local Mac arm64 package built with a made-up secret: the
+selftest passes, the made-up secret is not found in plain text, the fuses read as above, and
+the agent runs from inside `app.asar`.
+
+This makes the secret hard to read, not impossible: anyone who runs the app can in the end
+recover it. Google treats secrets of installed apps as not confidential, and with `drive.file`
+someone who has it can only reach files that their own copy of the app created. If it leaks,
+make a new secret for the client in Google Cloud, update the Actions secret and release again.
 
 ## Switching a vault (migration)
 
@@ -173,10 +208,9 @@ running step 2 again.
 3. **Device flow scopes.** Google limits which scopes the device flow allows. `drive.file` is
    believed to be allowed. Check this with the real client.
 4. **Client secret.** Google's token endpoint wants a `client_secret` even for "TVs and Limited
-   Input devices" and desktop clients. Google treats it as not confidential for installed
-   apps, but per project rules MiniVault never creates or publishes secrets on the user's
-   behalf. The person who registers the client decides how it is shipped (as with the GitHub
-   App's client id).
+   Input devices" and desktop clients. Decided: shipped scrambled from an Actions secret (see
+   "Shipping the client secret"). It can still be recovered by someone determined; the remedy
+   is to rotate it.
 5. **Someone deletes files in Drive** (or empties the trash). History on GitHub then points at
    content that is gone. Mitigations: a "Check vault" step that lists missing oids, a
    re-upload from any computer that still has the object (tested), and a warning in the folder
@@ -201,7 +235,8 @@ Status 2026-12-07: steps 1 to 3 are done. The project exists, the Drive and Pick
 enabled, the consent screen is "External", in "Testing", with only `drive.file`, and the client
 "MiniVault Desktop" exists. Its client ID is `DEFAULT_GOOGLE_CLIENT_ID` in `src/main/config.ts`
 (it can be overridden with `MINIVAULT_GOOGLE_CLIENT_ID`). The client secret is kept outside the
-repository. Still open: make sure the testers are listed as test users, and step 4.
+repository; for releases it is the Actions secret `GOOGLE_CLIENT_SECRET`. Still open: make
+sure the testers are listed as test users, and step 4.
 
 1. Create a Google Cloud project (free), enable the **Google Drive API** (and the **Google
    Picker API** if the Picker is used).
@@ -219,8 +254,5 @@ repository. Still open: make sure the testers are listed as test users, and step
 * Try it against real Google with two accounts. This answers open question 1: does Bertil see
   Anna's uploads in the shared folder without the Picker?
 * If not: a Picker window (needs an API key restricted to the Picker API).
-* The storage bar at the bottom of the window still counts GitHub LFS. For Drive vaults it
-  should show the person's Google quota instead.
 * "Check vault" for objects missing in Drive. `cleanLocal()` for Drive vaults.
-* Switching back from Drive to GitHub LFS (not built: the files then stay in Drive).
-* Shipping the client secret in a release build, decided by the owner.
+* After switching back, a way to empty the Drive folder (now the files stay there).

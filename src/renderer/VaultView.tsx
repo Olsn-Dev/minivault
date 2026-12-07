@@ -5,7 +5,7 @@ import { descendants, groupByAssembly, type StructureIndex } from '../core/struc
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
-import type { ErrorInfo, FileLink, MenuCommand, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
+import type { ErrorInfo, FileLink, GoogleStatus, MenuCommand, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname } from './ui.tsx';
@@ -134,6 +134,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
   const [myOnly, setMyOnly] = useState(false);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
+  const [google, setGoogle] = useState<GoogleStatus | null>(null);
   const [quotaGb, setQuotaGb] = useQuota(vault.owner);
   const [panel, setPanel] = useState<null | { kind: 'storage' } | { kind: 'team' } | { kind: 'settings' } | { kind: 'snapshot'; paths: string[] }>(null);
   const [storageHidden, setStorageHidden] = useState(false);
@@ -281,12 +282,16 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   // Storage: counted from the history, cached by the main process until something changes.
   const loadUsage = useCallback(() => {
     mv.storage().then((r) => r.ok && setUsage(r.value));
+    mv.googleStatus().then((r) => r.ok && setGoogle(r.value));
   }, []);
   useEffect(() => {
     if (status) loadUsage();
   }, [status?.checkedAt]);
-  const quota = quotaBytes(quotaGb);
-  const usageRatio = usage ? usage.lfsBytes / quota : 0;
+  // A vault that keeps its files in Google Drive: what counts is the person's own Google storage.
+  const driveQuota = google?.storage === 'google-drive' && google.quota?.limit ? google.quota : null;
+  const quota = driveQuota ? driveQuota.limit! : quotaBytes(quotaGb);
+  const usedBytes = driveQuota ? driveQuota.usage : usage?.lfsBytes ?? 0;
+  const usageRatio = usage ? usedBytes / quota : 0;
 
   // Activity: loaded when new versions are fetched, and when the tab is opened.
   const loadActivity = useCallback(() => {
@@ -1193,7 +1198,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
               <StorageRing ratio={usageRatio} />
               <div className="fig-text">
                 <b className={usageRatio >= 0.8 ? 'bad' : ''}>{Math.round(usageRatio * 100)}%</b>
-                <span>{t('figure.storage', { used: bytes(usage.lfsBytes), quota: bytes(quota) })}</span>
+                <span>{t(driveQuota ? 'figure.driveStorage' : 'figure.storage', { used: bytes(usedBytes), quota: bytes(quota) })}</span>
               </div>
             </button>
           )}
@@ -1243,7 +1248,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       {usage && usageRatio >= 0.8 && !storageHidden && (
         <div className={usageRatio >= 0.95 ? 'banner danger' : 'banner warn'}>
           <b>{t(usageRatio >= 0.95 ? 'storage.fullTitle' : 'storage.warnTitle')}</b>
-          <span className="grow">{t('storage.warnText', { used: bytes(usage.lfsBytes), quota: bytes(quota), percent: Math.round(usageRatio * 100) })}</span>
+          <span className="grow">{t(driveQuota ? 'storage.driveWarnText' : 'storage.warnText', { used: bytes(usedBytes), quota: bytes(quota), percent: Math.round(usageRatio * 100) })}</span>
           <button onClick={() => setPanel({ kind: 'storage' })}>{t('storage.details')}</button>
           <button className="link" onClick={() => setStorageHidden(true)}>{t('common.dismiss')}</button>
         </div>
@@ -1511,7 +1516,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           onExportBom={exportBom} usage={usage} quota={quota} />
       )}
       {panel?.kind === 'storage' && (
-        <StorageDialog usage={usage} quotaGb={quotaGb} setQuotaGb={setQuotaGb} onClose={() => setPanel(null)} onChanged={loadUsage}
+        <StorageDialog usage={usage} drive={driveQuota} quotaGb={quotaGb} setQuotaGb={setQuotaGb} onClose={() => setPanel(null)} onChanged={loadUsage}
           onError={(error) => setDialog({ kind: 'error', error })} onToast={setToast} />
       )}
       {panel?.kind === 'settings' && (

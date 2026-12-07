@@ -5,8 +5,9 @@
 // for, so Google's app verification stays free.
 //
 // Google's token endpoint wants the client secret even for this kind of client. Google treats it
-// as not confidential for installed apps, but it is never stored in this repository: the app
-// reads it from a file on the computer (see src/main/google-client.ts).
+// as not confidential for installed apps, but it is never stored in this repository: release
+// builds carry it scrambled (src/main/embedded-secret.ts), development reads it from a file
+// (src/main/google-store.ts).
 // Uses plain fetch, no Electron imports, so it can be tested with plain Node.
 import { DRIVE_SCOPE } from './drive.ts';
 import type { DeviceCode, TokenSet } from './github.ts';
@@ -15,7 +16,8 @@ export interface GoogleEndpoints {
   /** e.g. https://oauth2.googleapis.com */
   oauthUrl: string;
   clientId: string;
-  clientSecret?: string;
+  /** A function, so the secret is only put together when a request needs it. */
+  clientSecret?: string | (() => string | undefined);
 }
 
 export const GOOGLE_OAUTH = 'https://oauth2.googleapis.com';
@@ -48,13 +50,19 @@ export class GoogleAuth {
     this.endpoints = endpoints;
   }
 
+  private clientSecret(): string | undefined {
+    const s = this.endpoints.clientSecret;
+    return typeof s === 'function' ? s() : s;
+  }
+
   get configured(): boolean {
-    return Boolean(this.endpoints.clientId && this.endpoints.clientSecret);
+    return Boolean(this.endpoints.clientId && this.clientSecret());
   }
 
   private secret(): Record<string, string> {
-    if (!this.configured) throw new GoogleError('notConfigured', 'No Google OAuth client configured on this computer.');
-    return { client_id: this.endpoints.clientId, client_secret: this.endpoints.clientSecret! };
+    const secret = this.clientSecret();
+    if (!this.endpoints.clientId || !secret) throw new GoogleError('notConfigured', 'No Google OAuth client configured on this computer.');
+    return { client_id: this.endpoints.clientId, client_secret: secret };
   }
 
   private async form(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
@@ -77,7 +85,8 @@ export class GoogleAuth {
   }
 
   async requestDeviceCode(): Promise<DeviceCode> {
-    const body = await this.form('/device/code', { client_id: this.secret().client_id, scope: DRIVE_SCOPE });
+    if (!this.configured) throw new GoogleError('notConfigured', 'No Google OAuth client configured on this computer.');
+    const body = await this.form('/device/code', { client_id: this.endpoints.clientId, scope: DRIVE_SCOPE });
     if (typeof body.device_code !== 'string') {
       throw new GoogleError('unknown', String(body.error_description ?? body.error ?? 'Unexpected answer from Google.'));
     }
