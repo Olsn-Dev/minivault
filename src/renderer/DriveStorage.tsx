@@ -104,6 +104,12 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
     <div className="stack" style={{ gap: 6 }}>
       <b>{t('settings.storage')}</b>
       <p className="small">{t(onDrive ? 'settings.storageDrive' : 'settings.storageGitHub')}</p>
+      {needsGoogle && (
+        <div className="warnbox small">
+          <span className="tag warn">{t('drive.beta')}</span>
+          {t('drive.betaWarning')}
+        </div>
+      )}
 
       {needsGoogle && status && !status.configured && (
         <div className="infobox small">{t('drive.notConfigured', { dir: status.clientFolder })}</div>
@@ -153,10 +159,12 @@ export function DriveStorageSection({ offline }: { offline: boolean }) {
           {!confirming && !busy && (
             <div className="row">
               <button disabled={offline || !account} onClick={() => setConfirming(true)}>{t('settings.switchToDrive')}</button>
+              <span className="tag warn">{t('drive.beta')}</span>
             </div>
           )}
           {confirming && (
             <div className="warnbox small stack" style={{ gap: 6 }}>
+              <b>{t('drive.betaConfirm')}</b>
               <span>{t('drive.switchConfirm')}</span>
               <div className="row">
                 <button className="primary" onClick={switchNow}>{t('drive.switchNow')}</button>
