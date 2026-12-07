@@ -42,6 +42,7 @@ MiniVault does the simplest thing that works:
 - 🕓 **Full history.** Every check-in is saved with a comment, and you can get any older version back.
 - 🏷️ **Revisions A, B, C …** Mark the version that went to manufacturing.
 - ☁️ **GitHub as storage.** A private repository, sign-in with your GitHub account, no server of your own.
+- 🧪 **Google Drive storage (beta).** Optionally keep the file contents in a shared Google Drive folder, where each person's uploads use their own free Google storage.
 - 📦 **Everything included.** Git and Git LFS ship with the app. You never need to open a terminal.
 - 🌍 **English and Swedish.** The app follows your system language, and you can switch at any time.
 - 💸 **Free.** Open source, built only with free tools.
@@ -75,6 +76,7 @@ MiniVault does the simplest thing that works:
 | **Check** tab: missing references, duplicate names, out-of-date drawings, long check-outs and very large files | ✅ Done |
 | **Activity** tab: who checked in, released, added, moved or deleted what, grouped by day | ✅ Done |
 | Storage at a glance: how much of the GitHub LFS quota the vault uses, which files use the most, and warnings at 80 % and 95 % | ✅ Done |
+| **Google Drive storage**: file contents in a shared Drive folder, history and locks on GitHub; switching there and back copies every version | 🧪 Beta |
 | Check-in shows how much each file uploads; unchanged files are handed back without uploading anything | ✅ Done |
 | Save points ("Save locally…") kept on your own computer only, restored from the history panel | ✅ Done |
 | **Comments and to-dos** on files, shared with the team, and a **To-do** tab with everything that is left | ✅ Done |
@@ -229,6 +231,8 @@ All of this is covered by [automated tests](test/vault.test.ts) in which two use
 <summary><b>Does it cost anything?</b></summary>
 
 MiniVault is free. Private repositories are free on GitHub, but **Git LFS has a free quota for storage and bandwidth**, counted against the owner of the repository. CAD files are large and every checked-in version is kept, so an active team can reach the quota. You can see your usage under *Settings → Billing* on GitHub. Tip: use **download only selected folders**, and consider starting a new vault for each new season or project.
+
+As an alternative, an admin can switch the vault to **Google Drive storage** (beta) under *Settings → File storage*. The file contents then go to a shared Google Drive folder, and each person's uploads count against their own free Google storage (15 GB each) instead of the GitHub owner's LFS quota. It is a beta: do not rely on it for files you have no other copy of. See [docs/setup.md](docs/setup.md#google-drive-storage-beta).
 </details>
 
 <details>
@@ -286,6 +290,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Versions, part numbers and properties in the BOM, reviews, change orders, compare (0.5.0)
 - [x] Who is online, ask for a file, favorites, filters, drag and drop, pictures in comments, file links, vault check (1.0.3)
 - [x] New look: sidebar, key figures and a calm light and dark theme (1.1.0)
+- [x] Google Drive storage as a beta, with switching back to GitHub (1.2.0)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)
@@ -302,7 +307,7 @@ cd minivault
 npm install
 npm test        # integration tests (two users against a local LFS test server)
 npm start       # build and start the app (uses the MiniVault GitHub App; see docs/setup.md for your own)
-npm run dev     # start against a fake GitHub and a local LFS server, no account needed
+npm run dev     # start against a fake GitHub, a local LFS server and a fake Google Drive, no account needed
 npm run dev -- 2  # the same, with two windows for two test users
 ```
 
@@ -311,7 +316,7 @@ src/core/     Git and vault logic, no UI (fully testable)
 src/i18n/     English and Swedish strings
 src/main/     Electron main process
 src/renderer/ User interface (React)
-test/         LFS test server, fake GitHub, and integration tests
+test/         LFS test server, fake GitHub, fake Google Drive, and integration tests
 scripts/      build, dev server and image tools
 docs/         setup guide
 ```

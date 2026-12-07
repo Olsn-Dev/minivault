@@ -89,7 +89,7 @@ include a limited LFS quota. See the current numbers under **Settings → Billin
 plans** on GitHub. SolidWorks files are large, and every check-in stores a full new copy,
 so keep an eye on usage for big assemblies.
 
-MiniVault shows an estimate at the bottom of the window (**Storage ≈ … of 10 GB**) and warns at
+MiniVault shows an estimate in the storage ring at the top of each tab and warns at
 80 % and 95 %. Click it to see which files use the most, to change the quota if you have bought
 more, and to remove older versions cached on your own computer. The estimate covers the open
 vault only; GitHub adds up all repositories of the same owner. To use less:
@@ -99,6 +99,32 @@ vault only; GitHub adds up all repositories of the same owner. To use less:
 - Checking in a file you did not change uploads nothing; MiniVault offers to just hand it back.
 - Keep exports (STEP, PDF) that you can make again out of the vault, or add them only for
   released revisions.
+
+### Google Drive storage (beta)
+
+Instead of GitHub LFS, a vault can keep its file contents in a shared Google Drive folder.
+History, check-outs, comments, releases and access stay on GitHub, exactly as before. Each
+person's uploads count against their own free Google storage (15 GB per Google account), not
+against the GitHub owner's LFS quota.
+
+> **Beta.** This is new and has not been tested enough to be trusted. Keep your own copies of
+> important files, and expect changes in later versions. Vaults that do not switch are not
+> affected.
+
+1. The admin opens **Settings → File storage**, clicks **Sign in to Google** and enters the code
+   shown on google.com/device.
+2. **Switch to Google Drive storage** creates a folder named *MiniVault – <vault>* in the admin's
+   Drive, copies every version of every file there (this uses the admin's Google storage), and
+   switches the vault. Everyone else's MiniVault follows the next time it reads the vault.
+3. The admin shares the folder with each member's **Google** e-mail address in the same section.
+4. Each member signs in to Google under **Settings → File storage** once.
+
+MiniVault asks Google only for access to the files it creates itself; it cannot see anything
+else in anyone's Drive. **Switch back to GitHub storage** copies every version back to GitHub LFS.
+The files then also stay in Drive until you delete the folder.
+
+This is not the same as putting the vault folder in a synced Google Drive folder on your computer,
+which you should still never do (see below).
 
 ---
 
@@ -204,6 +230,6 @@ Education.
 
 ## Try it without GitHub (developers)
 
-`npm run dev` starts MiniVault against a fake GitHub and a local LFS server, so you can try
+`npm run dev` starts MiniVault against a fake GitHub, a local LFS server and a fake Google Drive, so you can try
 everything without a GitHub App. `npm run dev -- 2` opens two windows, one for each test
 user. See the comment at the top of [`scripts/dev.ts`](../scripts/dev.ts).
