@@ -67,9 +67,10 @@ async function selfTestGit(): Promise<void> {
     await git(['clone', '-q', url, b], tmp, ctx);
     await git(['lfs', 'pull'], b, ctx);
     if (!fs.readFileSync(path.join(b, 'part.sldprt')).equals(content)) throw new Error('Git LFS did not download the file');
-    const execPath = (await git(['--exec-path'], tmp, ctx)).stdout.trim();
-    const https = path.join(execPath, process.platform === 'win32' ? 'git-remote-https.exe' : 'git-remote-https');
-    if (!fs.existsSync(https)) throw new Error(`${https} is missing`);
+    // Git's HTTPS helper must be there: asking a local port where nothing listens has to fail
+    // with a connection error, not with "unable to find remote helper".
+    const r = await git(['ls-remote', 'https://127.0.0.1:9/selftest.git'], tmp, ctx, { allowFail: true });
+    if (/remote helper|not a git command|unable to find/i.test(r.stderr)) throw new Error(`Git cannot use HTTPS: ${r.stderr.trim()}`);
   } finally {
     // Best effort: on Windows Git can still hold the folder for a moment, and it is in Temp anyway.
     try {
