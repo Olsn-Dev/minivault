@@ -218,7 +218,29 @@ button.primary .spinner { border-color: color-mix(in srgb, var(--on-strong) 30%,
 .icon-btn:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
 .sidebar .presence-strip { padding: 4px 6px 8px; flex-wrap: wrap; }
 
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+/* The sidebar button that switches between names and icons only. */
+.side-brand { position: relative; }
+.side-toggle { margin-left: auto; flex: none; }
+/* Icons only: for narrow windows, e.g. next to SolidWorks. Names show as tooltips. */
+.sidebar.narrow { width: 64px; padding: 12px 8px 10px; }
+.sidebar.narrow .side-brand { flex-direction: column; gap: 8px; padding: 2px 0 12px; }
+.sidebar.narrow .side-brand img { width: 32px; height: 32px; }
+.sidebar.narrow .side-toggle { margin-left: 0; }
+.sidebar.narrow .side-brand-text,
+.sidebar.narrow .tab-label,
+.sidebar.narrow .nav-label,
+.sidebar.narrow .side-prefs,
+.sidebar.narrow .my-status-text,
+.sidebar.narrow .presence-strip { display: none; }
+.sidebar.narrow .vault-tabs .tab, .sidebar.narrow .nav-btn { justify-content: center; padding: 0; gap: 0; position: relative; }
+/* Counts become small badges on the icon. */
+.sidebar.narrow .vault-tabs .tab .badge { position: absolute; top: 1px; right: 1px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
+.sidebar.narrow .vault-tabs .tab .badge + .badge { display: none; }
+.sidebar.narrow .side-user { flex-direction: column; padding: 8px 0 0; gap: 2px; }
+.sidebar.narrow .my-status-btn { justify-content: center; padding: 4px 0; min-height: 40px; }
+.sidebar.narrow .my-status-menu { left: 0; right: auto; min-width: 220px; }
+
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; container-name: main; }
 .page-head { display: flex; align-items: flex-end; gap: 24px; padding: 20px 24px 6px; flex-wrap: wrap; row-gap: 12px; }
 .page-title { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; }
 /* The title gives way first (the path gets "…"), so a long tab name doesn't push the figures to a new row. */
@@ -629,3 +651,27 @@ fieldset.choice legend { padding: 0 6px; font-weight: 600; }
 .dup-path { margin-left: 6px; }
 
 @media (prefers-reduced-motion: reduce) { .fig-icon.live::after { animation: none; opacity: 0; } }
+
+/* ----- Narrow windows (the main area, whatever the sidebar does) ----- */
+@container main (max-width: 760px) {
+  .page-head { padding: 14px 16px 4px; gap: 12px; }
+  .figures { flex-wrap: wrap; row-gap: 8px; }
+  .figure { padding: 0 12px; gap: 8px; }
+  .figure:first-child { border-left: none; padding-left: 0; }
+  .fig-icon { display: none; }
+  .toolbar { padding: 10px 16px 12px; }
+}
+
+/* ----- File list columns: hide and resize ----- */
+th.col-head { position: sticky; }
+.col-resize {
+  position: absolute; left: -4px; top: 6px; bottom: 6px; width: 8px; cursor: col-resize; z-index: 2;
+}
+.col-resize::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; border-radius: 1px; background: transparent; }
+th.col-head:hover .col-resize::after { background: var(--line-strong); }
+.col-resize:hover::after, .col-resize:active::after { background: var(--blue) !important; }
+.columns-btn { height: 26px; padding: 0 10px; font-size: 12px; background: var(--surface-2); color: var(--muted); }
+.columns-btn:hover:not(:disabled) { color: var(--text); }
+.columns-menu .menu-check { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
+.columns-menu .menu-check:hover { background: var(--surface-2); }
+.columns-menu .menu-note { padding: 4px 10px 2px; }

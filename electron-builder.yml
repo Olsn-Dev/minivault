@@ -8,9 +8,16 @@ files:
   - "!dist/**/*.map"
   - package.json
   - "!node_modules/**/*"
+# Git and Git LFS from dugite, without Git Credential Manager (made by scripts/prune-git.mjs).
 extraResources:
-  - from: node_modules/dugite/git
+  - from: build/git
     to: git
+# Chromium's own texts (context menus, built-in dialogs) only in the app's languages.
+electronLanguages:
+  - en
+  - en-GB
+  - en-US
+  - sv
 asar: true
 # Electron fuses: switches built into the app that cannot be changed afterwards. They make it
 # harder to look inside the running app or change it, e.g. to read the Google client secret.

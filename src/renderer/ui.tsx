@@ -33,7 +33,8 @@ export function Busy({ text }: { text: string }) {
 
 export function Toast({ text, onDone }: { text: string; onDone: () => void }) {
   useEffect(() => {
-    const id = setTimeout(onDone, 4000);
+    // Longer messages stay a little longer, so there is time to read them.
+    const id = setTimeout(onDone, Math.min(9000, Math.max(4000, text.length * 60)));
     return () => clearTimeout(id);
   }, [text]);
   return <div className="toast" role="status">{text}</div>;

@@ -4,6 +4,22 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-09
+
+### Added
+- **Report a bug or suggest an idea** from **Settings → Troubleshooting**, and **Report…** on error messages. It opens GitHub's issue form in your browser with the version, the system and the error filled in. Vault names, sign-in details and your user name in folder paths are left out, and nothing is sent until you submit the form yourself.
+- **Narrow windows.** The sidebar can be folded to icons only with the button at the top, and folds by itself when the window is narrower than 1100 pixels, e.g. next to SolidWorks. The key figures and the toolbar adapt, so nothing is cut off (#2).
+- **File list columns.** Hide *Part number*, *Status*, *Version* or *Info* with the *Columns* button or a right-click on a column header, and drag the left edge of a header to make a column wider or narrower. The choice is kept on this computer.
+- After checking out SolidWorks files, a hint to choose **File → Reload** in SolidWorks if they are already open there, so that you can save.
+
+### Changed
+- **A smaller and lighter app.** The bundled Git no longer includes Git Credential Manager, which MiniVault never uses, and only English and Swedish system texts are included: the Mac download is about a quarter smaller. The interface uses React's production build, which is faster and uses less memory.
+- **Calmer in the background.** When MiniVault is not the window in use, it checks the files every 2 minutes instead of every 30 seconds, and every 10 minutes when it is minimized or the computer is locked, asleep or not used. Coming back to the window refreshes at once.
+
+### Fixed
+- The comments and history panel follows the check boxes: when its file is unchecked it moves to the one checked file, or closes (#3).
+- Check-out and check-in no longer fail on a short network hiccup from GitHub (such as `REFUSED_STREAM`): locking and unlocking are tried again. If it still fails, the message says it is a network problem.
+
 ## [1.2.1] - 2026-12-07
 
 ### Added

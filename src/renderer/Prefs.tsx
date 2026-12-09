@@ -57,7 +57,7 @@ export function ThemePicker() {
 export function GuideButton() {
   const { t } = useI18n();
   const { openGuide } = usePrefs();
-  return <button className="nav-btn" onClick={openGuide} title={t('guide.title')}><Icon name="guide" /> {t('guide.button')}</button>;
+  return <button className="nav-btn" onClick={openGuide} title={t('guide.title')}><Icon name="guide" /> <span className="nav-label">{t('guide.button')}</span></button>;
 }
 
 // ----- The guide -----

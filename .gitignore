@@ -1,4 +1,6 @@
 node_modules/
 dist/
 release/
+# Bundled Git without Git Credential Manager (scripts/prune-git.mjs)
+build/git/
 .DS_Store

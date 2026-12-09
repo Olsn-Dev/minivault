@@ -9,6 +9,7 @@ import type { ErrorInfo, FileLink, GoogleStatus, MenuCommand, MyStatus, MyStatus
 import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
+import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } from './Columns.tsx';
 import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
@@ -26,9 +27,18 @@ import {
 } from './Workflow.tsx';
 import { SnapshotDialog, SnapshotList, StorageDialog, TeamDialog, quotaBytes, useBytes, useQuota, useSizeNote } from './Storage.tsx';
 
-/** Lock status is refreshed this often; new versions are fetched every FETCH_EVERY polls. */
+/**
+ * How often lock status is refreshed: often while MiniVault is the window in use, less often
+ * when it is in the background, and rarely when it is minimized or the computer is locked,
+ * asleep or not used. New versions are fetched from the server at most every FETCH_MS.
+ * Coming back to the window refreshes at once.
+ */
 const POLL_MS = 30_000;
-const FETCH_EVERY = 4;
+const POLL_BACKGROUND_MS = 2 * 60_000;
+const POLL_IDLE_MS = 10 * 60_000;
+const FETCH_MS = 2 * 60_000;
+/** Below this window width the sidebar shows only icons, unless the person chose otherwise. */
+const NARROW_WINDOW = 1100;
 const SOLIDWORKS = /\.(sldprt|sldasm|slddrw)$/i;
 /** Hidden placeholder that keeps an empty folder on the server (see Vault.createFolder). */
 const KEEP = '.keep';
@@ -96,6 +106,31 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const columns = useColumns();
+  const [columnsAt, setColumnsAt] = useState<{ x: number; y: number } | null>(null);
+  const columnsMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setColumnsAt({ x: e.clientX, y: e.clientY });
+  };
+  // The sidebar: icons only when chosen, or by itself in a narrow window (e.g. next to SolidWorks).
+  const [sideChoice, setSideChoice] = useState<'auto' | 'wide' | 'narrow'>(() => {
+    const v = localStorage.getItem('minivault.sidebar');
+    return v === 'wide' || v === 'narrow' ? v : 'auto';
+  });
+  const [smallWindow, setSmallWindow] = useState(() => window.innerWidth < NARROW_WINDOW);
+  useEffect(() => {
+    const onResize = () => setSmallWindow(window.innerWidth < NARROW_WINDOW);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const narrowSide = sideChoice === 'narrow' || (sideChoice === 'auto' && smallWindow);
+  function toggleSide() {
+    // Back to automatic when the choice matches what the window size would give anyway.
+    const next = narrowSide ? (smallWindow ? 'wide' : 'auto') : smallWindow ? 'auto' : 'narrow';
+    setSideChoice(next);
+    if (next === 'auto') localStorage.removeItem('minivault.sidebar');
+    else localStorage.setItem('minivault.sidebar', next);
+  }
   const [backupDir, setBackupDir] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [sideMode, setSideMode] = useState<'comments' | 'history'>('comments');
@@ -177,13 +212,19 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const watchKey = `minivault.watch.${vault.dir}`;
   const [watch, setWatch] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(watchKey) ?? '[]') as string[]));
   const watchRef = useRef(watch);
-  const polls = useRef(0);
+  /** The last refresh also fetched from the server (the board and activity follow it). */
+  const fetched = useRef(false);
+  const lastPoll = useRef(0);
+  const lastFetch = useRef(0);
   const inFlight = useRef(false);
   const resumed = useRef(false);
 
   const refresh = useCallback(async (fetch: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true;
+    lastPoll.current = Date.now();
+    if (fetch) lastFetch.current = Date.now();
+    fetched.current = fetch;
     try {
       const r = await mv.status(fetch);
       if (r.ok) {
@@ -212,9 +253,17 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
   useEffect(() => {
     refresh(true);
-    const id = setInterval(() => {
-      polls.current++;
-      refresh(polls.current % FETCH_EVERY === 0);
+    const id = setInterval(async () => {
+      let every = POLL_MS;
+      if (document.visibilityState === 'hidden') every = POLL_IDLE_MS;
+      else if (!document.hasFocus()) {
+        // Locked, asleep or not used for a while: the same signal that shows me as away.
+        const away = await mv.myStatus().then((m) => m.autoAway).catch(() => false);
+        every = away ? POLL_IDLE_MS : POLL_BACKGROUND_MS;
+      }
+      const now = Date.now();
+      if (now - lastPoll.current < every - 1_000) return;
+      refresh(now - lastFetch.current >= FETCH_MS - 1_000);
     }, POLL_MS);
     const onFocus = () => refresh(true);
     window.addEventListener('focus', onFocus);
@@ -314,7 +363,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     });
   }, []);
   useEffect(() => {
-    if (status && (tab === 'activity' || polls.current % FETCH_EVERY === 0)) loadActivity();
+    if (status && (tab === 'activity' || fetched.current)) loadActivity();
   }, [status?.checkedAt, tab]);
   useEffect(() => {
     if (tab !== 'activity' || !activity) return;
@@ -348,7 +397,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     }
   }, []);
   useEffect(() => {
-    if (status && (notes === null || tab === 'todo' || tab === 'comments' || tab === 'changes' || tab === 'check' || polls.current % FETCH_EVERY === 0)) void loadNotes();
+    if (status && (notes === null || tab === 'todo' || tab === 'comments' || tab === 'changes' || tab === 'check' || fetched.current)) void loadNotes();
   }, [status?.checkedAt, tab]);
 
   /**
@@ -825,7 +874,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           f.error.key === 'err.lockedBy' ? { ...f, error: { ...f.error, params: { ...f.error.params, owner: name(String(f.error.params.owner)) } } } : f,
         );
         setDialog({ kind: 'checkoutFailed', failed });
-      } else setToast(t('toast.checkedOut', { count: r.locked.length }));
+      } else {
+        // A file that was already open in SolidWorks stays read-only there until it is reloaded.
+        const sw = r.locked.some((p) => /\.(sldprt|sldasm|slddrw)$/i.test(p));
+        setToast(t(sw ? 'toast.checkedOutReload' : 'toast.checkedOut', { count: r.locked.length }));
+      }
     });
   }
 
@@ -942,6 +995,17 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     if (lock.length) await checkout(lock);
     await launch(b.paths);
   }
+
+  // The side panel follows the checkboxes: when its file is no longer checked it moves to the
+  // one checked file, or closes if none or several are checked. Only a change of the checked
+  // files does this, so a panel opened from a link stays open.
+  const historyForRef = useRef(historyFor);
+  historyForRef.current = historyFor;
+  useEffect(() => {
+    const open = historyForRef.current;
+    if (!open || selected.has(open)) return;
+    setHistoryFor(selected.size === 1 ? [...selected][0] : null);
+  }, [selected]);
 
   function showSide(p: string, mode: 'comments' | 'history') {
     setSideMode(mode);
@@ -1214,17 +1278,21 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         else setDialog({ kind: 'add', paths });
       }}>
       {dragging && <div className="drop-overlay"><div>{t('drop.hint')}</div></div>}
-      <aside className="sidebar">
+      <aside className={narrowSide ? 'sidebar narrow' : 'sidebar'}>
         <div className="side-brand">
-          <img src="logo-mono.svg" alt="" />
+          <img src="logo-mono.svg" alt="" title={narrowSide ? `${vault.owner}/${vault.repo}` : undefined} />
           <div className="side-brand-text">
             <div className="title" title={`${vault.owner}/${vault.repo}`}>{vault.repo}</div>
             <div className="sub" title={vault.dir}>{vault.owner}</div>
           </div>
+          <button className="icon-btn side-toggle" onClick={toggleSide} aria-expanded={!narrowSide}
+            title={t(narrowSide ? 'sidebar.expand' : 'sidebar.collapse')} aria-label={t(narrowSide ? 'sidebar.expand' : 'sidebar.collapse')}>
+            <Icon name="sidebar" />
+          </button>
         </div>
         <nav className="vault-tabs" role="tablist" aria-orientation="vertical">
           {(['files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={narrowSide ? t(`tab.${k}`) : undefined}>
               <Icon name={k} />
               <span className="tab-label">{t(`tab.${k}`)}</span>
               {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
@@ -1239,10 +1307,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <div className="spacer" />
         <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
         <div className="side-nav">
-          <button className="nav-btn" onClick={() => setPanel({ kind: 'team' })}><Icon name="team" /> {t('action.team')}</button>
-          <button className="nav-btn" onClick={() => setPanel({ kind: 'settings' })}><Icon name="settings" /> {t('action.settings')}</button>
+          <button className="nav-btn" onClick={() => setPanel({ kind: 'team' })} title={narrowSide ? t('action.team') : undefined}><Icon name="team" /> <span className="nav-label">{t('action.team')}</span></button>
+          <button className="nav-btn" onClick={() => setPanel({ kind: 'settings' })} title={narrowSide ? t('action.settings') : undefined}><Icon name="settings" /> <span className="nav-label">{t('action.settings')}</span></button>
           <GuideButton />
-          <button className="nav-btn" onClick={onClose}><Icon name="switch" /> {t('common.switchVault')}</button>
+          <button className="nav-btn" onClick={onClose} title={narrowSide ? t('common.switchVault') : undefined}><Icon name="switch" /> <span className="nav-label">{t('common.switchVault')}</span></button>
         </div>
         <div className="side-prefs">
           <ThemePicker />
@@ -1429,7 +1497,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                   </button>
                 ))}
               </div>
-              {groupBy === 'assembly' && <span className="grow muted small">{t('group.assemblyHint')}</span>}
+              {groupBy === 'assembly' ? <span className="grow muted small">{t('group.assemblyHint')}</span> : <span className="grow" />}
+              <button className="columns-btn" onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setColumnsAt({ x: Math.min(r.left, window.innerWidth - 240), y: r.bottom + 6 });
+              }}>{t('columns.button')}</button>
             </StickyBar>
           )}
           {!status && !offline && <div className="empty"><span className="spinner" /></div>}
@@ -1447,11 +1519,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                       onChange={(e) => setSelected(e.target.checked ? new Set(shownFiles.map((f) => f.path)) : new Set())}
                     />
                   </th>
-                  <SortHeader k="name" label={t('col.name')} sort={sort} setSort={setSort} />
-                  <SortHeader k="part" label={t('col.part')} sort={sort} setSort={setSort} />
-                  <SortHeader k="status" label={t('col.status')} sort={sort} setSort={setSort} />
-                  <SortHeader k="version" label={t('col.version')} title={t('col.versionHint')} sort={sort} setSort={setSort} />
-                  <th>{t('col.info')}</th>
+                  <SortHeader k="name" label={t('col.name')} sort={sort} setSort={setSort} onMenu={columnsMenu} />
+                  {columns.shown('part') && <SortHeader k="part" label={t('col.part')} sort={sort} setSort={setSort} columns={columns} onMenu={columnsMenu} />}
+                  {columns.shown('status') && <SortHeader k="status" label={t('col.status')} sort={sort} setSort={setSort} columns={columns} onMenu={columnsMenu} />}
+                  {columns.shown('version') && <SortHeader k="version" label={t('col.version')} title={t('col.versionHint')} sort={sort} setSort={setSort} columns={columns} onMenu={columnsMenu} />}
+                  {columns.shown('info') && <ColumnHeader k="info" columns={columns} onMenu={columnsMenu}>{t('col.info')}</ColumnHeader>}
                 </tr>
               </thead>
               <tbody>
@@ -1464,7 +1536,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                     <Fragment key={pinned ? `★${f.path}` : f.path}>
                       {header && (
                         <tr className={`folder${pinned ? ' fav' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
-                          <td colSpan={6}>
+                          <td colSpan={columns.count}>
                             <div className="row">
                               <span>{header.label}</span>
                               {empty && <span className="muted small">({t('vault.emptyFolder')})</span>}
@@ -1496,12 +1568,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                             <UnreadDot count={unread.count(f.path)} />
                           </div>
                         </td>
-                        <td><PartCell properties={structure?.nodes[f.path]?.properties} /></td>
-                        <td>{renderStatus(f)}</td>
-                        <td>{f.tracked && f.version !== undefined
+                        {columns.shown('part') && <td><PartCell properties={structure?.nodes[f.path]?.properties} /></td>}
+                        {columns.shown('status') && <td>{renderStatus(f)}</td>}
+                        {columns.shown('version') && <td>{f.tracked && f.version !== undefined
                           ? <span className={f.revision && f.version === 0 ? 'rev' : 'rev work'} title={t('col.versionHint')}>{versionLabel(f.revision, f.version)}</span>
-                          : f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
-                        <td>
+                          : f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>}
+                        {columns.shown('info') && <td>
                           {!f.tracked && <span className="tag info">{t('tag.new')}</span>}
                           {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
                           {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
@@ -1536,7 +1608,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                               {t('tag.usedIn', { count: structure!.usedIn[f.path].length })}
                             </button>
                           )}
-                        </td>
+                        </td>}
                       </tr>}
                     </Fragment>
                   );
@@ -1657,6 +1729,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       )}
       {busy && <Busy text={busy} />}
       {toast && <Toast text={toast} onDone={() => setToast(null)} />}
+      {columnsAt && <ColumnsMenu columns={columns} at={columnsAt} onClose={() => setColumnsAt(null)} />}
     </div>
   );
 }
@@ -2161,7 +2234,10 @@ function Dialogs(props: {
     }
     case 'checkoutFailed':
       return (
-        <Modal title={t('dlg.checkoutFailedTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+        <Modal title={t('dlg.checkoutFailedTitle')} onClose={close} footer={<>
+          {d.failed.some((f) => f.error.key !== 'err.lockedBy') && <ReportButton errors={d.failed.map((f) => f.error)} />}
+          <button className="primary" onClick={close}>{t('common.ok')}</button>
+        </>}>
           <ul>{d.failed.map((f) => <li key={f.path}><code>{basename(f.path)}</code>: {tErr(f.error)}</li>)}</ul>
         </Modal>
       );
@@ -2176,11 +2252,20 @@ function Dialogs(props: {
       );
     case 'error':
       return (
-        <Modal title={t('dlg.errorTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+        <Modal title={t('dlg.errorTitle')} onClose={close} footer={<>
+          <ReportButton errors={[d.error]} />
+          <button className="primary" onClick={close}>{t('common.ok')}</button>
+        </>}>
           <p style={{ whiteSpace: 'pre-wrap' }}>{tErr(d.error)}</p>
         </Modal>
       );
   }
+}
+
+/** Opens a bug report on GitHub with these errors filled in; the person reads it before sending. */
+function ReportButton({ errors }: { errors: ErrorInfo[] }) {
+  const { t } = useI18n();
+  return <button title={t('report.errorHint')} onClick={() => void mv.reportIssue('bug', errors)}>{t('report.error')}</button>;
 }
 
 function topLevel(all: string[]): string[] {
@@ -2189,21 +2274,24 @@ function topLevel(all: string[]): string[] {
 
 /** Shown before opening a file: newer versions of it and what it uses, and a warning when it is not checked out. */
 /** A column header that sorts the file list: click to sort, again to reverse, a third time to stop. */
-function SortHeader({ k, label, title, sort, setSort }: {
+function SortHeader({ k, label, title, sort, setSort, columns, onMenu }: {
   k: SortKey;
   label: string;
   title?: string;
   sort: { key: SortKey; dir: 1 | -1 } | null;
   setSort(s: { key: SortKey; dir: 1 | -1 } | null): void;
+  /** For an optional column: it can be hidden and made wider or narrower. */
+  columns?: Columns;
+  onMenu(e: React.MouseEvent): void;
 }) {
   const on = sort?.key === k;
-  return (
-    <th title={title} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : 'none'}>
-      <button className="sort-head" onClick={() => setSort(!on ? { key: k, dir: 1 } : sort!.dir === 1 ? { key: k, dir: -1 } : null)}>
-        {label}<span className="sort-mark">{on ? (sort!.dir === 1 ? ' ▲' : ' ▼') : ''}</span>
-      </button>
-    </th>
+  const button = (
+    <button className="sort-head" onClick={() => setSort(!on ? { key: k, dir: 1 } : sort!.dir === 1 ? { key: k, dir: -1 } : null)}>
+      {label}<span className="sort-mark">{on ? (sort!.dir === 1 ? ' ▲' : ' ▼') : ''}</span>
+    </button>
   );
+  if (columns && k !== 'name') return <ColumnHeader k={k as ColumnKey} columns={columns} title={title} onMenu={onMenu}>{button}</ColumnHeader>;
+  return <th title={title} aria-sort={on ? (sort!.dir === 1 ? 'ascending' : 'descending') : 'none'} onContextMenu={onMenu}>{button}</th>;
 }
 
 /** Whether a file passes the status filter of the file list. */
