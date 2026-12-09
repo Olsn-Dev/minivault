@@ -71,7 +71,12 @@ async function selfTestGit(): Promise<void> {
     const https = path.join(execPath, process.platform === 'win32' ? 'git-remote-https.exe' : 'git-remote-https');
     if (!fs.existsSync(https)) throw new Error(`${https} is missing`);
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // Best effort: on Windows Git can still hold the folder for a moment, and it is in Temp anyway.
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // Left for Windows to clean up.
+    }
   }
 }
 
