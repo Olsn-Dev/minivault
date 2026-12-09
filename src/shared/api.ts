@@ -154,6 +154,11 @@ export interface MiniVaultApi {
   setMyStatus(choice: MyStatusChoice): Promise<MyStatus>;
   /** Facts for troubleshooting (versions, storage, recent errors; never tokens), also copied to the clipboard. */
   diagnostics(): Promise<string>;
+  /**
+   * Opens GitHub's form for a bug report (with these errors) or an idea for MiniVault in the
+   * browser, filled in with the version and system. Nothing is sent until the person submits it.
+   */
+  reportIssue(kind: 'bug' | 'idea', errors?: ErrorInfo[]): Promise<void>;
   /** Brings the window to the front (e.g. after a click on a notification). */
   focusWindow(): Promise<void>;
   /** A file link that started or woke the app and has not been handled yet. */
@@ -303,7 +308,7 @@ export interface MiniVaultApi {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'myStatus', 'setMyStatus', 'diagnostics', 'focusWindow', 'takeLink', 'copyLink',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'myStatus', 'setMyStatus', 'diagnostics', 'reportIssue', 'focusWindow', 'takeLink', 'copyLink',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',

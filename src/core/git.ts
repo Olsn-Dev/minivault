@@ -112,8 +112,31 @@ export async function git(args: string[], cwd: string, ctx: GitContext, opts: Ru
   return res;
 }
 
+/**
+ * A short network hiccup that is worth trying again at once, e.g. GitHub's HTTP/2 server refusing
+ * a request (REFUSED_STREAM, GOAWAY), a dropped connection or a busy server.
+ */
+export function isTransientError(text: string): boolean {
+  return /REFUSED_STREAM|GOAWAY|stream error|http2: |connection reset|broken pipe|unexpected EOF|": EOF\b|i\/o timeout|TLS handshake timeout|\b(502|503|504|429)\b|bad gateway|service unavailable|too many requests/i.test(text);
+}
+
+/**
+ * Runs a Git LFS lock or unlock again, up to `tries` times in all, while it fails with a
+ * transient network error. A lock that did reach the server before the error is reported as
+ * "already locked" on the next try; callers check the owner for that.
+ */
+export async function retryTransient(run: () => Promise<RunResult>, tries = 3, delayMs = 500): Promise<RunResult> {
+  let r = await run();
+  for (let i = 1; i < tries && r.exitCode !== 0 && isTransientError(r.stderr); i++) {
+    await new Promise((ok) => setTimeout(ok, delayMs * i));
+    r = await run();
+  }
+  return r;
+}
+
 /** Error output that suggests a network problem rather than a logical error. */
 export function looksLikeNetworkError(text: string): boolean {
+  if (isTransientError(text)) return true;
   return /could not resolve host|failed to connect|connection (refused|reset|timed out)|timed out|network is unreachable|unable to access|EOF|bad gateway|service unavailable|50[0-4]|LFS: Client error|error: failed to push some refs.*\n.*pre-push|batch response|Fatal error: Server error/i.test(
     text,
   );

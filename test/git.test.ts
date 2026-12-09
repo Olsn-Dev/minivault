@@ -16,3 +16,14 @@ test('a fetch that only lost a ref-lock race with another fetch is run again', a
   assert.equal(other.exitCode, 128);
   assert.equal(calls, 1);
 });
+
+test('short network hiccups when locking are recognised as worth a new try', async () => {
+  const { isTransientError, looksLikeNetworkError } = await import('../src/core/git.ts');
+  const refused =
+    'Locking 16100-2z_03.SLDPRT failed: Post "https://github.com/o/r.git/info/lfs/locks": http2: Transport: cannot retry err [stream error: stream ID 1; REFUSED_STREAM; received from peer] after Request.Body was written; define Request.GetBody to avoid this error';
+  assert.equal(isTransientError(refused), true);
+  assert.equal(looksLikeNetworkError(refused), true);
+  assert.equal(isTransientError('Locking a.sldprt failed: Post "http://127.0.0.1/locks": EOF'), true);
+  assert.equal(isTransientError('Locking a.sldprt failed: Lock exists'), false);
+  assert.equal(isTransientError('Unable to unlock: lock is owned by someone else'), false);
+});

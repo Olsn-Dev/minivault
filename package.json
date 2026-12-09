@@ -9,7 +9,7 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/build.mjs && electron .",
     "dev": "node scripts/build.mjs && node scripts/dev.ts",
-    "dist": "node scripts/build.mjs && electron-builder --publish never"
+    "dist": "node scripts/build.mjs && node scripts/prune-git.mjs && electron-builder --publish never"
   },
   "author": "Alexander Olsen",
   "license": "MIT",

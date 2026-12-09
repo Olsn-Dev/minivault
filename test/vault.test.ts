@@ -30,6 +30,7 @@ function opts(user: 'anna' | 'bertil' | 'cecilia') {
     identity: { name: user, email: `${user}@example.com` },
     globalConfigPath: path.join(root, `${user}.gitconfig`),
     lfsUrl: `${server.url}vault.git/info/lfs`,
+    retryDelayMs: 20,
   };
 }
 
@@ -185,6 +186,36 @@ test('get latest never overwrites local changes without permission', async () =>
   assert.ok(g2.ok && g2.backupDir);
   assert.deepEqual(await read(bertil, Q), v2);
   assert.deepEqual(await fsp.readFile(path.join(g2.backupDir!, Q)), local);
+});
+
+test('a lock request that is dropped once is tried again (e.g. REFUSED_STREAM)', async () => {
+  // Dropped before the server locked: the second try locks.
+  server.dropLocks = 1;
+  server.dropAfterLocking = false;
+  let r = await bertil.checkout([Q]);
+  assert.deepEqual(r.locked, [Q]);
+  assert.deepEqual(r.failed, []);
+  assert.equal(server.dropLocks, 0);
+  assert.equal(server.locks.get(Q)?.owner.name, 'bertil');
+  await bertil.undoCheckout([Q]);
+
+  // Dropped after the server locked: the next try says "already locked", and it is mine.
+  server.dropLocks = 1;
+  server.dropAfterLocking = true;
+  r = await bertil.checkout([Q]);
+  assert.deepEqual(r.locked, [Q]);
+  assert.equal(server.locks.get(Q)?.owner.name, 'bertil');
+  await bertil.undoCheckout([Q]);
+  server.dropAfterLocking = false;
+  assert.equal(server.locks.has(Q), false);
+
+  // Still dropped after every try: reported as a failure, nothing is shown as checked out.
+  server.dropLocks = 10;
+  r = await bertil.checkout([Q]);
+  assert.deepEqual(r.locked, []);
+  assert.equal(r.failed.length, 1);
+  server.dropLocks = 0;
+  assert.equal(server.locks.has(Q), false);
 });
 
 test('network error during upload: the lock is kept and nothing is lost', async () => {

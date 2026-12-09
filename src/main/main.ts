@@ -10,6 +10,7 @@ import { isLang, t, type MessageKey } from '../i18n/index.ts';
 import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState, type FileLink, type MyStatus } from '../shared/api.ts';
 import { makeLink, parseLink } from '../shared/link.ts';
 import { redact } from '../core/redact.ts';
+import { ISSUES_URL, issueUrl } from '../core/report.ts';
 import { fill, loadEndpoints } from './config.ts';
 import { loadSettings, saveSettings } from './settings.ts';
 import { deleteToken, loadSession, saveSession } from './token-store.ts';
@@ -41,11 +42,45 @@ async function versions() {
   return { git: g.stdout.trim(), lfs: l.stdout.trim() };
 }
 
-// `MiniVault --selftest`: checks that the bundled Git/LFS can run, then exits (used in CI).
+/**
+ * Uses the bundled Git and Git LFS for real, offline: a repository with a file in LFS, cloned
+ * and its LFS content downloaded again, and Git's HTTPS helper present. Catches a bundled Git
+ * that lost a part it needs (see scripts/prune-git.mjs).
+ */
+async function selfTestGit(): Promise<void> {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-selftest-'));
+  try {
+    const ctx = { identity: { name: 'MiniVault self-test', email: 'selftest@example.com' } };
+    const a = path.join(tmp, 'a');
+    const b = path.join(tmp, 'b');
+    fs.mkdirSync(a);
+    await git(['init', '-q'], a, ctx);
+    await git(['lfs', 'install', '--local'], a, ctx);
+    fs.writeFileSync(path.join(a, '.gitattributes'), '*.sldprt filter=lfs diff=lfs merge=lfs -text lockable\n');
+    const content = Buffer.alloc(4096, 'selftest');
+    fs.writeFileSync(path.join(a, 'part.sldprt'), content);
+    await git(['add', '.gitattributes', 'part.sldprt'], a, ctx);
+    await git(['commit', '-q', '-m', 'self-test'], a, ctx);
+    if (!(await git(['lfs', 'ls-files', '--name-only'], a, ctx)).stdout.includes('part.sldprt')) throw new Error('the file is not in Git LFS');
+    // file:///C:/… on Windows, file:///Users/… on macOS.
+    const url = `file://${a.startsWith('/') ? '' : '/'}${a.replace(/\\/g, '/')}`;
+    await git(['clone', '-q', url, b], tmp, ctx);
+    await git(['lfs', 'pull'], b, ctx);
+    if (!fs.readFileSync(path.join(b, 'part.sldprt')).equals(content)) throw new Error('Git LFS did not download the file');
+    const execPath = (await git(['--exec-path'], tmp, ctx)).stdout.trim();
+    const https = path.join(execPath, process.platform === 'win32' ? 'git-remote-https.exe' : 'git-remote-https');
+    if (!fs.existsSync(https)) throw new Error(`${https} is missing`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// `MiniVault --selftest`: checks that the bundled Git/LFS can run and work, then exits (used in CI).
 if (process.argv.includes('--selftest')) {
   try {
     const v = await versions();
-    console.log(`SELFTEST OK\n${v.git}\n${v.lfs}`);
+    await selfTestGit();
+    console.log(`SELFTEST OK\n${v.git}\n${v.lfs}\nGit and Git LFS work (commit, clone, LFS download)`);
     app.exit(0);
   } catch (e) {
     console.error('SELFTEST FAIL', e);
@@ -928,6 +963,12 @@ const api: MiniVaultApi = {
   installUpdate: () => wrap(() => installUpdate()),
   async updateProgress() {
     return updateProgress();
+  },
+  async reportIssue(kind, errors = []) {
+    const error = errors.map((e) => t('en', e.key, e.params)).join('\n') || undefined;
+    const hide = vaultRef ? [vaultRef.owner, vaultRef.repo] : [];
+    const url = issueUrl({ kind, version: app.getVersion(), platform: process.platform, release: os.release(), error, hide });
+    await outside(`open ${ISSUES_URL}`, () => shell.openExternal(url));
   },
   async openUpdatePage(url) {
     if (url.startsWith('https://github.com/')) await outside(`open ${url}`, () => shell.openExternal(url));

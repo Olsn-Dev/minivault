@@ -40,6 +40,8 @@ jobs:
         env:
           # Google OAuth client secret for Drive storage, built in scrambled (src/main/embedded-secret.ts).
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      - name: Bundled Git without Git Credential Manager
+        run: node scripts/prune-git.mjs
       - name: Package
         run: npx electron-builder ${{ matrix.args }} --publish never
         env:

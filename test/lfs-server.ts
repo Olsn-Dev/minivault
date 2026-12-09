@@ -21,6 +21,12 @@ export interface LfsTestServer {
   failUnlock: boolean;
   /** Every request responds 503. */
   offline: boolean;
+  /**
+   * The next this many lock requests drop the connection without an answer, like GitHub's
+   * REFUSED_STREAM. With dropAfterLocking the lock is made first (the request reached the server).
+   */
+  dropLocks: number;
+  dropAfterLocking: boolean;
   locks: Map<string, Lock>;
   objects: Map<string, Buffer>;
   /** How many batch (upload/download) requests arrived. */
@@ -34,7 +40,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
   const objects = new Map<string, Buffer>();
   let nextId = 1;
 
-  const state = { failUploads: false, failUnlock: false, offline: false, batchRequests: 0 };
+  const state = { failUploads: false, failUnlock: false, offline: false, batchRequests: 0, dropLocks: 0, dropAfterLocking: false };
 
   const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
@@ -91,6 +97,11 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
       if (p === '/locks' && req.method === 'POST') {
         const { path } = JSON.parse(body.toString());
         const existing = locks.get(path);
+        if (state.dropLocks > 0) {
+          state.dropLocks--;
+          if (state.dropAfterLocking && !existing) locks.set(path, { id: String(nextId++), path, owner: { name: user }, locked_at: new Date().toISOString() });
+          return req.socket.destroy();
+        }
         if (existing) return send(409, { lock: existing, message: 'already created lock' });
         const lock: Lock = { id: String(nextId++), path, owner: { name: user }, locked_at: new Date().toISOString() };
         locks.set(path, lock);
@@ -158,6 +169,18 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
     },
     set offline(v) {
       state.offline = v;
+    },
+    get dropLocks() {
+      return state.dropLocks;
+    },
+    set dropLocks(v) {
+      state.dropLocks = v;
+    },
+    get dropAfterLocking() {
+      return state.dropAfterLocking;
+    },
+    set dropAfterLocking(v) {
+      state.dropAfterLocking = v;
     },
     get batchRequests() {
       return state.batchRequests;

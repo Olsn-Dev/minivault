@@ -579,6 +579,11 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
             onToast(t('settings.diagnosticsCopied'));
           }}>{t('settings.diagnostics')}</button>
         </div>
+        <div className="row">
+          <span className="grow muted small">{t('report.hint')}</span>
+          <button onClick={() => void mv.reportIssue('bug')}>{t('report.bug')}</button>
+          <button onClick={() => void mv.reportIssue('idea')}>{t('report.idea')}</button>
+        </div>
       </div>
     </Modal>
   );

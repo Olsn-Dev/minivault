@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { git, GitError, looksLikeNetworkError, retryRefRace, type GitContext, type RunResult } from './git.ts';
+import { git, GitError, isTransientError, looksLikeNetworkError, retryRefRace, retryTransient, type GitContext, type RunResult } from './git.ts';
 import { t, type MessageKey, type Params } from '../i18n/index.ts';
 import type { ExportRow } from './export.ts';
 import { createHash } from 'node:crypto';
@@ -313,6 +313,8 @@ function toPosix(p: string): string {
 export interface VaultOptions extends GitContext {
   /** GitHub login of the signed-in user (compared with lock owners). */
   me: string;
+  /** Tests only: wait before trying a lock again after a network hiccup (default 500 ms). */
+  retryDelayMs?: number;
   /** Tests only: explicit LFS URL (derived automatically on GitHub). */
   lfsUrl?: string;
   /** Writes the version and revision into SolidWorks files at check-in and release. Off when not set. */
@@ -502,6 +504,13 @@ export class Vault {
 
   private g(args: string[], allowFail = false): Promise<RunResult> {
     return git(args, this.dir, this.opts, { allowFail });
+  }
+
+  /** `git lfs lock/unlock …`, tried again on a transient network error (see retryTransient). */
+  private async lfsLock(args: string[], allowFail = false): Promise<RunResult> {
+    const r = await retryTransient(() => this.g(args, true), 3, this.opts.retryDelayMs ?? 500);
+    if (r.exitCode !== 0 && !allowFail) throw new GitError(args, r.exitCode, r.stdout, r.stderr);
+    return r;
   }
 
   // ----- Status -----
@@ -1078,7 +1087,7 @@ export class Vault {
           res.failed.push({ path: p, error: new VaultError('err.notOnServer', { path: p }) });
           continue;
         }
-        const r = await this.g(['lfs', 'lock', '--json', p], true);
+        const r = await this.lfsLock(['lfs', 'lock', '--json', p], true);
         if (r.exitCode === 0) {
           res.locked.push(p);
           continue;
@@ -1090,7 +1099,11 @@ export class Vault {
           res.failed.push({
             path: p,
             owner,
-            error: owner ? new VaultError('err.lockedBy', { owner }) : new VaultError('err.checkoutFailed', { details: r.stderr.trim() }),
+            error: owner
+              ? new VaultError('err.lockedBy', { owner })
+              : isTransientError(r.stderr)
+                ? new VaultError('err.checkoutNetwork', { details: r.stderr.trim() })
+                : new VaultError('err.checkoutFailed', { details: r.stderr.trim() }),
           });
         }
       }
@@ -1252,13 +1265,13 @@ export class Vault {
       let lastErr = '';
       let current: LockInfo[] | null = null;
       for (const p of journal.unlock) {
-        let r = await this.g(['lfs', 'unlock', p], true);
+        let r = await this.lfsLock(['lfs', 'unlock', p], true);
         if (r.exitCode !== 0 && !(await exists(path.join(this.dir, p)))) {
           // Moved or deleted: unlock by lock id, which does not need the file.
           current ??= await this.locks().catch(() => null);
           const lock = current?.find((l) => l.path === p && l.owner === this.opts.me);
           if (current && !lock) continue;
-          if (lock) r = await this.g(['lfs', 'unlock', '--id', lock.id], true);
+          if (lock) r = await this.lfsLock(['lfs', 'unlock', '--id', lock.id], true);
         }
         if (r.exitCode === 0 || /no matching locks|lock .* not found|not locked/i.test(r.stderr)) continue;
         remaining.push(p);
@@ -1296,7 +1309,7 @@ export class Vault {
         for (const p of changed) await this.forceRestore(p);
       }
       for (const p of paths) {
-        const r = await this.g(['lfs', 'unlock', p], true);
+        const r = await this.lfsLock(['lfs', 'unlock', p], true);
         if (r.exitCode !== 0 && !/no matching locks|not locked/i.test(r.stderr)) {
           throw new VaultError('err.cannotUnlock', { path: p, details: r.stderr.trim() });
         }
@@ -1313,7 +1326,7 @@ export class Vault {
       await this.assertWritable();
       const lock = (await this.locks()).find((l) => l.path === p);
       if (!lock) throw new VaultError('err.notCheckedOut', { path: p });
-      await this.g(['lfs', 'unlock', '--force', '--id', lock.id]);
+      await this.lfsLock(['lfs', 'unlock', '--force', '--id', lock.id]);
       await this.enforceReadOnly();
       return lock;
     });
@@ -1696,9 +1709,9 @@ export class Vault {
       const lock = locks.find((l) => l.path === t.path);
       if (lock && lock.owner !== this.opts.me) throw new VaultError('err.lockedByOther', { path: t.path, owner: lock.owner });
       if (lock) continue;
-      const r = await this.g(['lfs', 'lock', '--json', t.path], true);
+      const r = await this.lfsLock(['lfs', 'lock', '--json', t.path], true);
       if (r.exitCode !== 0) {
-        for (const p of lockedNow) await this.g(['lfs', 'unlock', p], true);
+        for (const p of lockedNow) await this.lfsLock(['lfs', 'unlock', p], true);
         throw new VaultError('err.checkoutFailed', { details: r.stderr.trim() });
       }
       lockedNow.push(t.path);
@@ -1708,7 +1721,7 @@ export class Vault {
     const { modified } = await this.dirtyFiles();
     const changed = sw.filter((t) => modified.has(t.path)).map((t) => t.path);
     if (!changed.length) {
-      for (const p of lockedNow) await this.g(['lfs', 'unlock', p], true);
+      for (const p of lockedNow) await this.lfsLock(['lfs', 'unlock', p], true);
       await this.enforceReadOnly();
       return problems;
     }

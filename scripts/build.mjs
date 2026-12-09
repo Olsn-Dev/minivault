@@ -24,7 +24,20 @@ await build({
 // Git LFS starts this as a separate program for vaults that keep files in Google Drive (see src/core/drive.ts).
 await build({ ...common, entryPoints: ['src/core/drive-agent.ts'], outfile: 'dist/drive-agent.mjs', platform: 'node', format: 'esm' });
 await build({ ...common, entryPoints: ['src/main/preload.ts'], outfile: 'dist/preload.cjs', platform: 'node', format: 'cjs', external: ['electron'] });
-await build({ ...common, entryPoints: ['src/renderer/index.tsx'], outfile: 'dist/renderer.js', platform: 'browser', format: 'iife', target: 'chrome130', jsx: 'automatic' });
+// React's production build, minified: faster and lighter than the development build, which
+// only adds checks and warnings for programmers. MINIVAULT_DEV_REACT=1 keeps the development build.
+const devReact = process.env.MINIVAULT_DEV_REACT === '1';
+await build({
+  ...common,
+  entryPoints: ['src/renderer/index.tsx'],
+  outfile: 'dist/renderer.js',
+  platform: 'browser',
+  format: 'iife',
+  target: 'chrome130',
+  jsx: 'automatic',
+  minify: !devReact,
+  define: { 'process.env.NODE_ENV': JSON.stringify(devReact ? 'development' : 'production') },
+});
 await cp('src/renderer/index.html', 'dist/index.html');
 await cp('src/renderer/styles.css', 'dist/styles.css');
 await cp('assets/logo-mono.svg', 'dist/logo-mono.svg');
