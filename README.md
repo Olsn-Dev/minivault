@@ -71,6 +71,8 @@ MiniVault does the simplest thing that works:
 | **Ask for the file** from whoever has it checked out, and see who in the team is online (each person chooses what to share) | ✅ Done |
 | Your own status (online, away, hidden) in the sidebar; away by itself on sleep, screen lock or 10 minutes idle | ✅ Done |
 | Favorites, status filters (newer, modified, new, checked out by others) and sorting by column | ✅ Done |
+| Hide and resize file list columns; a sidebar that folds to icons for narrow windows | ✅ Done |
+| Report a bug or suggest an idea from the app (opens GitHub's issue form, filled in) | ✅ Done |
 | Drag and drop files from Finder or Explorer | ✅ Done |
 | Pictures in comments (paste a screenshot) | ✅ Done |
 | `minivault://` links that open a file and its comments | ✅ Done |
@@ -137,7 +139,7 @@ sequenceDiagram
 | Part | Choice |
 |---|---|
 | App | Electron + TypeScript + React |
-| Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses |
+| Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses, without Git Credential Manager |
 | Locks | Git LFS locks (`lockable`) using GitHub's built-in lock service |
 | Sign-in | MiniVault is a GitHub App: you choose on GitHub which repositories it may use, and it cannot reach any others. Device flow sign-in; the token lasts 8 hours and renews itself. "Remember me" keeps it in a file only your user account can read; otherwise it is kept in memory only |
 | Updates | Checks GitHub Releases and verifies the download against `SHA256SUMS`. Installed copies run the next installer silently; zip copies swap the app folder. Then it restarts |
@@ -295,6 +297,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] New look: sidebar, key figures and a calm light and dark theme (1.1.0)
 - [x] Google Drive storage as a beta, with switching back to GitHub (1.2.0)
 - [x] Comments on change orders and checks, a Comments tab, your own status, copy diagnostics (1.2.1)
+- [x] Smaller and lighter app, narrow windows, columns, report from the app, steadier locks (1.2.2)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)
