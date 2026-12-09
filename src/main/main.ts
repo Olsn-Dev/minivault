@@ -76,14 +76,24 @@ async function selfTestGit(): Promise<void> {
 }
 
 // `MiniVault --selftest`: checks that the bundled Git/LFS can run and work, then exits (used in CI).
+// On Windows the app has no console, so `--selftest-log=<file>` also writes the result there.
 if (process.argv.includes('--selftest')) {
+  const logArg = process.argv.find((a) => a.startsWith('--selftest-log='));
+  const report = (text: string) => {
+    if (logArg) fs.writeFileSync(logArg.slice('--selftest-log='.length), `${text}\n`);
+  };
   try {
     const v = await versions();
     await selfTestGit();
-    console.log(`SELFTEST OK\n${v.git}\n${v.lfs}\nGit and Git LFS work (commit, clone, LFS download)`);
+    const text = `SELFTEST OK\n${v.git}\n${v.lfs}\nGit and Git LFS work (commit, clone, LFS download)`;
+    console.log(text);
+    report(text);
     app.exit(0);
   } catch (e) {
-    console.error('SELFTEST FAIL', e);
+    const err = e as Error & { stderr?: string; stdout?: string };
+    const text = `SELFTEST FAIL ${err.stack ?? String(e)}${err.stderr ? `\nstderr: ${err.stderr}` : ''}${err.stdout ? `\nstdout: ${err.stdout}` : ''}`;
+    console.error(text);
+    report(text);
     app.exit(1);
   }
 }

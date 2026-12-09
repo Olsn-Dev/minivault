@@ -59,7 +59,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "release/${{ matrix.unpacked }}/MiniVault.exe" -ArgumentList "--selftest" -Wait -PassThru
+          $log = Join-Path $env:RUNNER_TEMP "selftest.log"
+          $p = Start-Process -FilePath "release/${{ matrix.unpacked }}/MiniVault.exe" -ArgumentList "--selftest", "--selftest-log=$log" -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log }
           if ($p.ExitCode -ne 0) { throw "Self-test failed: $($p.ExitCode)" }
       - name: Check architecture of bundled Git (Windows)
         if: runner.os == 'Windows'
