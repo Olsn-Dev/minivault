@@ -147,6 +147,16 @@ impl Host for TauriHost {
         }
     }
 
+    fn focus_window(&self) {
+        let Some(handle) = self.handle.lock().unwrap().clone() else { return };
+        let Some(win) = handle.get_webview_window("main") else { return };
+        if win.is_minimized().unwrap_or(false) {
+            let _ = win.unminimize();
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+
     fn quit(&self) {
         let Some(handle) = self.handle.lock().unwrap().clone() else { return };
         // Give the UI a moment to show "restarting"; the update script takes over.
@@ -213,6 +223,9 @@ fn main() {
         fn quit(&self) {
             self.0.quit()
         }
+        fn focus_window(&self) {
+            self.0.focus_window()
+        }
         fn choose_folder(&self, d: Option<&Path>) -> Option<PathBuf> {
             self.0.choose_folder(d)
         }
@@ -235,6 +248,14 @@ fn main() {
         env!("CARGO_PKG_VERSION"),
         Box::new(Shared(host.clone())),
     ));
+
+    // A minivault:// link MiniVault was started with (the UI takes it with takeLink). The
+    // development build does not register the minivault: scheme or keep to one running copy, so
+    // links clicked elsewhere keep going to the installed MiniVault; that comes with the real
+    // identity in phase 7.
+    if let Some(link) = args.iter().find(|a| a.starts_with("minivault://")) {
+        core.handle_link(link);
+    }
 
     // Renew the token every 5 minutes, like the setInterval in main.ts.
     {

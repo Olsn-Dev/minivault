@@ -117,6 +117,11 @@ pub const PORTED: &[&str] = &[
     "driveProgress",
     "shareDriveFolder",
     "openDriveFolder",
+    "diagnostics",
+    "reportIssue",
+    "focusWindow",
+    "takeLink",
+    "copyLink",
     "chooseFolder",
     "chooseFiles",
     "saveVersion",
@@ -140,6 +145,8 @@ pub trait Host: Send + Sync {
     fn set_theme(&self, theme: &str);
     /// Quits the app (after installing an update).
     fn quit(&self) {}
+    /// Brings the window to the front (restoring it when minimised).
+    fn focus_window(&self) {}
     /// A folder picked by the user (may be created in the dialog); None when cancelled.
     fn choose_folder(&self, _default: Option<&Path>) -> Option<PathBuf> {
         None
@@ -185,15 +192,52 @@ fn inside(p: &Path, dir: &Path, or_same: bool) -> bool {
     (or_same && p == d) || (p != d && p.starts_with(&d))
 }
 
-/// SolidWorks' answers that are errors are logged, so they can be found later (in "Copy
-/// diagnostics" once that is ported).
+/// The 20 latest errors, newest first, for "Copy diagnostics": (time, text).
+static RECENT_ERRORS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// An ErrorInfo as one line ("key name=value …") or a plain text.
+fn remember_error(e: &Value) {
+    let text = match e {
+        Value::String(s) => s.clone(),
+        e => {
+            let mut parts = vec![e["key"].as_str().unwrap_or("").to_string()];
+            for (k, v) in e["params"].as_object().into_iter().flatten() {
+                parts.push(format!("{k}={}", to_str(v)));
+            }
+            parts.join(" ")
+        }
+    };
+    let text = crate::report::utf16_prefix(&crate::report::redact(&text), 500);
+    let mut list = RECENT_ERRORS.lock().unwrap();
+    list.insert(0, (crate::iso_now(), text));
+    list.truncate(20);
+}
+
+/// SolidWorks' answers that are errors go into "Copy diagnostics", so they can be found later.
 fn remember_solidworks(what: &str, results: Vec<crate::sw_bridge::BridgeResult>) -> Vec<crate::sw_bridge::BridgeResult> {
     for r in &results {
         if let Some(e) = &r.error {
-            eprintln!("SolidWorks ({what}) {}: {e}", r.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            let name = r.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            remember_error(&json!(format!("SolidWorks ({what}) {name}: {e}")));
         }
     }
     results
+}
+
+/// os.release(): the kernel version on macOS ("25.1.0"), "10.0.<build>" on Windows.
+pub fn os_release() -> String {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("cmd").args(["/c", "ver"]).creation_flags(0x0800_0000).output().ok();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let v = text.split("Version ").nth(1).unwrap_or("").trim().trim_end_matches(']');
+        return v.splitn(4, '.').take(3).collect::<Vec<_>>().join(".");
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("uname").arg("-r").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    }
 }
 
 /// A host that does nothing, for tests and automation.
@@ -241,6 +285,8 @@ pub struct App {
     /// Progress of copying a vault's files to Drive or back: (running, done, total).
     drive_copy: Mutex<(bool, usize, usize)>,
     updater: crate::updater::Updater,
+    /// A minivault:// link the UI has not taken yet: (owner, repo, file).
+    pending_link: Mutex<Option<(String, String, String)>>,
 }
 
 /// What this computer last told the team about this person (see share_presence).
@@ -291,6 +337,7 @@ impl App {
             google_account: Mutex::new(None),
             pending_google: Mutex::new(None),
             drive_copy: Mutex::new((false, 0, 0)),
+            pending_link: Mutex::new(None),
             updater: crate::updater::Updater::new(std::env::var("MINIVAULT_UPDATE_API").ok(), user_data.clone()),
             user: Mutex::new(None),
             pending: Mutex::new(None),
@@ -513,6 +560,33 @@ impl App {
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
+            // ----- Help, links and the window -----
+            "diagnostics" => {
+                let text = self.diagnostics_text();
+                self.host.copy_text(&text);
+                json!(text)
+            }
+            "reportIssue" => {
+                let kind = if arg(0) == json!("idea") { "idea" } else { "bug" };
+                let errors: Vec<String> = arg(1).as_array().into_iter().flatten().map(|e| crate::i18n::t("en", e["key"].as_str().unwrap_or(""), e["params"].as_object().unwrap_or(&serde_json::Map::new()))).collect();
+                let error = errors.join("\n");
+                let hide: Vec<String> = self.vault_ref().map(|(o, r)| vec![o, r]).unwrap_or_default();
+                let (platform, _) = crate::update::this_system();
+                let url = crate::report::issue_url(kind, &self.version, platform, &os_release(), (!error.is_empty()).then_some(error.as_str()), &hide);
+                self.host.open_url(&url);
+                unit
+            }
+            "focusWindow" => {
+                self.host.focus_window();
+                unit
+            }
+            "takeLink" => self.pending_link.lock().unwrap().take().map_or(Value::Null, |(owner, repo, file)| json!({ "owner": owner, "repo": repo, "file": file })),
+            "copyLink" => self.wrap(|| {
+                let (owner, repo) = self.vault_ref()?;
+                let link = crate::report::make_link(&owner, &repo, &to_str(&arg(0)));
+                self.host.copy_text(&link);
+                Ok(json!(link))
+            }),
             // ----- Files and dialogs -----
             "chooseFolder" => self.host.choose_folder(None).map_or(Value::Null, |p| json!(p.to_string_lossy())),
             "chooseFiles" => self.wrap(|| Ok(json!(self.host.choose_files().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()))),
@@ -782,7 +856,9 @@ impl App {
             Ok(value) => json!({ "ok": true, "value": value }),
             Err(e) => {
                 eprintln!("{e}");
-                json!({ "ok": false, "error": e.info() })
+                let info = e.info();
+                remember_error(&info);
+                json!({ "ok": false, "error": info })
             }
         }
     }
@@ -1268,6 +1344,57 @@ impl App {
         Ok(json!(target.to_string_lossy()))
     }
 
+    /// A minivault:// link MiniVault was started with or that was clicked while it runs.
+    /// Answers whether it was a link to a file.
+    pub fn handle_link(&self, url: &str) -> bool {
+        match crate::report::parse_link(url) {
+            Some(l) => {
+                *self.pending_link.lock().unwrap() = Some(l);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// "Copy diagnostics": what helps finding a problem, without secrets.
+    pub fn diagnostics_text(&self) -> String {
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let s = self.settings.lock().unwrap().clone();
+        let (platform, arch) = crate::update::this_system();
+        let mut lines = vec![
+            format!("MiniVault {}", self.version),
+            format!("System: {platform} {arch}, {} (Tauri {})", os_release(), "2"),
+            format!("Language: {}, theme: {}", s.language, s.theme),
+            format!("Signed in to GitHub: {}", yes(self.keeper.tokens().is_some())),
+        ];
+        let open = self.vault.lock().unwrap().clone();
+        match open {
+            Some((v, r)) => {
+                let storage = if v.storage_kind() == "google-drive" { "Google Drive (beta)" } else { "GitHub LFS" };
+                lines.push(format!("Vault: {}/{}, storage: {storage}, view only: {}", r["owner"].as_str().unwrap_or(""), r["repo"].as_str().unwrap_or(""), yes(v.is_view_only())));
+                lines.push(format!("Files checked out by me: {}", self.presence.lock().unwrap().my_checkouts));
+            }
+            None => lines.push("Vault: none open".into()),
+        }
+        lines.push(format!("Signed in to Google: {}", yes(self.google_keeper.tokens().is_some())));
+        lines.push(format!("Notifications: {}", match s.notifications {
+            None => "not chosen",
+            Some(true) => "on",
+            Some(false) => "off",
+        }));
+        let p = self.presence.lock().unwrap();
+        let away = if s.away { ", away (by choice)" } else if p.auto_away { ", away (idle)" } else { "" };
+        lines.push(format!("Presence: {}{away}, last shared: {}", s.presence.clone().unwrap_or("not chosen".into()), p.shared_at.clone().unwrap_or("never".into())));
+        drop(p);
+        let errors = RECENT_ERRORS.lock().unwrap().clone();
+        lines.push(String::new());
+        lines.push(if errors.is_empty() { "No errors since MiniVault started." } else { "Recent errors (newest first):" }.into());
+        for (at, text) in errors {
+            lines.push(format!("  {at}  {text}"));
+        }
+        crate::report::redact(&lines.join("\n"))
+    }
+
     /// Removes installers and logs left by an earlier update (a minute after starting).
     pub fn clean_updates(&self) {
         self.updater.clean();
@@ -1504,7 +1631,10 @@ impl App {
                 p.shared_at = Some(crate::iso_now());
                 p.error = None;
             }
-            Err(e) => p.error = Some(e.info()),
+            Err(e) => {
+                remember_error(&e.info());
+                p.error = Some(e.info());
+            }
         }
     }
 

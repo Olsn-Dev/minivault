@@ -13,6 +13,7 @@ pub mod git;
 pub mod github;
 pub mod google_store;
 pub mod i18n;
+pub mod report;
 pub mod settings;
 pub mod solidworks;
 pub mod structure;
