@@ -138,6 +138,21 @@ All of these look doable. None is blocked by Tauri:
 
 **Scope:** `src/main` plus `src/core` (main 1,381 lines, vault 2,602, notes 797, github 465, drive 403 plus agent, structure 365, update 346, solidworks 227 plus bridge 249, and smaller files), about 8,600 lines of TypeScript. The spike's `status` port came out at about 1.5–2× the TypeScript line count. The full core is roughly 13,000–16,000 lines of Rust.
 
+**Effort, in the way this project is built.** 1.x went from its first commit to 1.2.7 in seven days (2026-12-04 to 2026-12-10, 23 releases). Porting is faster than writing it the first time:
+- The behaviour is already decided and tested.
+- The UI is reused unchanged.
+- `test/` already has the fake servers.
+
+The spike's `status` port, one of the hardest parts of `vault.ts`, took about an hour and matched 1.x on the first run.
+
+**A realistic estimate is 1–2 weeks:**
+- About a week to port.
+- A few days for Windows CI builds, testing with SolidWorks on a Windows PC, and running v2 and 1.x side by side on a throwaway vault.
+
+The slow parts are verification and the safe rollout, not writing code.
+
+For comparison, the traditional estimate for one developer writing all of it by hand:
+
 | Part | Effort |
 |---|---|
 | Shell: bridge, IPC, menus, dialogs, deep links, single instance, notifications, power events | 1–1.5 weeks |
@@ -147,7 +162,7 @@ All of these look doable. None is blocked by Tauri:
 | Google Drive storage and transfer agent | 1 week |
 | Updater, userData compatibility, localStorage migration, build/CI for 3 targets | 1–1.5 weeks |
 | Tests: port the `test/` suite (fake GitHub/LFS/Google servers) to drive the Rust core; parity check against 1.x; Windows + SolidWorks testing | 2–3 weeks |
-| **Total** | **about 11–15 weeks for one person** |
+| **Total** | about 11–15 weeks for one person working by hand |
 
 The existing fake servers in `test/` are plain HTTP, so they can stay in Node and serve the Rust tests too. That keeps the parity check honest. v2 ships only when it has full parity with the latest 1.x.
 

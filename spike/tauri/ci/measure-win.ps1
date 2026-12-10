@@ -31,7 +31,7 @@ $zip = Join-Path $env:RUNNER_TEMP "$Label.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $Folder '*') -DestinationPath $zip -CompressionLevel Optimal
 
-$runs = @()
+$samples = @()
 for ($i = 0; $i -lt $Runs; $i++) {
   $ud = Join-Path $env:RUNNER_TEMP "ud-$Label-$i"
   New-Item -ItemType Directory -Force -Path $ud | Out-Null
@@ -39,7 +39,7 @@ for ($i = 0; $i -lt $Runs; $i++) {
   $p = Start-Process -FilePath $Exe -PassThru
   Start-Sleep -Seconds 15
   $procs = Tree $p.Id
-  $runs += [pscustomobject]@{
+  $samples += [pscustomobject]@{
     processes = @($procs).Count
     workingSetMB = [math]::Round((($procs | Measure-Object WorkingSetSize -Sum).Sum / 1MB), 1)
     privateMB = [math]::Round((($procs | Measure-Object PrivatePageCount -Sum).Sum / 1MB), 1)
@@ -55,9 +55,9 @@ $result = [pscustomobject]@{
   folderMB = Size-MB $Folder
   gitMB = if (Test-Path (Join-Path $Folder 'git')) { Size-MB (Join-Path $Folder 'git') } elseif (Test-Path (Join-Path $Folder 'resources/git')) { Size-MB (Join-Path $Folder 'resources/git') } else { 0 }
   zipMB = [math]::Round(((Get-Item $zip).Length / 1MB), 1)
-  workingSetMB = Median ($runs | ForEach-Object workingSetMB)
-  privateMB = Median ($runs | ForEach-Object privateMB)
-  runs = $runs
+  workingSetMB = Median ($samples | ForEach-Object workingSetMB)
+  privateMB = Median ($samples | ForEach-Object privateMB)
+  runs = $samples
 }
 $json = $result | ConvertTo-Json -Depth 4
 Write-Host $json
