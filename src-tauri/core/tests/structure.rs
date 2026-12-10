@@ -262,4 +262,17 @@ fn the_vault_structure_and_file_summaries_are_shared_with_1x() {
     let small = buffer(&call(&mut gh, &r.join("ts-view"), "preview", json!(["Asm/top.SLDASM"]))).unwrap();
     assert!(small.starts_with(b"\x89PNG"), "v2 shares a PNG");
     assert_eq!(view.publish_summaries().unwrap(), 0, "a copy that only views shares nothing");
+
+    // One version of a file, read from that version (or from its summary in a copy that only views).
+    let head = std::process::Command::new("git").args(["-C", &r.join("rs").to_string_lossy(), "rev-parse", "HEAD"]).output().unwrap();
+    let head = String::from_utf8(head.stdout).unwrap().trim().to_string();
+    call(&mut gh, &r.join("ts"), "getLatest", json!([]));
+    view.get_latest(&[]).unwrap();
+    for (dir, v) in [("ts", &rs), ("ts-view", &view)] {
+        let (mut info, png) = v.version_info("Asm/top.SLDASM", &head).unwrap();
+        let ts = call(&mut gh, &r.join(dir), "versionInfo", json!(["Asm/top.SLDASM", head]));
+        assert_eq!(png, buffer(&ts["preview"]), "{dir}");
+        info["preview"] = ts["preview"].clone();
+        assert_eq!(info, ts, "{dir}");
+    }
 }

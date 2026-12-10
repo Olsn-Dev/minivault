@@ -11,7 +11,9 @@
 //! the user's language.
 
 mod board;
+mod storage;
 mod sw;
+pub use storage::{drive_error, StorageFor};
 pub use board::BoardData;
 pub use crate::structure::kind_of;
 
@@ -241,6 +243,9 @@ pub struct Vault {
     /// File summaries seen on the board, and when the board was last downloaded for them.
     summary_cache: Mutex<HashMap<String, Value>>,
     summary_fetched_at: Mutex<i64>,
+    /// Google Drive storage on this computer (the agent's settings), None = GitHub LFS.
+    drive: Mutex<Option<Value>>,
+    storage_for: Mutex<Option<StorageFor>>,
     http: ureq::Agent,
 }
 
@@ -263,6 +268,8 @@ impl Vault {
             sw_cache: Mutex::new(None),
             summary_cache: Mutex::new(HashMap::new()),
             summary_fetched_at: Mutex::new(0),
+            drive: Mutex::new(None),
+            storage_for: Mutex::new(None),
             http,
         }
     }
@@ -272,11 +279,18 @@ impl Vault {
     /// Clones an existing vault. If the remote is empty it is initialized with .gitattributes
     /// and .gitignore. `folders` = download only these folders.
     pub fn clone_vault(remote_url: &str, dir: &Path, opts: VaultOptions, folders: Option<&[String]>, view_only: bool) -> Res<Vault> {
+        Self::clone_with_storage(remote_url, dir, opts, folders, view_only, None)
+    }
+
+    /// As clone_vault, following the vault's Google Drive storage before any file is downloaded.
+    pub fn clone_with_storage(remote_url: &str, dir: &Path, opts: VaultOptions, folders: Option<&[String]>, view_only: bool, storage_for: Option<StorageFor>) -> Res<Vault> {
         if dir.exists() && std::fs::read_dir(dir).map(|mut d| d.next().is_some()).unwrap_or(false) {
             return Err(app_err("err.folderNotEmpty", json!({ "dir": dir.to_string_lossy() })));
         }
         std::fs::create_dir_all(dir)?;
         let v = Vault::new(dir, opts);
+        let following = storage_for.is_some();
+        v.set_storage_for(storage_for);
         git(&["clone", "--no-checkout", "--origin", REMOTE, remote_url, "."], dir, &v.ctx(), &RunOptions::default())?;
         v.configure()?;
 
@@ -284,7 +298,10 @@ impl Vault {
             v.initialize_empty()?;
             return Ok(v);
         }
-        // Following a vault's Google Drive storage comes with phase 4.
+        // A vault that keeps its files in Google Drive: set that up before any file is downloaded.
+        if following {
+            v.follow_storage(None)?;
+        }
         if view_only {
             v.g(&["config", "--local", "minivault.viewOnly", "true"])?;
             let mut args = vec!["sparse-checkout", "set", "--no-cone", "--"];
@@ -298,6 +315,9 @@ impl Vault {
         }
         let co = v.g_soft(&["checkout", "-B", BRANCH, "--track", UPSTREAM])?;
         if co.exit_code != 0 {
+            if let Some(e) = drive_error(&co.stderr) {
+                return Err(e);
+            }
             return Err(GitError { args: vec!["checkout".into()], exit_code: co.exit_code, stdout: co.stdout, stderr: co.stderr }.into());
         }
         v.enforce_read_only(None)?;
@@ -346,23 +366,6 @@ impl Vault {
             self.g(&["config", "--local", k, &v])?;
         }
         self.configure_storage()
-    }
-
-    /// Without Google Drive storage (phase 4) every trace of it is removed, as in 1.x.
-    fn configure_storage(&self) -> Res<()> {
-        let cfg_file = self.dir.join(".git").join("minivault-drive.json");
-        if !cfg_file.exists() {
-            return Ok(());
-        }
-        self.g_soft(&["config", "--local", "--unset", "lfs.standalonetransferagent"])?;
-        self.g_soft(&["config", "--local", "--remove-section", "lfs.customtransfer.minivault-drive"])?;
-        let _ = std::fs::remove_file(cfg_file);
-        Ok(())
-    }
-
-    /// Where this computer stores file contents now (Google Drive comes with phase 4).
-    pub fn storage_kind(&self) -> &'static str {
-        "github-lfs"
     }
 
     // ----- Queue: one operation at a time -----
@@ -1400,8 +1403,14 @@ impl Vault {
         } else {
             let r = self.g_soft(&["merge", "--ff-only", UPSTREAM])?;
             if r.exit_code != 0 {
-                // Putting back this computer's versions after a failed download from Google Drive
-                // comes with phase 4.
+                // A download that fails half-way leaves the changed files removed from the working
+                // folder while HEAD stays: put this computer's versions back before reporting it.
+                if self.drive.lock().unwrap().is_some() {
+                    self.restore_from_head(&changed)?;
+                }
+                if let Some(e) = drive_error(&r.stderr) {
+                    return Err(e);
+                }
                 return Err(GitError { args: vec!["merge".into(), "--ff-only".into(), UPSTREAM.into()], exit_code: r.exit_code, stdout: r.stdout, stderr: r.stderr }.into());
             }
         }
@@ -1892,8 +1901,7 @@ impl Vault {
                     Ok(Replay::Done) => continue,
                 }
             }
-            // Errors from Google Drive storage come with phase 4.
-            return pending(false, app_err("err.uploadFailed", json!({ "details": err.trim() })));
+            return pending(false, drive_error(&err).unwrap_or_else(|| app_err("err.uploadFailed", json!({ "details": err.trim() }))));
         }
         if !uploaded {
             return pending(false, Error::app("err.uploadFailedRetries"));
@@ -1908,7 +1916,7 @@ impl Vault {
             args.extend(refs.iter().map(String::as_str));
             let r = self.g_soft(&args)?;
             if r.exit_code != 0 && !r.stderr.to_lowercase().contains("already exists") {
-                return pending(false, app_err("err.uploadFailed", json!({ "details": r.stderr.trim() })));
+                return pending(false, drive_error(&r.stderr).unwrap_or_else(|| app_err("err.uploadFailed", json!({ "details": r.stderr.trim() }))));
             }
             self.write_journal(&unlock, &[])?;
         }

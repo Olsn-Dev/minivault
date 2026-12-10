@@ -102,6 +102,12 @@ fn v2_log(line: String) {
 }
 
 fn main() {
+    // Git LFS starts MiniVault itself as the Google Drive transfer agent (see drive.rs): talk
+    // the transfer protocol on stdin/stdout and never open a window.
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--drive-agent") {
+        std::process::exit(minivault_core::drive_agent::main_with_args(&args));
+    }
     let app_data = minivault_core::paths::app_data_dir();
     let user_data = match minivault_core::paths::user_data_dir(std::env::var("MINIVAULT_USER_DATA").ok().as_deref(), &app_data) {
         Ok(d) => d,

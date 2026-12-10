@@ -40,7 +40,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 | 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
 | 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Done (the parts listed below wait for phases 3–5) |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | Done (the parts listed below wait for phases 4–5) |
-| 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
+| 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | Drive done; `versionInfo` done |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
 | 6. The UI in WebKit | CSS fixes (needs before/after screenshots and approval); a 1.x release that moves localStorage preferences into a file | |
 | 7. Release | Parity list (all 114 methods, plus what 1.x gained meanwhile); real name and id; trial on Mac; release as 2.0 through the normal update | |
@@ -109,3 +109,10 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 - **Left for phase 5:** away when the computer is idle or locked (the shell must watch for it; `set_auto_away` is ready), and the last opened file in presence (comes with opening files).
 
 - **1.x bug found by the comparison tests:** `requestReview` for a file that is not on the server is accepted in 1.x. Without `--verify`, `git rev-parse` prints the name back, so 1.x stores that name as the version. v2 gives `err.notOnServer`, which is what 1.x's code meant to do. Fix it in 1.x too.
+
+## Phase 4 notes
+
+- **Part 1, Google Drive storage (done):** the Drive client (`drive.rs`: folders, sharing, quota, resumable uploads in chunks that go on after a dropped connection, downloads checked against their SHA-256), the Git LFS transfer agent (`drive_agent.rs`), Google sign-in (`google.rs`, device flow, drive.file only) and the 11 Drive methods. The vault follows the storage the board names when it is cloned, opened and when the board is read, puts this computer's files back after a download from Drive fails half-way, and turns the agent's errors into MiniVault's own messages.
+  - The agent is MiniVault itself, started by Git LFS as `MiniVault --drive-agent --config <file>`; it opens no window. The agent settings are the same file as 1.x writes (`.git/minivault-drive.json`, private to the user), so a vault set up by one version works with the other. Tests also build it as `minivault-drive-agent`.
+  - Tests run only against the fake Drive and the fake Google sign-in in `test/fake-drive.ts`, and check both ways that each version downloads what the other uploaded to the same folder, and that nothing goes to GitHub LFS.
+  - The Google client secret is read as in 1.x: from the environment in development, else from the developer's own client file. It is never shown or copied.

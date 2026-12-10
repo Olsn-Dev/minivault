@@ -369,3 +369,58 @@ fn a_forced_unlock_github_refuses_becomes_a_release_request_the_owner_honors() {
     value(bertil.call("checkout", &[json!(["plate.sldprt"]), Value::Null]));
     assert_eq!(value(anna.call("forceUnlock", &[json!("plate.sldprt")])), json!({ "requested": false }));
 }
+
+#[test]
+fn google_sign_in_and_switching_a_vault_to_drive_and_back() {
+    minivault_core::drive::set_agent_program(std::path::PathBuf::from(env!("CARGO_BIN_EXE_minivault-drive-agent")));
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let parent = TempDir::new("mv2-parent");
+    let src = TempDir::new("mv2-src");
+    let a = app(&gh, &ud);
+    sign_in(&mut gh, &a, "anna", true);
+    value(a.call("createRepo", &[Value::Null, json!("cad")]));
+    value(a.call("setupVault", &[json!("anna"), json!("cad"), json!(parent.path()), json!(false), json!(false)]));
+    std::fs::write(src.path().join("plate.sldprt"), vec![7u8; 50_000]).unwrap();
+    let added = value(a.call("addFiles", &[json!([src.path().join("plate.sldprt")]), json!("Parts")]));
+    assert_eq!(value(a.call("checkin", &[added, json!("First")]))["status"], "done");
+
+    let s = value(a.call("googleStatus", &[]));
+    assert_eq!((s["configured"].clone(), s["account"].clone(), s["storage"].clone()), (json!(true), Value::Null, json!("github-lfs")));
+    assert_eq!(error_key(&a.call("switchToDrive", &[])), "err.driveNotSignedIn");
+
+    let start = value(a.call("startGoogleSignIn", &[]));
+    gh.approve_google(start["userCode"].as_str().unwrap(), "anna");
+    assert_eq!(value(a.call("waitGoogleSignIn", &[]))["email"], "anna@example.com");
+    let saved = std::fs::read_to_string(minivault_core::google_store::access_token_file(ud.path())).unwrap();
+    assert!(saved.contains("gtok-anna"), "the agent reads the token from this file");
+
+    let r = value(a.call("switchToDrive", &[]));
+    assert_eq!((r["uploaded"].clone(), r["skipped"].clone()), (json!(1), json!(0)), "{r}");
+    assert_eq!(a.call("driveProgress", &[]), json!({ "running": false, "done": 1, "total": 1 }));
+    let b = value(a.call("board", &[]));
+    assert_eq!((b["storage"]["kind"].clone(), b["storage"]["folderId"].clone(), b["storage"]["setBy"].clone()), (json!("google-drive"), r["folderId"].clone(), json!("anna")));
+    let s = value(a.call("googleStatus", &[]));
+    assert_eq!(s["storage"], "google-drive");
+    assert!(s["quota"]["usage"].as_u64().unwrap() >= 50_000, "{s}");
+    assert_eq!(error_key(&a.call("switchToDrive", &[])), "err.driveAlready");
+    assert_eq!(error_key(&a.call("shareDriveFolder", &[json!("not an address")])), "err.invalidEmail");
+    assert_eq!(value(a.call("shareDriveFolder", &[json!("bertil@example.com")])), Value::Null);
+    assert_eq!(value(a.call("openDriveFolder", &[])), Value::Null);
+
+    // A new version now goes to Drive through the agent.
+    let dir = parent.path().join("cad");
+    value(a.call("checkout", &[json!(["Parts/plate.sldprt"])]));
+    std::fs::write(dir.join("Parts/plate.sldprt"), vec![9u8; 60_000]).unwrap();
+    assert_eq!(value(a.call("checkin", &[json!(["Parts/plate.sldprt"]), json!("Second")]))["status"], "done");
+
+    let r = value(a.call("switchToGitHub", &[]));
+    assert_eq!(r, json!({ "objects": 2 }));
+    assert_eq!(value(a.call("board", &[]))["storage"]["kind"], "github-lfs");
+    assert_eq!(value(a.call("googleStatus", &[]))["storage"], "github-lfs");
+    assert_eq!(error_key(&a.call("switchToGitHub", &[])), "err.driveNotUsed");
+
+    a.call("googleSignOut", &[]);
+    assert_eq!(value(a.call("googleStatus", &[]))["account"], Value::Null);
+    assert!(!minivault_core::google_store::access_token_file(ud.path()).exists());
+}

@@ -49,6 +49,8 @@ pub struct FakeGitHub {
     pub url: String,
     /// The fake Git LFS server (locks, uploads), e.g. http://127.0.0.1:1234/
     pub lfs: String,
+    /// The fake Google Drive (and Google OAuth), e.g. http://127.0.0.1:1235
+    pub drive: String,
     pub dir: TempDir,
     child: Child,
     stdin: ChildStdin,
@@ -75,7 +77,9 @@ impl FakeGitHub {
         let lfs = v["lfs"].as_str().unwrap().to_string();
         // Never the real GitHub.
         assert!(url.starts_with("http://127.0.0.1:") && lfs.starts_with("http://127.0.0.1:"), "fake URLs {url} {lfs}");
-        FakeGitHub { url, lfs, dir, child, stdin, stdout }
+        let drive = v["drive"].as_str().unwrap_or_default().to_string();
+        assert!(drive.starts_with("http://127.0.0.1:"), "fake Drive URL {drive}");
+        FakeGitHub { url, lfs, drive, dir, child, stdin, stdout }
     }
 
     pub fn cmd(&mut self, c: Value) -> Value {
@@ -92,6 +96,10 @@ impl FakeGitHub {
         self.cmd(json!({ "cmd": "approve", "userCode": user_code, "login": login }));
     }
 
+    pub fn approve_google(&mut self, user_code: &str, login: &str) {
+        self.cmd(json!({ "cmd": "drive-approve", "userCode": user_code, "login": login }));
+    }
+
     /// The environment the app gets for this fake, as `npm run dev` sets it.
     pub fn env(&self, key: &str) -> Option<String> {
         match key {
@@ -100,6 +108,10 @@ impl FakeGitHub {
             "MINIVAULT_GIT_REMOTE" => Some(self.dir.path().join("repos/{owner}/{repo}.git").to_string_lossy().into_owned()),
             "MINIVAULT_LFS_URL" => Some(format!("{}{{owner}}/{{repo}}.git/info/lfs", self.lfs)),
             "MINIVAULT_AUTH_PREFIX" => Some(self.lfs.clone()),
+            // Google too only ever the fake one (test/fake-drive.ts), with its made-up client.
+            "MINIVAULT_GOOGLE_CLIENT_ID" => Some("fake-google-client".into()),
+            "MINIVAULT_GOOGLE_CLIENT_SECRET" => Some("fake-google-secret".into()),
+            "MINIVAULT_GOOGLE_OAUTH" | "MINIVAULT_GOOGLE_API" => Some(self.drive.trim_end_matches('/').to_string()),
             _ => None,
         }
     }

@@ -747,6 +747,20 @@ impl Vault {
 
     // ----- Settings -----
 
+    /// Chooses where the vault's file contents live, for the whole team (storage.json).
+    pub fn set_storage(&self, storage: &Value) -> Res<()> {
+        on_board((|| {
+            if !crate::drive::is_storage_setting(storage) {
+                return Err(notes_err("empty"));
+            }
+            let mut data = storage.clone();
+            data["setBy"] = json!(self.opts.me);
+            data["setAt"] = json!(crate::iso_now());
+            let title = if storage["kind"] == "google-drive" { "Store files in Google Drive" } else { "Store files with GitHub LFS" };
+            self.board_write(title, |_| Ok((vec![(STORAGE_FILE.to_string(), data.clone())], vec![])))
+        })())
+    }
+
     pub fn set_board_settings(&self, require_review: bool) -> Res<()> {
         on_board(self.board_write("Change vault settings", |b| {
             let mut s = b.settings.clone();

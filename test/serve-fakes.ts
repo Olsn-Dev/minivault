@@ -21,6 +21,11 @@
 //   {"cmd":"sw-read","file":"..."}   1.x's readSolidWorks (the preview as base64)
 //   {"cmd":"structure-build","files":[...],"extras":{...}}   1.x's buildStructure
 //   {"cmd":"vault-sw","files":[{"path":"Asm/top.sldasm","type":"ASSEMBLY","refs":[...]}]}   anna checks in SolidWorks files
+//   {"cmd":"drive-vault","root":"..."}   anna (1.x) makes a vault "drive.git" that keeps its files in the
+//     fake Google Drive, shared with bertil; later vault-call/vault-edit with "drive":true use it
+//   {"cmd":"drive-approve","userCode":"...","login":"anna"}   approve a Google sign-in code
+//   {"cmd":"drive-objects"}   the objects (oids) in that vault's Drive folder
+// Fake Google Drive tokens are written to <root>/<user>-google.json ("gtok-<user>").
 // Users: anna (1), bertil (2); organization: team. Stops when stdin closes.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -32,6 +37,8 @@ import { buildStructure } from '../src/core/structure.ts';
 import { PNG, swFile, type FixtureProps, type FixtureRef } from './sw-fixture.ts';
 import { startFakeGitHub, tokenFor } from './fake-github.ts';
 import { startLfsServer } from './lfs-server.ts';
+import { startFakeDrive, googleTokenFor } from './fake-drive.ts';
+import { DriveClient } from '../src/core/drive.ts';
 
 const folder = process.argv[2];
 if (!folder) throw new Error('usage: node test/serve-fakes.ts <folder>');
@@ -44,10 +51,21 @@ const gh = await startFakeGitHub({
   orgs: ['team'],
 });
 const lfs = await startLfsServer({ [tokenFor('anna')]: 'anna', [tokenFor('bertil')]: 'bertil' });
-console.log(JSON.stringify({ github: gh.url, lfs: lfs.url }));
+const drive = await startFakeDrive({ users: [{ login: 'anna', email: 'anna@example.com' }, { login: 'bertil', email: 'bertil@example.com' }] });
+console.log(JSON.stringify({ github: gh.url, lfs: lfs.url, drive: drive.url }));
 
 // ----- Vaults made and read by 1.x, to compare v2 with -----
 let root = '';
+let driveFolder = '';
+const googleTokenFile = (user: string) => path.join(root, `${user}-google.json`);
+const driveConfig = (user: string) => ({ folderId: driveFolder, apiBase: drive.url, tokenFile: googleTokenFile(user), chunkSize: 256 * 1024 });
+/** Options for a vault in the Drive vault (drive.git), following its storage. */
+const driveOpts = (user: string) => ({
+  ...vaultOpts(user),
+  lfsUrl: `${lfs.url}drive.git/info/lfs`,
+  drive: driveConfig(user),
+  storageFor: (s: { kind: string; folderId?: string }) => (s.kind === 'google-drive' && s.folderId ? { ...driveConfig(user), folderId: s.folderId } : null),
+});
 const vaultOpts = (user: string) => ({
   me: user,
   auth: { token: tokenFor(user), urlPrefix: lfs.url },
@@ -104,6 +122,31 @@ async function vaultMore() {
   return {};
 }
 
+/** anna (1.x) makes a vault that keeps its files in Google Drive and checks in two files. */
+async function driveVault(dir: string) {
+  root = dir;
+  for (const u of ['anna', 'bertil']) {
+    await fsp.writeFile(path.join(root, `${u}.gitconfig`), '');
+    await fsp.writeFile(googleTokenFile(u), JSON.stringify({ accessToken: googleTokenFor(u), expiresAt: Date.now() + 3600_000 }));
+  }
+  const client = new DriveClient({ apiBase: drive.url, token: async () => googleTokenFor('anna') });
+  driveFolder = (await client.createFolder('MiniVault – team/drive')).id;
+  await client.share(driveFolder, 'bertil@example.com');
+  drive.pickFolder('bertil', driveFolder);
+  const bare = path.join(root, 'drive.git');
+  await git(['init', '--bare', '-b', 'main', bare], root, {});
+  const anna = await Vault.clone(bare, path.join(root, 'anna-drive'), driveOpts('anna'));
+  await anna.setStorage({ kind: 'google-drive', folderId: driveFolder });
+  const src = path.join(root, 'src-drive');
+  await fsp.mkdir(src, { recursive: true });
+  await fsp.writeFile(path.join(src, 'housing.sldprt'), bytes(600_000, 3));
+  await fsp.writeFile(path.join(src, 'lid.sldprt'), bytes(9_000, 4));
+  const added = await anna.addFiles([path.join(src, 'housing.sldprt'), path.join(src, 'lid.sldprt')], 'Parts');
+  const r = await anna.checkin(added, 'First version');
+  if (r.status !== 'done') throw new Error(`checkin: ${JSON.stringify(r)}`);
+  return { bare, folderId: driveFolder, lfsUrl: `${lfs.url}drive.git/info/lfs`, authPrefix: lfs.url };
+}
+
 const rl = readline.createInterface({ input: process.stdin });
 /** A test SolidWorks file from a command: `preview` true = a small PNG, a string = base64 of one. */
 function swTestFile(self: string, c: { type?: FixtureRef['type']; refs?: FixtureRef[]; preview?: boolean | string; props?: FixtureProps }): Buffer {
@@ -117,13 +160,15 @@ async function handle(line: string) {
   try {
     const c = JSON.parse(line);
     if (c.cmd === 'vault-fixture') return console.log(JSON.stringify({ ok: true, ...(await vaultFixture(c.root)) }));
+    if (c.cmd === 'drive-vault') return console.log(JSON.stringify({ ok: true, ...(await driveVault(c.root)) }));
+    if (c.cmd === 'drive-objects') return console.log(JSON.stringify({ ok: true, objects: drive.objectsIn(driveFolder).map((o) => o.name).sort(), lfs: lfs.objects.size }));
     if (c.cmd === 'vault-more') return console.log(JSON.stringify({ ok: true, ...(await vaultMore()) }));
     if (c.cmd === 'vault-clone') {
       await Vault.clone(path.join(root, 'vault.git'), c.dir, vaultOpts(c.user), c.folders ?? undefined, c.viewOnly === true);
       return console.log(JSON.stringify({ ok: true }));
     }
     if (c.cmd === 'vault-call') {
-      const v = await Vault.open(c.dir, vaultOpts(c.user));
+      const v = await Vault.open(c.dir, c.drive ? driveOpts(c.user) : vaultOpts(c.user));
       try {
         const value = await (v as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[c.method](...(c.args ?? []));
         return console.log(JSON.stringify({ ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value)) }));
@@ -182,6 +227,7 @@ async function handle(line: string) {
       return console.log(JSON.stringify({ ok: true, status }));
     }
     if (c.cmd === 'approve') gh.approve(c.userCode, c.login);
+    else if (c.cmd === 'drive-approve') drive.approve(c.userCode, c.login);
     else if (c.cmd === 'deny') gh.deny(c.userCode);
     else if (c.cmd === 'set') {
       if ('slowDownOnce' in c) gh.slowDownOnce = Boolean(c.slowDownOnce);

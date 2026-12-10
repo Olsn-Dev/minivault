@@ -12,4 +12,5 @@ base64 = "0.22"
 regex = "1"
 dirs = "7"
 miniz_oxide = "0.8" # unpacks SolidWorks file sections (already used by png)
+sha2 = "0.11" # checks objects downloaded from Google Drive
 png = "0.18" # previews: made smaller for the interface and for file summaries

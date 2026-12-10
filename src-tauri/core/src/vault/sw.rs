@@ -330,6 +330,41 @@ impl Vault {
         })
     }
 
+    /// What one version of a file holds (references, properties, preview, size), read from that
+    /// version. A copy that only views the vault uses the shared summary and the LFS pointer.
+    pub fn version_info(&self, p: &str, commit: &str) -> Res<(Value, Option<Vec<u8>>)> {
+        self.serial(|| {
+            if self.is_view_only() {
+                let at = self.path_at(p, commit)?;
+                let blob = self.blobs(commit, &[at])?.into_values().next();
+                let sum = blob.as_ref().and_then(|b| self.summaries(std::slice::from_ref(b)).remove(b));
+                let pointer = match &blob {
+                    Some(b) => self.g_soft(&["cat-file", "-p", b])?.stdout,
+                    None => String::new(),
+                };
+                let size = pointer.lines().find_map(|l| l.strip_prefix("size ").and_then(|n| n.parse::<u64>().ok())).unwrap_or(0);
+                let s = sum.unwrap_or(Value::Null);
+                use base64::Engine;
+                let preview = s["preview"].as_str().and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+                let props = if s["properties"].is_object() { s["properties"].clone() } else { json!({}) };
+                let refs = if s["references"].is_array() { s["references"].clone() } else { json!([]) };
+                return Ok((json!({ "readable": s["readable"] == json!(true), "references": refs, "properties": props, "size": size }), preview));
+            }
+            let tmp = std::env::temp_dir().join(format!("minivault-v-{}-{}", std::process::id(), crate::now_ms()));
+            std::fs::create_dir_all(&tmp)?;
+            let r = (|| {
+                let file = tmp.join(p.rsplit('/').next().unwrap_or(p));
+                self.extract(p, commit, &file, false)?;
+                let buf = std::fs::read(&file)?;
+                let info = if kind_of(p).is_some() { read_solidworks(&buf, p) } else { Default::default() };
+                let props = info.properties.map(Value::Object).unwrap_or_else(|| json!({}));
+                Ok((json!({ "readable": info.readable, "references": info.references, "properties": props, "size": buf.len() }), info.preview))
+            })();
+            let _ = std::fs::remove_dir_all(&tmp);
+            r
+        })
+    }
+
     /// The preview picture stored in a SolidWorks file (PNG), or None.
     pub fn preview(&self, p: &str) -> Res<Option<Vec<u8>>> {
         if kind_of(p).is_none() {

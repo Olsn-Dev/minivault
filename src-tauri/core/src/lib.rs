@@ -4,7 +4,10 @@
 
 pub mod api;
 pub mod config;
+pub mod drive;
+pub mod drive_agent;
 pub mod error;
+pub mod google;
 pub mod git;
 pub mod github;
 pub mod google_store;

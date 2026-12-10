@@ -9,7 +9,10 @@ use crate::github::{is_valid_repo_name, DeviceCode, GitHubClient, GitHubError, G
 use crate::settings::{self, Settings};
 use crate::token_keeper::{Freshness, TokenKeeper};
 use crate::token_store::{self, StoredSession};
-use crate::vault::{Vault, VaultOptions};
+use crate::drive::DriveClient;
+use crate::google::GoogleAuth;
+use crate::google_store;
+use crate::vault::{StorageFor, Vault, VaultOptions};
 use std::collections::HashMap;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -102,6 +105,18 @@ pub const PORTED: &[&str] = &[
     "setMyStatus",
     "structure",
     "preview",
+    "versionInfo",
+    "googleStatus",
+    "startGoogleSignIn",
+    "waitGoogleSignIn",
+    "cancelGoogleSignIn",
+    "openGoogleSignInPage",
+    "googleSignOut",
+    "switchToDrive",
+    "switchToGitHub",
+    "driveProgress",
+    "shareDriveFolder",
+    "openDriveFolder",
 ];
 
 /// What the core asks of the window side.
@@ -150,6 +165,12 @@ pub struct App {
     /// When to share file summaries next (ms since 1970; 0 = not planned), and whether it runs.
     summaries_due: Mutex<i64>,
     summaries_running: AtomicBool,
+    google_keeper: TokenKeeper<GoogleAuth>,
+    /// The signed-in Google account (email, name), read once.
+    google_account: Mutex<Option<(String, String)>>,
+    pending_google: Mutex<Option<Pending>>,
+    /// Progress of copying a vault's files to Drive or back: (running, done, total).
+    drive_copy: Mutex<(bool, usize, usize)>,
 }
 
 /// What this computer last told the team about this person (see share_presence).
@@ -180,6 +201,10 @@ impl App {
             client_id: endpoints.client_id.clone(),
         });
         let settings = settings::load(&user_data, crate::i18n::system_locale);
+        // The Google client secret: from the environment in development, else from the
+        // developer's own client file. Put together only when a request needs it.
+        let (env_secret, ud, gid) = (endpoints.google_client_secret.clone(), user_data.clone(), endpoints.google_client_id.clone());
+        let google = GoogleAuth::new(&endpoints.google_oauth_url, &endpoints.google_client_id, Box::new(move || env_secret.clone().or_else(|| crate::google::load_client_secret(&ud, &gid))));
         host.set_theme(&settings.theme);
         Self {
             keeper: TokenKeeper::new(github.clone()),
@@ -192,6 +217,10 @@ impl App {
             presence: Mutex::new(PresenceState::default()),
             summaries_due: Mutex::new(0),
             summaries_running: AtomicBool::new(false),
+            google_keeper: TokenKeeper::new(google),
+            google_account: Mutex::new(None),
+            pending_google: Mutex::new(None),
+            drive_copy: Mutex::new((false, 0, 0)),
             user: Mutex::new(None),
             pending: Mutex::new(None),
             platform: if cfg!(windows) { "win32" } else { "darwin" },
@@ -382,6 +411,15 @@ impl App {
                 Ok(Value::Null)
             }),
             "structure" => self.wrap(|| self.require_vault()?.structure()),
+            "versionInfo" => self.wrap(|| {
+                let (mut info, png) = self.require_vault()?.version_info(&to_str(&arg(0)), &to_str(&arg(1)))?;
+                // As the window shows it: at most 480 pixels wide.
+                let m = info.as_object_mut().unwrap();
+                let size = m.shift_remove("size").unwrap_or(json!(0));
+                m.insert("preview".into(), png.and_then(|b| crate::picture::data_url(&b, 480)).map_or(Value::Null, Value::String));
+                m.insert("size".into(), size);
+                Ok(info)
+            }),
             "preview" => self.wrap(|| {
                 let png = self.require_vault()?.preview(&str_arg(&arg(0)))?;
                 let size = arg(1).as_f64().filter(|s| s.is_finite() && *s >= 1.0).unwrap_or(1.0) as u32;
@@ -389,14 +427,71 @@ impl App {
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
+            // ----- Google Drive storage -----
+            "googleStatus" => self.wrap(|| self.google_status()),
+            "startGoogleSignIn" => self.wrap(|| {
+                if let Some(p) = self.pending_google.lock().unwrap().take() {
+                    p.cancelled.store(true, Ordering::SeqCst);
+                }
+                let code = self.google_keeper.client().request_device_code()?;
+                self.host.copy_text(&code.user_code);
+                let v = json!({ "userCode": code.user_code, "verificationUri": code.verification_uri, "expiresIn": code.expires_in });
+                *self.pending_google.lock().unwrap() = Some(Pending { code, cancelled: Arc::new(AtomicBool::new(false)) });
+                Ok(v)
+            }),
+            "waitGoogleSignIn" => self.wrap(|| self.wait_google_sign_in()),
+            "cancelGoogleSignIn" => {
+                if let Some(p) = self.pending_google.lock().unwrap().take() {
+                    p.cancelled.store(true, Ordering::SeqCst);
+                }
+                unit
+            }
+            "openGoogleSignInPage" => {
+                if let Some(p) = self.pending_google.lock().unwrap().as_ref() {
+                    self.host.open_url(&p.code.verification_uri);
+                }
+                unit
+            }
+            "googleSignOut" => {
+                self.forget_google();
+                unit
+            }
+            "switchToDrive" => self.wrap(|| self.switch_to_drive()),
+            "switchToGitHub" => self.wrap(|| self.switch_to_github()),
+            "driveProgress" => {
+                let (running, done, total) = *self.drive_copy.lock().unwrap();
+                json!({ "running": running, "done": done, "total": total })
+            }
+            "shareDriveFolder" => self.wrap(|| {
+                let v = self.require_vault()?;
+                let address = if arg(0).is_null() { String::new() } else { to_str(&arg(0)) }.trim().to_string();
+                static EMAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+                if !EMAIL.get_or_init(|| regex::Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]+$").unwrap()).is_match(&address) {
+                    return Err(Error::app("err.invalidEmail"));
+                }
+                let s = v.board()?.0.storage;
+                let Some(folder) = s["folderId"].as_str().filter(|_| s["kind"] == "google-drive") else { return Err(Error::app("err.driveNotUsed")) };
+                self.drive_client()?.share(folder, &address, "writer")?;
+                Ok(Value::Null)
+            }),
+            "openDriveFolder" => self.wrap(|| {
+                let s = self.require_vault()?.board()?.0.storage;
+                let Some(folder) = s["folderId"].as_str().filter(|_| s["kind"] == "google-drive") else { return Err(Error::app("err.driveNotUsed")) };
+                self.host.open_url(&crate::drive::folder_url(folder));
+                Ok(Value::Null)
+            }),
             // ----- The board -----
             "notes" => self.wrap(|| {
                 let (b, offline) = self.require_vault()?.board()?;
                 Ok(json!({ "notes": b.notes, "offline": offline }))
             }),
-            // Following the vault's storage (Google Drive) comes with phase 4.
             "board" => self.wrap(|| {
-                let (b, offline) = self.require_vault()?.board()?;
+                let v = self.require_vault()?;
+                let (b, offline) = v.board()?;
+                // The admin may have switched the vault's storage: follow it on this computer too.
+                if let Err(e) = v.follow_storage(Some(&b.storage)) {
+                    eprintln!("following the vault storage failed: {e}");
+                }
                 Ok(b.to_json(offline))
             }),
             "addNote" => self.wrap(|| {
@@ -558,6 +653,16 @@ impl App {
     /// Renews the token shortly before it expires; called before every request and every
     /// 5 minutes by the shell.
     pub fn ensure_fresh_token(&self) {
+        match self.google_keeper.ensure_fresh() {
+            Freshness::Renewed(t) => {
+                if let Err(e) = google_store::save_google_session(&self.user_data, &t, self.remember.load(Ordering::SeqCst)) {
+                    eprintln!("could not save the Google sign-in: {e}");
+                }
+            }
+            // The refresh token no longer works: sign in to Google again.
+            Freshness::SignedOut => self.forget_google(),
+            Freshness::Unchanged => {}
+        }
         match self.keeper.ensure_fresh() {
             Freshness::Renewed(t) => {
                 *self.git_token.lock().unwrap() = t.token.clone();
@@ -701,9 +806,16 @@ impl App {
         let remote = config::fill(&self.endpoints.remote_template, owner, repo);
         let v = if dir.join(".git").exists() {
             // Already cloned here before: just open it again.
-            Vault::open(&dir, opts)?
+            self.restore_google();
+            let v = Vault::open(&dir, opts)?;
+            v.set_storage_for(Some(self.storage_for()));
+            if let Err(e) = v.follow_storage(None) {
+                eprintln!("following the vault storage failed: {e}");
+            }
+            v
         } else {
-            Vault::clone_vault(&remote, &dir, opts, if selective { Some(&[]) } else { None }, view_only)?
+            self.restore_google();
+            Vault::clone_with_storage(&remote, &dir, opts, if selective { Some(&[]) } else { None }, view_only, Some(self.storage_for()))?
         };
         let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
         *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
@@ -730,7 +842,11 @@ impl App {
             let owner = r.get("owner").and_then(Value::as_str).unwrap_or_default().to_string();
             let repo = r.get("repo").and_then(Value::as_str).unwrap_or_default().to_string();
             let v = Vault::open(&PathBuf::from(dir), self.vault_options(&owner, &repo)?)?;
-            // Restoring Google and following the vault's storage come with phase 4.
+            self.restore_google();
+            v.set_storage_for(Some(self.storage_for()));
+            if let Err(e) = v.follow_storage(None) {
+                eprintln!("following the vault storage failed: {e}");
+            }
             *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
         } else if let Some(open) = self.vault.lock().unwrap().as_mut() {
             open.1 = r.clone();
@@ -897,6 +1013,160 @@ impl App {
             Err(e) if e.code == crate::github::GitHubErrorCode::NotFound => Err(Error::App { key: "err.userNotFound".into(), params: json!({ "login": name }).as_object().cloned().unwrap_or_default() }),
             Err(e) => Err(e.into()),
         }
+    }
+
+    // ----- Google Drive storage -----
+
+    /// Talks to Drive with the signed-in Google account (the same token file the agent reads).
+    fn drive_client(&self) -> Res<DriveClient> {
+        if self.google_keeper.tokens().is_none() {
+            return Err(Error::app("err.driveNotSignedIn"));
+        }
+        Ok(DriveClient::new(Some(&self.endpoints.google_api_url), &google_store::access_token_file(&self.user_data), None))
+    }
+
+    /// How this computer reaches a vault's Drive folder (storageFor in main.ts).
+    fn storage_for(&self) -> StorageFor {
+        let api = self.endpoints.google_api_url.trim_end_matches('/').to_string();
+        let token_file = google_store::access_token_file(&self.user_data).to_string_lossy().into_owned();
+        Box::new(move |s: &Value| {
+            let folder = s["folderId"].as_str().filter(|f| !f.is_empty() && s["kind"] == "google-drive")?;
+            let mut cfg = json!({ "folderId": folder, "tokenFile": token_file });
+            if api != "https://www.googleapis.com" {
+                cfg["apiBase"] = json!(api);
+            }
+            Some(cfg)
+        })
+    }
+
+    fn forget_google(&self) {
+        google_store::delete_google_session(&self.user_data, false);
+        self.google_keeper.set(None);
+        *self.google_account.lock().unwrap() = None;
+    }
+
+    /// Picks up a remembered Google sign-in (renewed at once: the stored access token may be old).
+    fn restore_google(&self) {
+        if self.google_keeper.tokens().is_some() || !self.google_keeper.client().configured() {
+            return;
+        }
+        let Some(mut stored) = google_store::load_google_session(&self.user_data) else { return };
+        stored.expires_at = Some(0);
+        self.google_keeper.set(Some(stored));
+        self.ensure_fresh_token();
+    }
+
+    fn google_status(&self) -> Res<Value> {
+        self.restore_google();
+        let mut quota = None;
+        let signed_in = self.google_keeper.tokens().is_some();
+        if signed_in {
+            let c = self.drive_client()?;
+            if self.google_account.lock().unwrap().is_none() {
+                *self.google_account.lock().unwrap() = c.me().ok();
+            }
+            // The quota matters only where uploads go to Drive.
+            let on_drive = self.vault.lock().unwrap().as_ref().is_some_and(|(v, _)| v.storage_kind() == "google-drive");
+            if on_drive {
+                quota = c.quota().ok();
+            }
+        }
+        let account = self.google_account.lock().unwrap().clone().unwrap_or_default();
+        let mut v = json!({
+            "configured": self.google_keeper.client().configured(),
+            "clientFolder": crate::google::client_file_hint(),
+            "account": if signed_in { json!({ "email": account.0, "name": account.1 }) } else { Value::Null },
+        });
+        if let Some(q) = quota {
+            v["quota"] = q;
+        }
+        v["storage"] = self.vault.lock().unwrap().as_ref().map_or(Value::Null, |(v, _)| json!(v.storage_kind()));
+        Ok(v)
+    }
+
+    fn wait_google_sign_in(&self) -> Res<Value> {
+        let (code, cancelled) = match self.pending_google.lock().unwrap().as_ref() {
+            Some(p) => (p.code.clone(), p.cancelled.clone()),
+            None => return Err(Error::app("err.driveNotSignedIn")),
+        };
+        let mut sleep = |d: Duration| -> bool {
+            let until = Instant::now() + d;
+            while Instant::now() < until {
+                if cancelled.load(Ordering::SeqCst) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100).min(until - Instant::now()));
+            }
+            !cancelled.load(Ordering::SeqCst)
+        };
+        let got = self.google_keeper.client().poll_for_token(&code, &mut sleep)?;
+        *self.pending_google.lock().unwrap() = None;
+        self.google_keeper.set(Some(got.clone()));
+        google_store::save_google_session(&self.user_data, &got, self.remember.load(Ordering::SeqCst))?;
+        let me = self.drive_client()?.me().unwrap_or_default();
+        *self.google_account.lock().unwrap() = Some(me.clone());
+        Ok(json!({ "email": me.0, "name": me.1 }))
+    }
+
+    fn require_admin(&self) -> Res<()> {
+        let (o, r) = self.vault_ref()?;
+        if !self.github.team(&self.require_token()?, &o, &r)?.is_admin {
+            return Err(Error::app("err.driveAdminOnly"));
+        }
+        Ok(())
+    }
+
+    fn switch_to_drive(&self) -> Res<Value> {
+        let v = self.require_vault()?;
+        let (owner, repo) = self.vault_ref()?;
+        self.require_admin()?;
+        let (board, offline) = v.board()?;
+        if offline {
+            return Err(Error::app("err.driveOffline"));
+        }
+        if board.storage["kind"] == "google-drive" {
+            return Err(Error::app("err.driveAlready"));
+        }
+        if self.drive_copy.lock().unwrap().0 {
+            return Err(Error::app("err.driveBusy"));
+        }
+        let client = self.drive_client()?;
+        *self.drive_copy.lock().unwrap() = (true, 0, 0);
+        let r = (|| {
+            let folder = client.create_folder(&format!("MiniVault – {owner}/{repo}"), None)?;
+            let (uploaded, skipped) = v.copy_to_drive(&client, &folder.id, &mut |done, total| *self.drive_copy.lock().unwrap() = (true, done, total))?;
+            v.set_storage(&json!({ "kind": "google-drive", "folderId": folder.id }))?;
+            v.follow_storage(None)?;
+            Ok(json!({ "folderId": folder.id, "uploaded": uploaded, "skipped": skipped }))
+        })();
+        self.drive_copy.lock().unwrap().0 = false;
+        r
+    }
+
+    fn switch_to_github(&self) -> Res<Value> {
+        let v = self.require_vault()?;
+        self.require_admin()?;
+        let (board, offline) = v.board()?;
+        if offline {
+            return Err(Error::app("err.driveOffline"));
+        }
+        if board.storage["kind"] != "google-drive" {
+            return Err(Error::app("err.driveNotUsed"));
+        }
+        if self.drive_copy.lock().unwrap().0 {
+            return Err(Error::app("err.driveBusy"));
+        }
+        v.follow_storage(Some(&board.storage))?; // make sure this computer reads from Drive
+        *self.drive_copy.lock().unwrap() = (true, 0, 0);
+        let r = (|| {
+            let objects = v.copy_to_github()?;
+            let gh = json!({ "kind": "github-lfs" });
+            v.set_storage(&gh)?;
+            v.follow_storage(Some(&gh))?;
+            Ok(json!({ "objects": objects }))
+        })();
+        self.drive_copy.lock().unwrap().0 = false;
+        r
     }
 
     // ----- Presence: who in the team is online -----
