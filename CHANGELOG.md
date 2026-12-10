@@ -4,6 +4,14 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.6] - 2026-12-10
+
+### Fixed
+- **Preview pictures disappeared after updating to 1.2.5.** 1.2.5 reads every SolidWorks file again, and for an unchanged file it removed the picture it had just written. Pictures that are missing are now made again from the file, so they come back by themselves after this update.
+
+### Added
+- **A larger preview when you rest the pointer on a small one** in the file list and the structure. Clicking it still shows it full size.
+
 ## [1.2.5] - 2026-12-10
 
 ### Fixed
