@@ -86,6 +86,11 @@ export interface FileRequest {
   to: string;
   createdAt: string;
   message?: string;
+  /**
+   * An admin asks the owner's MiniVault to release the check-out by itself (GitHub does not let
+   * MiniVault force-unlock someone else's lock). Only done for a file the owner has not changed.
+   */
+  release?: boolean;
 }
 
 /** What a person shares about themself while MiniVault runs (see Notes.setPresence). */
@@ -246,7 +251,7 @@ export function isDismissed(v: unknown): v is DismissedIssue {
 export function isRequest(v: unknown): v is FileRequest {
   const r = v as FileRequest;
   return !!r && typeof r.id === 'string' && ID.test(r.id) && typeof r.path === 'string' && typeof r.from === 'string' &&
-    typeof r.to === 'string' && typeof r.createdAt === 'string';
+    typeof r.to === 'string' && typeof r.createdAt === 'string' && (r.release === undefined || typeof r.release === 'boolean');
 }
 
 export function isPresence(v: unknown): v is Presence {
@@ -460,10 +465,11 @@ export class Notes {
   // ----- Asking for a checked-out file -----
 
   /** Asks `to`, who has the file checked out, to check it in. One open request per person and file. */
-  requestFile(filePath: string, to: string, message = ''): Promise<FileRequest> {
+  requestFile(filePath: string, to: string, message = '', release = false): Promise<FileRequest> {
     const req: FileRequest = { id: newId(), path: filePath, from: this.me, to, createdAt: new Date().toISOString() };
     if (message.trim()) req.message = message.trim().slice(0, 1000);
-    return this.write(`Ask for ${filePath}`, (b) => ({
+    if (release) req.release = true;
+    return this.write(release ? `Ask to release ${filePath}` : `Ask for ${filePath}`, (b) => ({
       put: [{ file: `requests/${req.id}.json`, data: req }],
       remove: b.requests.filter((r) => r.path === filePath && r.from === this.me).map((r) => `requests/${r.id}.json`),
     })).then(() => req);

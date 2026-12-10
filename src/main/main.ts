@@ -7,7 +7,7 @@ import { git, GitError } from '../core/git.ts';
 import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode, type TokenSet } from '../core/github.ts';
 import { Vault, VaultError, type CheckinResult } from '../core/vault.ts';
 import { isLang, t, type MessageKey } from '../i18n/index.ts';
-import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState, type FileLink, type MyStatus } from '../shared/api.ts';
+import { API_METHODS, type ErrorInfo, type MiniVaultApi, type Result, type VaultRef, type CheckinView, type MenuState, type FileLink, type MyStatus, type ConnectionStep } from '../shared/api.ts';
 import { makeLink, parseLink } from '../shared/link.ts';
 import { redact } from '../core/redact.ts';
 import { ISSUES_URL, issueUrl } from '../core/report.ts';
@@ -25,7 +25,7 @@ import { csvSeparator, toCsv } from '../core/export.ts';
 import { billOfMaterials, totals } from '../core/structure.ts';
 import { description, material, partNumber, versionLabel } from '../core/labels.ts';
 import { setAppMenu } from './menu.ts';
-import { exportFiles, exportTarget, solidWorksAvailable, writeProperties } from './solidworks-bridge.ts';
+import { exportFiles, exportTarget, makeWritableInSolidWorks, solidWorksAvailable, writeProperties } from './solidworks-bridge.ts';
 
 // Point dugite at the bundled Git folder. In the packaged app it lives in resources/git.
 process.env.LOCAL_GIT_DIRECTORY = app.isPackaged
@@ -209,6 +209,10 @@ let pendingSignIn: { code: DeviceCode; abort: AbortController } | null = null;
 let vault: Vault | null = null;
 /** Files I have checked out, from the latest status (for the reminder when the window closes). */
 let myCheckouts = 0;
+/** My check-outs that I have not changed: they can be released without losing anything. */
+let myUnchanged: string[] = [];
+const unchangedOf = (files: { path: string; lockState: string; tracked: boolean; modified: boolean; pendingUpload?: boolean }[]) =>
+  files.filter((f) => f.lockState === 'locked-by-me' && f.tracked && !f.modified && !f.pendingUpload).map((f) => f.path);
 let vaultRef: VaultRef | null = null;
 /** The file last opened through MiniVault (shared with the team only if the user wants). */
 let lastOpened: string | undefined;
@@ -577,6 +581,7 @@ const api: MiniVaultApi = {
           .map(async (o) => displayNames.set(o, await github.getDisplayName(requireToken(), o))),
       );
       myCheckouts = s.files.filter((f) => f.lockState === 'locked-by-me').length;
+      myUnchanged = unchangedOf(s.files);
       return { ...s, names: Object.fromEntries(owners.map((o) => [o, displayNames.get(o) ?? o])), checkedAt: new Date().toISOString() };
     }),
   getLatest: (overwrite) => wrap(() => requireVault().getLatest({ overwrite })),
@@ -584,8 +589,22 @@ const api: MiniVaultApi = {
   updateFiles: (paths) => wrap(() => requireVault().updateFiles(paths.map(String))),
   checkout: (paths, overwrite) =>
     wrap(async () => {
-      const r = await requireVault().checkout(paths, { overwrite });
-      return { ...r, failed: r.failed.map((f) => ({ path: f.path, owner: f.owner, error: toErrorInfo(f.error) })) };
+      const v = requireVault();
+      const r = await v.checkout(paths, { overwrite });
+      const view = { ...r, failed: r.failed.map((f) => ({ path: f.path, owner: f.owner, error: toErrorInfo(f.error) })) };
+      // Files already open in SolidWorks are read-only there: make them writable at once.
+      const sw = r.locked.filter((p) => /\.(sldprt|sldasm|slddrw)$/i.test(p));
+      if (sw.length && (await solidWorksAvailable())) {
+        const results = await makeWritableInSolidWorks(sw.map((p) => path.join(v.dir, p)));
+        const failed = results.filter((x) => x.error);
+        for (const f of failed) console.warn('could not make writable in SolidWorks:', f.file, f.error);
+        return {
+          ...view,
+          solidWorksTried: failed.length === 0,
+          writableInSolidWorks: results.filter((x) => x.changed).map((x) => path.relative(v.dir, x.file).split(path.sep).join('/')),
+        };
+      }
+      return view;
     }),
   checkin: (paths, message) =>
     wrap(async () => {
@@ -600,9 +619,37 @@ const api: MiniVaultApi = {
       return r;
     }),
   undoCheckout: (paths, discard) => wrap(() => requireVault().undoCheckout(paths, { discardChanges: discard })),
+  releaseUnchanged: () => wrap(() => releaseUnchanged()),
+  testConnection: () => wrap(() => testConnection()),
   forceUnlock: (p) =>
     wrap(async () => {
-      await requireVault().forceUnlock(p);
+      const v = requireVault();
+      const ref = requireRef();
+      const team = await github.team(requireToken(), ref.owner, ref.repo);
+      if (!team.isAdmin) throw new VaultError('err.forceAdminOnly');
+      try {
+        await v.forceUnlock(String(p));
+        return { requested: false };
+      } catch (e) {
+        // GitHub only lets its own admin tools force-unlock, not apps: ask the owner's MiniVault
+        // to release the file instead (it does so when the file is unchanged).
+        if (e instanceof GitError && /admin access/i.test(e.stderr)) {
+          await v.requestFile(String(p), '', true);
+          return { requested: true };
+        }
+        throw e;
+      }
+    }),
+  honorRelease: (id) =>
+    wrap(async () => {
+      const v = requireVault();
+      const ref = requireRef();
+      const req = (await v.board()).requests.find((r) => r.id === id);
+      if (!req?.release) return { result: 'gone' as const };
+      // Only an admin may ask for this; anyone else's request is left as an ordinary one.
+      const team = await github.team(requireToken(), ref.owner, ref.repo);
+      if (req.from !== ref.owner && team.members.find((m) => m.login === req.from)?.role !== 'admin') return { result: 'notAdmin' as const };
+      return { result: await v.honorRelease(req), path: req.path, from: req.from };
     }),
   chooseFiles: () => wrap(() => openDialog({ properties: ['openFile', 'multiSelections'] })),
   addFiles: (paths, destFolder) =>
@@ -1187,20 +1234,80 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  // Closing with files still checked out: remind, since nobody else can change them meanwhile.
+  // Closing with files still checked out: remind, since nobody else can change them meanwhile,
+  // and offer to release the ones I have not changed first.
+  let released = false;
   win.on('close', (e) => {
-    if (!vault || myCheckouts === 0 || automation || updateProgress().phase === 'installing') return;
+    if (released || !vault || myCheckouts === 0 || automation || updateProgress().phase === 'installing') return;
     const lang = settings.language;
+    const unchanged = myUnchanged.length;
+    const buttons = unchanged
+      ? [t(lang, 'close.quit'), t(lang, 'close.releaseAndQuit', { count: unchanged }), t(lang, 'common.cancel')]
+      : [t(lang, 'close.quit'), t(lang, 'common.cancel')];
+    const cancel = buttons.length - 1;
     const choice = dialog.showMessageBoxSync(win, {
       type: 'question',
-      buttons: [t(lang, 'close.quit'), t(lang, 'common.cancel')],
-      defaultId: 1,
-      cancelId: 1,
+      buttons,
+      // Not releasing by default: SolidWorks may hold unsaved changes that MiniVault cannot see.
+      defaultId: cancel,
+      cancelId: cancel,
       message: t(lang, 'close.title', { count: myCheckouts }),
-      detail: t(lang, 'close.detail'),
+      detail: t(lang, unchanged ? 'close.detailUnchanged' : 'close.detail', { count: unchanged }),
     });
-    if (choice === 1) e.preventDefault();
+    if (choice === cancel) return e.preventDefault();
+    if (unchanged && choice === 1) {
+      e.preventDefault();
+      void releaseUnchanged()
+        .catch((err) => console.warn('releasing unchanged check-outs failed:', (err as Error).message))
+        .finally(() => {
+          released = true;
+          win.close();
+        });
+    }
   });
+}
+
+/**
+ * "Test connection": the steps a check-out takes, one at a time, without changing anything in
+ * the vault (fetching only updates what this computer knows about the server).
+ */
+async function testConnection(): Promise<ConnectionStep[]> {
+  const steps: ConnectionStep[] = [];
+  const step = async (name: ConnectionStep['name'], run: () => Promise<unknown>) => {
+    const started = Date.now();
+    try {
+      await run();
+      steps.push({ name, ok: true, ms: Date.now() - started });
+    } catch (e) {
+      steps.push({ name, ok: false, ms: Date.now() - started, error: toErrorInfo(e) });
+    }
+  };
+  await step('signIn', () => github.getUser(requireToken()));
+  const ref = vault ? requireRef() : null;
+  if (ref) {
+    await step('repo', () => github.team(requireToken(), ref.owner, ref.repo));
+    await step('fetch', () => requireVault().fetch());
+    await step('locks', () => requireVault().locks());
+  }
+  return steps;
+}
+
+/** Undoes the check-out of my files that I have not changed (nothing is lost). */
+async function releaseUnchanged(): Promise<{ released: string[] }> {
+  const v = requireVault();
+  const s = await v.status({ remote: true });
+  const list = unchangedOf(s.files);
+  if (list.length) {
+    const r = await v.undoCheckout(list);
+    // Changed in the meantime: those keep their check-out.
+    if (!r.ok) {
+      const rest = list.filter((p) => !r.modified.includes(p));
+      if (rest.length) await v.undoCheckout(rest);
+      return { released: rest };
+    }
+  }
+  myUnchanged = [];
+  return { released: list };
 }
 
 // CI only (MINIVAULT_UPDATE_TEST=1): the installed app updates itself with the given installer,

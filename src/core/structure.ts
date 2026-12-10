@@ -28,6 +28,13 @@ export interface StructureChild {
   ambiguous?: boolean;
   /** Added in MiniVault only (the id of the link); the assembly file itself does not use it. */
   link?: string;
+  /**
+   * Missing, but probably only an old reference: a drawing that also shows an assembly found in
+   * the vault keeps names of parts that were renamed or replaced since, until it is saved again.
+   */
+  outdated?: boolean;
+  /** Missing: a vault file with nearly the same name ("Did you mean …?"). */
+  suggestion?: string;
 }
 
 /** Changes the team made to the structure in MiniVault (stored on the board, see notes.ts). */
@@ -85,6 +92,49 @@ function resolve(name: string, from: string, byName: Map<string, string[]>): { p
   return { path: best, ambiguous: true };
 }
 
+/** A name reduced to what people mean by it: no extension, case, spaces, dashes or underscores. */
+const core = (name: string) => name.toLowerCase().replace(/\.(sldprt|sldasm|slddrw)$/, '').replace(/[\s_\-.]+/g, '');
+/** Without a trailing version or copy number: "enclosure_v2" and "enclosure_v3" -> "enclosure". */
+const family = (c: string) => c.replace(/(v|rev|ver)?\d+$/, '');
+const numberOf = (c: string) => Number(/(\d+)$/.exec(c)?.[1] ?? -1);
+
+function distance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/**
+ * The vault file a missing reference most likely means: the same name written differently
+ * ("Skal.SLDPRT" -> "Skal .SLDPRT"), a newer number of it ("enclosure_v2" -> "enclosure_v3"),
+ * or a small typo. Only files of the same kind; the nearest folder wins a tie.
+ */
+export function suggestFor(name: string, kind: SwKind, from: string, candidates: string[]): string | undefined {
+  const want = core(name);
+  if (want.length < 2) return undefined;
+  const same = candidates.filter((p) => kindOf(p) === kind);
+  const near = (list: string[]) => [...list].sort((a, b) => Number(dirOf(b) === dirOf(from)) - Number(dirOf(a) === dirOf(from)) || a.localeCompare(b))[0];
+  const exact = same.filter((p) => core(nameOf(p)) === want);
+  if (exact.length) return near(exact);
+  const fam = family(want);
+  if (fam.length >= 3 && fam !== want) {
+    const kin = same.filter((p) => family(core(nameOf(p))) === fam);
+    if (kin.length) {
+      const top = Math.max(...kin.map((p) => numberOf(core(nameOf(p)))));
+      return near(kin.filter((p) => numberOf(core(nameOf(p))) === top));
+    }
+  }
+  if (want.length < 5) return undefined;
+  const max = want.length < 10 ? 1 : 2;
+  const close = same.filter((p) => distance(core(nameOf(p)), want, max) <= max);
+  return close.length ? near(close) : undefined;
+}
+
 export function buildStructure(files: StructureInput[], extras: StructureExtras = {}): StructureIndex {
   const byName = new Map<string, string[]>();
   for (const f of files) {
@@ -119,6 +169,16 @@ export function buildStructure(files: StructureInput[], extras: StructureExtras 
         if (l.assembly !== f.path || !lk || lk === 'drawing' || l.path === f.path || !allPaths.has(l.path) || children.some((c) => c.path === l.path)) continue;
         children.push({ path: l.path, name: nameOf(l.path), kind: lk, quantity: l.quantity, excludedFromBom: false, link: l.id });
       }
+    }
+    // Missing references: the likely meant file, and old names kept in drawings.
+    if (children.some((c) => !c.path)) {
+      const swFiles = files.map((x) => x.path).filter((x) => kindOf(x) && x !== f.path);
+      const showsAssembly = kind === 'drawing' && children.some((c) => c.path && c.kind === 'assembly');
+      children = children.map((c) => {
+        if (c.path) return c;
+        const suggestion = suggestFor(c.name, c.kind, f.path, swFiles);
+        return { ...c, ...(suggestion ? { suggestion } : {}), ...(showsAssembly && c.kind === 'part' ? { outdated: true } : {}) };
+      });
     }
     nodes[f.path] = { path: f.path, kind, state, children };
     if (ignored.length) nodes[f.path].ignored = ignored;

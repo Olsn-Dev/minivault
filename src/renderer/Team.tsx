@@ -2,7 +2,8 @@
 // (notifications, what to share), who is online, and the vault check.
 import { useEffect, useState } from 'react';
 import type { FileEntry } from '../core/vault.ts';
-import type { StructureIndex } from '../core/structure.ts';
+import type { StructureChild, StructureIndex } from '../core/structure.ts';
+import { caseOnlyGroups, nameProblems } from '../core/names.ts';
 import type { DismissedIssue, Note, Presence } from '../core/notes.ts';
 import { checkTarget } from '../shared/targets.ts';
 import type { MyStatus, MyStatusChoice, PresenceMode } from '../shared/api.ts';
@@ -168,7 +169,7 @@ export function MyStatusButton({ name, status, onChoose, onSettings }: {
 
 // ----- Vault check -----
 
-export type Issue = { kind: 'missing' | 'duplicate' | 'stale' | 'oldCheckout' | 'large'; key: string; path: string; text: string; tab: 'files' | 'structure' };
+export type Issue = { kind: 'missing' | 'outdated' | 'unused' | 'name' | 'duplicate' | 'stale' | 'oldCheckout' | 'large'; key: string; path: string; text: string; tab: 'files' | 'structure' };
 
 /**
  * What identifies an issue between checks and computers, for comments and for hiding it: its kind
@@ -183,12 +184,31 @@ export function useIssues(files: FileEntry[], structure: StructureIndex | null, 
   const out: Issue[] = [];
   if (structure) {
     for (const node of Object.values(structure.nodes)) {
-      const missing = node.children.filter((c) => !c.path).map((c) => c.name);
+      const named = (c: StructureChild) => c.suggestion ? `${c.name} (${t('structure.probably', { name: basename(c.suggestion) })})` : c.name;
+      const missing = node.children.filter((c) => !c.path && !c.outdated).map(named);
       if (missing.length) out.push({ kind: 'missing', key: issueKey('missing', node.path), path: node.path, tab: 'structure', text: t('check.missing', { file: basename(node.path), missing: missing.join(', ') }) });
+      const old = node.children.filter((c) => !c.path && c.outdated).map((c) => c.name);
+      if (old.length) out.push({ kind: 'outdated', key: issueKey('outdated', node.path), path: node.path, tab: 'structure', text: t('check.outdated', { file: basename(node.path), missing: old.join(', ') }) });
+    }
+    // Parts not used in any assembly or drawing. Only when every assembly and drawing could be
+    // read, or a part used by one that could not would be counted wrongly.
+    const complete = Object.values(structure.nodes).every((n) => n.kind === 'part' || n.state === 'ok');
+    if (complete) {
+      for (const node of Object.values(structure.nodes)) {
+        if (node.kind !== 'part' || structure.usedIn[node.path]?.length || structure.drawings[node.path]?.length) continue;
+        out.push({ kind: 'unused', key: issueKey('unused', node.path), path: node.path, tab: 'files', text: t('check.unused', { file: basename(node.path), folder: `/${dirname(node.path) || ''}` }) });
+      }
     }
     for (const [drawing, models] of Object.entries(structure.staleDrawings)) {
       out.push({ kind: 'stale', key: issueKey('stale', drawing), path: drawing, tab: 'files', text: t('check.stale', { file: basename(drawing), models: models.map(basename).join(', ') }) });
     }
+  }
+  for (const f of files) {
+    const problems = nameProblems(f.path);
+    if (problems.length) out.push({ kind: 'name', key: issueKey('name', f.path), path: f.path, tab: 'files', text: t('check.name', { file: f.path, problems: problems.map((x) => t(`check.name.${x}`)).join(' · ') }) });
+  }
+  for (const group of caseOnlyGroups(files.map((f) => f.path))) {
+    out.push({ kind: 'name', key: issueKey('name', group[0].toLowerCase()), path: group[0], tab: 'files', text: t('check.name', { file: group.join(', '), problems: t('check.name.caseOnly') }) });
   }
   for (const [lower, paths] of duplicateNames(files)) {
     out.push({ kind: 'duplicate', key: issueKey('duplicate', lower), path: paths[0], tab: 'files', text: t('check.duplicate', { name: basename(paths[0]), folders: paths.map((p) => `/${dirname(p) || ''}`).join(', ') }) });
@@ -213,8 +233,8 @@ export function duplicateNames(files: Pick<FileEntry, 'path'>[]): Map<string, st
   return new Map([...by].filter(([, ps]) => ps.length > 1));
 }
 
-const ICON: Record<Issue['kind'], string> = { missing: '⚠', duplicate: '⚠', stale: '⚠', oldCheckout: '⏱', large: '▣' };
-const ORDER: Issue['kind'][] = ['missing', 'duplicate', 'stale', 'oldCheckout', 'large'];
+const ICON: Record<Issue['kind'], string> = { missing: '⚠', outdated: '↻', unused: '○', name: 'Aa', duplicate: '⚠', stale: '⚠', oldCheckout: '⏱', large: '▣' };
+const ORDER: Issue['kind'][] = ['missing', 'outdated', 'name', 'duplicate', 'unused', 'stale', 'oldCheckout', 'large'];
 
 /** The vault check: issues to look at, each with comments and a way to hide it (with a reason). */
 export function CheckTab({ issues, dismissed, notes, noteActions, unread, offline, onShow, onDismiss, onUndismiss, focus }: {
