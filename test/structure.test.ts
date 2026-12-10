@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { readSolidWorks, sections } from '../src/core/solidworks.ts';
+import { parseReferenceXml, readSolidWorks, sections } from '../src/core/solidworks.ts';
 import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, groupByAssembly, suggestFor, totals } from '../src/core/structure.ts';
 import { PNG, swFile } from './sw-fixture.ts';
 import { description, material, partNumber, versionLabel } from '../src/core/labels.ts';
@@ -217,4 +217,22 @@ test('missing references: "did you mean" and old names kept in drawings', () => 
   const drw = idx.nodes['Top.SLDDRW'].children.find((c) => !c.path)!;
   assert.equal(drw.outdated, true, 'the drawing also shows the assembly, so the part name is just old');
   assert.equal(drw.suggestion, 'Body/Skal .SLDPRT');
+});
+
+test('an assembly lists only its own components, not those inside its sub-assemblies (#6)', () => {
+  // As SolidWorks writes it: every file the assembly needs, and each component inside the model
+  // it is placed in.
+  const file = (id: number, name: string, type: string) => `<swFile id="${id}" swDocType="${type}" swPath="C:\\Work\\${name}"/>`;
+  const ref = (model: number, extra = '') => `<swReference swIsVirtualComponent="NO" swSuppressed="NO" swExcludeFromBOM="NO" swModelRef="${model}"${extra}/>`;
+  const xml = `<swSolidWorks><swHeader>${file(1, 'Top.SLDASM', 'ASSEMBLY')}${file(2, 'Bearing.SLDASM', 'ASSEMBLY')}${file(3, 'Ring.SLDPRT', 'PART')}${file(4, 'Ball.SLDPRT', 'PART')}${file(5, 'Screw.SLDPRT', 'PART')}</swHeader><swModelList>` +
+    `<swModel id="10" swFileRef="1">${ref(11)}${ref(11)}${ref(14)}${ref(14)}${ref(14, ' swSuppressed="YES"')}</swModel>` +
+    `<swModel id="11" swFileRef="2">${ref(12)}${ref(13)}${ref(14)}</swModel>` +
+    `<swModel id="12" swFileRef="3"/><swModel id="13" swFileRef="4"/><swModel id="14" swFileRef="5"/></swModelList></swSolidWorks>`;
+  const top = parseReferenceXml(xml, 'Top.SLDASM').map((r) => `${r.name} ${r.quantity}`);
+  // The screw is placed both in Top and in the bearing: Top counts only its own two.
+  assert.deepEqual(top, ['Bearing.SLDASM 2', 'Screw.SLDPRT 2']);
+  // Renamed outside SolidWorks: found as the model no component points to.
+  assert.deepEqual(parseReferenceXml(xml, 'Top v2.SLDASM').map((r) => `${r.name} ${r.quantity}`), top);
+  // A drawing keeps the whole list.
+  assert.equal(parseReferenceXml(xml, 'Top.SLDDRW').length, 5);
 });

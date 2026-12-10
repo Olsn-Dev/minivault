@@ -64,3 +64,35 @@ Set-Prop $d 'CompareMode' 1
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the whole script reads its job and answers for every file', { skip: process.platform !== 'win32' }, () => {
+  // Runs the script exactly as the app does. Without SolidWorks on the CI machine: making files
+  // writable has nothing to do (no error), and writing properties says SolidWorks cannot start.
+  // Either way every file must get an answer: an empty answer means the job was not read.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minivault-ps-'));
+  const run = (job: object) => {
+    const script = path.join(dir, 'bridge.ps1');
+    const jobFile = path.join(dir, 'job.json');
+    const out = path.join(dir, 'result.json');
+    fs.writeFileSync(script, '﻿' + BRIDGE_SCRIPT);
+    fs.writeFileSync(jobFile, JSON.stringify(job));
+    fs.rmSync(out, { force: true });
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Job', jobFile, '-Out', out], { stdio: 'pipe', timeout: 120_000 });
+    type Answer = { file: string; error?: string; changed?: boolean };
+    const v = JSON.parse(fs.readFileSync(out, 'utf8').replace(/^﻿/, '')) as Answer[] | Answer;
+    return Array.isArray(v) ? v : [v];
+  };
+  try {
+    const a = path.join(dir, 'a ÅÄÖ.sldprt');
+    const b = path.join(dir, 'b.slddrw');
+    const writable = run({ kind: 'writable', items: [{ file: a }, { file: b }] });
+    assert.deepEqual(writable.map((r) => r.file), [a, b]);
+    assert.ok(writable.every((r) => !r.changed), 'nothing was open in SolidWorks');
+    const props = run({ kind: 'properties', items: [{ file: a, properties: { Version: '–.1' } }] });
+    assert.equal(props.length, 1);
+    assert.equal(props[0].file, a);
+    assert.ok(props[0].error, 'without SolidWorks the file gets an error, not silence');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

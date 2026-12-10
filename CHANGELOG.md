@@ -4,6 +4,15 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-10
+
+### Fixed
+- **SolidWorks on Windows now really works.** The script MiniVault uses to talk to SolidWorks never read its task, because PowerShell does not tell `$Job` and `$job` apart, so it did nothing and every file was reported as "SolidWorks did not answer". This affected making open files writable after a check-out (1.2.3), writing the version and revision into files, and saving PDF and STEP copies when exporting. A new test runs the whole script on Windows with real tasks.
+- **Parts of a sub-assembly no longer appear twice** in the structure (#6). SolidWorks lists every file an assembly needs, also those inside its sub-assemblies; MiniVault now counts only the components placed in the assembly itself, so they appear under their sub-assembly only. This also fixes the bill of materials, which counted those parts once too many. Summaries on the team board written by older versions are redone by the next computer that has the file.
+
+### Changed
+- **Settings has a gear icon** in the sidebar, so it is no longer mistaken for a light-mode switch or for Switch vault (#7).
+
 ## [1.2.4] - 2026-12-10
 
 ### Fixed
