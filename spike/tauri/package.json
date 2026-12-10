@@ -1,0 +1,15 @@
+{
+  "name": "minivault-tauri-spike",
+  "private": true,
+  "version": "1.2.7",
+  "description": "v2 spike: today's MiniVault UI in Tauri 2, a few API calls in Rust. Not part of the 1.x release.",
+  "type": "module",
+  "scripts": {
+    "web": "node prepare-web.mjs",
+    "build": "node prepare-web.mjs && tauri build --bundles app && node place-git.mjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

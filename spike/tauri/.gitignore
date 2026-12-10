@@ -1,0 +1,5 @@
+node_modules/
+web/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/src/api-methods.json
