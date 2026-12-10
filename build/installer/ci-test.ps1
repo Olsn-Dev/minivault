@@ -58,3 +58,17 @@ function Stop-MiniVault {
   Show-Diagnostics
   throw "MiniVault processes would not stop"
 }
+
+# Stops everything the installer tests started: the installed app, the installer and the
+# uninstaller, and their temporary copies (is-*.tmp, _iu*.tmp). Each step calls it when it ends,
+# also when it fails: a process left running keeps the step's output open, and the step then
+# never ends, not even at its timeout (the in-app update test hung like this on windows-11-arm in
+# 1.2.5 and 1.2.7).
+function Stop-TestProcesses {
+  Get-Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.Id -ne $PID -and ($_.Path -like "$dir*" -or $_.Path -like "$env:RUNNER_TEMP\*" -or $_.Path -like "*\is-*.tmp\*" -or $_.Name -like "*-setup*" -or $_.Name -like "unins*" -or $_.Name -like "_iu*") } |
+    ForEach-Object {
+      Write-Host "  stopping $($_.Name) ($($_.Id)) $($_.Path)"
+      Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+    }
+}
