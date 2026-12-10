@@ -874,6 +874,346 @@ impl Vault {
         ["rebase-merge", "rebase-apply"].iter().map(|n| self.dir.join(".git").join(n)).find(|d| d.exists())
     }
 
+    // ----- Get latest -----
+
+    /// Gets the latest version of everything. Stops and reports if local changes would be
+    /// overwritten, unless those files are listed in `overwrite` (then a backup copy is made first).
+    pub fn get_latest(&self, overwrite: &[String]) -> Res<GetLatestResult> {
+        self.serial(|| self.get_latest_inner(overwrite))
+    }
+
+    fn get_latest_inner(&self, overwrite: &[String]) -> Res<GetLatestResult> {
+        self.fetch()?;
+        let repaired = self.repair_inner()?;
+        let (ahead, behind) = self.ahead_behind()?;
+        if behind == 0 {
+            self.enforce_read_only(None)?;
+            return Ok(GetLatestResult::Done { updated: vec![], backup_dir: repaired.backup_dir });
+        }
+        let changed = self.changed_upstream()?;
+        let (modified, untracked) = self.dirty_files()?;
+        let conflicts: Vec<String> = changed.iter().filter(|p| modified.contains(*p) || untracked.contains(*p)).cloned().collect();
+        let blocking: Vec<String> = conflicts.iter().filter(|p| !overwrite.contains(p)).cloned().collect();
+        if !blocking.is_empty() {
+            return Ok(GetLatestResult::LocalChanges { conflicts: blocking });
+        }
+
+        // Replaying own check-ins also sets aside and puts back every changed file (rebase.autoStash).
+        let in_use = self.files_in_use(&if ahead > 0 { self.files_for_rebase()? } else { changed.clone() });
+        if !in_use.is_empty() {
+            return Ok(GetLatestResult::FilesInUse { in_use });
+        }
+
+        let mut backup_dir = repaired.backup_dir;
+        if !conflicts.is_empty() {
+            backup_dir = Some(self.backup(&conflicts)?);
+            for p in &conflicts {
+                if untracked.contains(p) {
+                    let _ = std::fs::remove_file(self.dir.join(p));
+                } else {
+                    self.force_restore(p)?;
+                }
+            }
+        }
+
+        if ahead > 0 {
+            // Own check-ins waiting for upload: replay them on top of the server version.
+            match self.replay_on_server()? {
+                Replay::Done => {}
+                Replay::InUse(in_use) => return Ok(GetLatestResult::FilesInUse { in_use }),
+                Replay::Failed(details) => return Err(app_err("err.cannotCombine", json!({ "details": details }))),
+            }
+        } else {
+            let r = self.g_soft(&["merge", "--ff-only", UPSTREAM])?;
+            if r.exit_code != 0 {
+                // Putting back this computer's versions after a failed download from Google Drive
+                // comes with phase 4.
+                return Err(GitError { args: vec!["merge".into(), "--ff-only".into(), UPSTREAM.into()], exit_code: r.exit_code, stdout: r.stdout, stderr: r.stderr }.into());
+            }
+        }
+        self.enforce_read_only(None)?;
+        Ok(GetLatestResult::Done { updated: changed, backup_dir })
+    }
+
+    /// Which of these files have a newer version on the server (downloads only the list of
+    /// changes, not file content). Used before opening a file: the file and what it references.
+    /// Files outside the folders synced to this computer are left out.
+    pub fn newer_of(&self, paths: &[String]) -> Res<Vec<String>> {
+        // Offline: answer from the last download.
+        let _ = self.serial(|| self.fetch());
+        self.serial(|| self.newer_in_scope(paths))
+    }
+
+    /// The files among `paths` that are newer on the server, still exist there, and belong on this computer.
+    fn newer_in_scope(&self, paths: &[String]) -> Res<Vec<String>> {
+        let upstream: HashSet<String> = self.changed_upstream()?.into_iter().collect();
+        let mut want: Vec<String> = Vec::new();
+        for p in paths {
+            if upstream.contains(p) && !want.contains(p) {
+                want.push(p.clone());
+            }
+        }
+        if want.is_empty() {
+            return Ok(vec![]);
+        }
+        let on_server = self.blobs(UPSTREAM, &want)?;
+        let folders = self.sparse_folders()?;
+        let mut args = vec!["ls-files", "-z", "-t", "--"];
+        args.extend(want.iter().map(String::as_str));
+        let tags: HashMap<String, char> = split_z(&self.g(&args)?.stdout)
+            .into_iter()
+            .map(|e| (e.get(2..).unwrap_or("").to_string(), e.chars().next().unwrap_or(' ')))
+            .collect();
+        let in_scope = |p: &str| match tags.get(p) {
+            Some(tag) => *tag != 'S',
+            None => folders.as_ref().map_or(true, |fs| fs.iter().any(|f| p.starts_with(&format!("{}/", f.trim_start_matches('/').trim_end_matches('/'))))),
+        };
+        Ok(want.into_iter().filter(|p| on_server.contains_key(p) && in_scope(p)).collect())
+    }
+
+    /// Downloads the server version of just these files and leaves the rest of the vault as it is,
+    /// to save data. Files changed on this computer or open in another program are not touched.
+    pub fn update_files(&self, paths: &[String]) -> Res<GetLatestResult> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let todo = self.newer_in_scope(paths)?;
+            if todo.is_empty() {
+                return Ok(GetLatestResult::Done { updated: vec![], backup_dir: None });
+            }
+            let (modified, untracked) = self.dirty_files()?;
+            let conflicts: Vec<String> = todo.iter().filter(|p| modified.contains(*p) || untracked.contains(*p)).cloned().collect();
+            if !conflicts.is_empty() {
+                return Ok(GetLatestResult::LocalChanges { conflicts });
+            }
+            let in_use = self.files_in_use(&todo);
+            if !in_use.is_empty() {
+                return Ok(GetLatestResult::FilesInUse { in_use });
+            }
+            // The files are read-only (not checked out); make them writable so they can be replaced.
+            for p in &todo {
+                let abs = self.dir.join(p);
+                if let Ok(m) = std::fs::metadata(&abs) {
+                    set_writable(&abs, m.permissions(), true)?;
+                }
+            }
+            let mut args = vec!["checkout", UPSTREAM, "--"];
+            args.extend(todo.iter().map(String::as_str));
+            self.g(&args)?;
+            self.enforce_read_only(None)?;
+            Ok(GetLatestResult::Done { updated: todo, backup_dir: None })
+        })
+    }
+
+    /// Restores a file to HEAD even if it is read-only.
+    fn force_restore(&self, p: &str) -> Res<()> {
+        let abs = self.dir.join(p);
+        if let Ok(m) = std::fs::metadata(&abs) {
+            set_writable(&abs, m.permissions(), true)?;
+        }
+        self.g(&["checkout", "HEAD", "--", p])?;
+        Ok(())
+    }
+
+    /// Files brought up to date on their own are put back to the vault's version before a rebase,
+    /// which needs a clean index. Their content is in the local LFS store, so nothing is
+    /// downloaded, and the rebase brings them to the server version again.
+    fn drop_fetched_ahead(&self) -> Res<()> {
+        let mut fetched: Vec<String> = self.fetched_ahead()?.into_iter().collect();
+        if fetched.is_empty() {
+            return Ok(());
+        }
+        fetched.sort();
+        let in_head = self.blobs("HEAD", &fetched)?;
+        let mut args = vec!["reset", "-q", "--"];
+        args.extend(fetched.iter().map(String::as_str));
+        self.g(&args)?;
+        for p in &fetched {
+            if in_head.contains_key(p) {
+                self.force_restore(p)?;
+            } else {
+                let _ = std::fs::remove_file(self.dir.join(p));
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies files to .git/minivault/backup/<time>/ and returns that folder.
+    pub fn backup(&self, paths: &[String]) -> Res<String> {
+        let dir = self.new_backup_dir();
+        for p in paths {
+            let src = self.dir.join(p);
+            if !src.exists() {
+                continue;
+            }
+            let dst = dir.join(p);
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&src, &dst)?;
+        }
+        Ok(dir.to_string_lossy().into_owned())
+    }
+
+    fn new_backup_dir(&self) -> PathBuf {
+        let stamp = crate::iso_now().replace([':', '.'], "-");
+        self.dir.join(".git").join("minivault").join("backup").join(stamp)
+    }
+
+    // ----- Combining own check-ins with the server version -----
+
+    /// The files a rebase onto the server version writes: those changed here (rebase.autoStash sets
+    /// them aside and puts them back), those changed on the server, and those in own check-ins.
+    fn files_for_rebase(&self) -> Res<Vec<String>> {
+        let (modified, _) = self.dirty_files()?;
+        let mut out: Vec<String> = Vec::new();
+        let mut m: Vec<String> = modified.into_iter().collect();
+        m.sort();
+        for p in m.into_iter().chain(self.changed_upstream()?).chain(self.changed_locally_committed()?) {
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Replays own check-ins on top of the server version. Starts only when none of the files it
+    /// writes is open in another program (Windows cannot replace those, and Git would stop half-way).
+    /// A rebase that fails is undone; if even that fails, the vault needs repair().
+    fn replay_on_server(&self) -> Res<Replay> {
+        self.repair_inner()?;
+        let in_use = self.files_in_use(&self.files_for_rebase()?);
+        if !in_use.is_empty() {
+            return Ok(Replay::InUse(in_use));
+        }
+        self.drop_fetched_ahead()?;
+        let r = self.g_soft(&["rebase", UPSTREAM])?;
+        if r.exit_code == 0 {
+            return Ok(Replay::Done);
+        }
+        let abort = self.g_soft(&["rebase", "--abort"])?;
+        if self.rebase_left_over().is_some() || !self.on_branch()? {
+            let details = if abort.stderr.is_empty() { r.stderr.trim() } else { abort.stderr.trim() };
+            return Err(app_err("err.repairNeeded", json!({ "details": details })));
+        }
+        Ok(Replay::Failed(r.stderr.trim().to_string()))
+    }
+
+    fn on_branch(&self) -> Res<bool> {
+        Ok(self.g_soft(&["symbolic-ref", "-q", "HEAD"])?.exit_code == 0)
+    }
+
+    /// Puts the vault back in order after an interrupted "get latest" or upload: removes the
+    /// unfinished rebase while keeping own check-ins and changes. Changes Git had set aside (its
+    /// autostash) stay in Git's stash and are also saved as a backup copy.
+    pub fn repair(&self) -> Res<Repaired> {
+        self.serial(|| self.repair_inner())
+    }
+
+    fn repair_inner(&self) -> Res<Repaired> {
+        let Some(left_over) = self.rebase_left_over() else { return Ok(Repaired { repaired: false, backup_dir: None }) };
+        let on_branch = self.on_branch()?;
+        // The files the repair may write: changed here, and (when HEAD is detached) those that
+        // differ from the version the rebase started from.
+        let mut touched: Vec<String> = self.dirty_files()?.0.into_iter().collect();
+        touched.sort();
+        let orig_head = std::fs::read_to_string(left_over.join("orig-head")).map(|x| x.trim().to_string()).unwrap_or_default();
+        if !on_branch && !orig_head.is_empty() {
+            for p in split_z(&self.g_soft(&["diff", "--name-only", "-z", "HEAD", &orig_head])?.stdout) {
+                if !touched.contains(&p) {
+                    touched.push(p);
+                }
+            }
+        }
+        let in_use = self.files_in_use(&touched);
+        if !in_use.is_empty() {
+            return Err(app_err("err.filesInUse", json!({ "paths": in_use.join(", ") })));
+        }
+
+        let stash_before = self.g_soft(&["rev-parse", "-q", "--verify", "refs/stash"])?.stdout.trim().to_string();
+        // On the branch, the rebase never got going (or check-ins were made on top since): abort
+        // would reset the branch to where the rebase started and drop those. Quit leaves it as it is.
+        let r = self.g_soft(&["rebase", if on_branch { "--quit" } else { "--abort" }])?;
+        if self.rebase_left_over().is_some() || !self.on_branch()? {
+            let details = if r.stderr.is_empty() { r.stdout.trim() } else { r.stderr.trim() };
+            return Err(app_err("err.repairFailed", json!({ "details": details })));
+        }
+
+        // Files Git could not put back (a conflict while applying its autostash): this vault's
+        // version stays, the set-aside version is in the backup below.
+        let unmerged = split_z(&self.g_soft(&["diff", "--name-only", "-z", "--diff-filter=U"])?.stdout);
+        if !unmerged.is_empty() {
+            let mut args = vec!["checkout", "HEAD", "--"];
+            args.extend(unmerged.iter().map(String::as_str));
+            self.g_soft(&args)?;
+        }
+
+        let mut backup_dir = None;
+        let stash = self.g_soft(&["rev-parse", "-q", "--verify", "refs/stash"])?.stdout.trim().to_string();
+        if !stash.is_empty() && stash != stash_before {
+            let files = split_z(&self.g_soft(&["stash", "show", "--name-only", "-z", &stash])?.stdout);
+            if !files.is_empty() {
+                backup_dir = self.backup_from(&stash, &files)?;
+            }
+        }
+        self.enforce_read_only(None)?;
+        Ok(Repaired { repaired: true, backup_dir })
+    }
+
+    /// Copies these files as they are in `rev` (with their real content, not LFS pointers) into
+    /// a new backup folder.
+    fn backup_from(&self, rev: &str, paths: &[String]) -> Res<Option<String>> {
+        let dir = self.new_backup_dir();
+        std::fs::create_dir_all(&dir)?;
+        // Checking out into another folder writes the files there through the LFS filter (run
+        // from that folder, so the paths are relative to it). It also changes the index for these
+        // paths, which the reset puts back.
+        let git_dir = self.dir.join(".git").to_string_lossy().into_owned();
+        let work = dir.to_string_lossy().into_owned();
+        let mut args = vec!["--git-dir", git_dir.as_str(), "--work-tree", work.as_str(), "checkout", rev, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let r = git(&args, &dir, &self.ctx(), &RunOptions { allow_fail: true, ..Default::default() })?;
+        let mut reset = vec!["reset", "-q", "--"];
+        reset.extend(paths.iter().map(String::as_str));
+        self.g_soft(&reset)?;
+        Ok((r.exit_code == 0).then(|| work))
+    }
+
+    /// On Windows, files open in e.g. SolidWorks cannot be replaced. Detected by trying to rename
+    /// the file back and forth.
+    fn files_in_use(&self, paths: &[String]) -> Vec<String> {
+        if !cfg!(windows) {
+            return vec![];
+        }
+        let mut busy = Vec::new();
+        for p in paths {
+            let abs = self.dir.join(p);
+            if !abs.exists() {
+                continue;
+            }
+            let mut tmp = abs.clone().into_os_string();
+            tmp.push(".mvtest");
+            let tmp = PathBuf::from(tmp);
+            let r = std::fs::rename(&abs, &tmp).and_then(|_| std::fs::rename(&tmp, &abs));
+            if let Err(e) = r {
+                if tmp.exists() && !abs.exists() {
+                    let _ = std::fs::rename(&tmp, &abs);
+                }
+                // EBUSY and EPERM in Node: a sharing violation (32), a lock (33) or access denied (5).
+                if matches!(e.raw_os_error(), Some(5 | 32 | 33)) || e.kind() == std::io::ErrorKind::PermissionDenied {
+                    busy.push(p.clone());
+                }
+            }
+        }
+        busy
+    }
+
+    fn assert_writable(&self) -> Res<()> {
+        if self.is_view_only() {
+            return Err(Error::app("err.viewOnly"));
+        }
+        Ok(())
+    }
+
     // ----- View only -----
 
     /// A view-only vault downloads no files: it shows the list, structure and board, nothing else.
@@ -885,6 +1225,55 @@ impl Vault {
         }
         flag.unwrap_or(false)
     }
+}
+
+/// What "get latest" (and updating single files) did. As GetLatestResult in 1.x.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetLatestResult {
+    Done { updated: Vec<String>, backup_dir: Option<String> },
+    /// Local changes would be overwritten.
+    LocalChanges { conflicts: Vec<String> },
+    /// Files are open in another program (Windows).
+    FilesInUse { in_use: Vec<String> },
+}
+
+impl GetLatestResult {
+    pub fn to_json(&self) -> Value {
+        match self {
+            Self::Done { updated, backup_dir } => {
+                let mut v = json!({ "ok": true, "updated": updated });
+                if let Some(d) = backup_dir {
+                    v["backupDir"] = json!(d);
+                }
+                v
+            }
+            Self::LocalChanges { conflicts } => json!({ "ok": false, "reason": "local-changes", "conflicts": conflicts }),
+            Self::FilesInUse { in_use } => json!({ "ok": false, "reason": "files-in-use", "inUse": in_use }),
+        }
+    }
+}
+
+/// What repair() did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repaired {
+    pub repaired: bool,
+    pub backup_dir: Option<String>,
+}
+
+impl Repaired {
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({ "repaired": self.repaired });
+        if let Some(d) = &self.backup_dir {
+            v["backupDir"] = json!(d);
+        }
+        v
+    }
+}
+
+enum Replay {
+    Done,
+    InUse(Vec<String>),
+    Failed(String),
 }
 
 struct LogEntry {

@@ -12,6 +12,9 @@
 //   {"cmd":"vault-clone","dir":"...","user":"bertil","folders":["Drawings"],"viewOnly":false}
 //   {"cmd":"vault-more","root":"..."}   anna checks in a change and a new file
 //   {"cmd":"vault-status","dir":"...","user":"bertil"}   1.x's Vault.status() of a folder
+//   {"cmd":"vault-call","dir":"...","user":"bertil","method":"getLatest","args":[{}]}   any Vault method;
+//     answers {"ok":true,"value":...} or {"ok":true,"error":"<message key>"} for a VaultError
+//   {"cmd":"vault-edit","file":"Docs/notes.txt","size":120,"seed":5}   anna checks in a new version
 // Users: anna (1), bertil (2); organization: team. Stops when stdin closes.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -102,6 +105,27 @@ async function handle(line: string) {
     if (c.cmd === 'vault-more') return console.log(JSON.stringify({ ok: true, ...(await vaultMore()) }));
     if (c.cmd === 'vault-clone') {
       await Vault.clone(path.join(root, 'vault.git'), c.dir, vaultOpts(c.user), c.folders ?? undefined, c.viewOnly === true);
+      return console.log(JSON.stringify({ ok: true }));
+    }
+    if (c.cmd === 'vault-call') {
+      const v = await Vault.open(c.dir, vaultOpts(c.user));
+      try {
+        const value = await (v as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[c.method](...(c.args ?? []));
+        return console.log(JSON.stringify({ ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value)) }));
+      } catch (e) {
+        const key = (e as { key?: string }).key;
+        if (!key) throw e;
+        return console.log(JSON.stringify({ ok: true, error: key }));
+      }
+    }
+    if (c.cmd === 'vault-edit') {
+      const anna = await Vault.open(path.join(root, 'anna'), vaultOpts('anna'));
+      const abs = path.join(anna.dir, c.file);
+      if (/\.(sldprt|sldasm|slddrw|step|stp|pdf)$/i.test(c.file)) await anna.checkout([c.file]);
+      else await fsp.chmod(abs, 0o644).catch(() => undefined);
+      await fsp.writeFile(abs, bytes(c.size, c.seed));
+      const r = await anna.checkin([c.file], `Edit ${c.file}`);
+      if (r.status !== 'done') throw new Error(`check-in of ${c.file}: ${r.status}`);
       return console.log(JSON.stringify({ ok: true }));
     }
     if (c.cmd === 'vault-status') {

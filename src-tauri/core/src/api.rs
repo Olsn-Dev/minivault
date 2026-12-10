@@ -42,6 +42,10 @@ pub const PORTED: &[&str] = &[
     "closeVault",
     "forgetVault",
     "status",
+    "getLatest",
+    "newerOf",
+    "updateFiles",
+    "repairVault",
 ];
 
 /// What the core asks of the window side.
@@ -224,6 +228,10 @@ impl App {
                 unit
             }
             "status" => self.wrap(|| self.status(arg(0) != Value::Bool(false))),
+            "getLatest" => self.wrap(|| Ok(self.require_vault()?.get_latest(&strings(&arg(0)))?.to_json())),
+            "newerOf" => self.wrap(|| Ok(json!(self.require_vault()?.newer_of(&strings(&arg(0)))?))),
+            "updateFiles" => self.wrap(|| Ok(self.require_vault()?.update_files(&strings(&arg(0)))?.to_json())),
+            "repairVault" => self.wrap(|| Ok(self.require_vault()?.repair()?.to_json())),
             _ => json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": format!("{method} is not in v2 yet") } } }),
         }
     }
@@ -488,6 +496,13 @@ impl App {
         out.insert("checkedAt".into(), json!(crate::iso_now()));
         Ok(Value::Object(out))
     }
+}
+
+/// A list of strings from the UI (`paths.map(String)` in 1.x); anything else is an empty list.
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| a.iter().map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).collect())
+        .unwrap_or_default()
 }
 
 fn str_arg(v: &Value) -> String {
