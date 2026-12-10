@@ -54,6 +54,11 @@ pub const PORTED: &[&str] = &[
     "addFiles",
     "history",
     "release",
+    "createFolder",
+    "moveFiles",
+    "deleteFiles",
+    "folders",
+    "setFolders",
 ];
 
 /// What the core asks of the window side.
@@ -247,6 +252,25 @@ impl App {
             "undoCheckout" => self.wrap(|| self.require_vault()?.undo_checkout(&strings(&arg(0)), arg(1) == Value::Bool(true))),
             "forceUnlock" => self.wrap(|| self.force_unlock(&str_arg(&arg(0)))),
             "addFiles" => self.wrap(|| self.add_files(&arg(0), &arg(1))),
+            "createFolder" => self.wrap(|| Ok(self.require_vault()?.create_folder(&str_arg(&arg(0)))?.to_json())),
+            "moveFiles" => self.wrap(|| Ok(self.require_vault()?.move_files(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json())),
+            "deleteFiles" => self.wrap(|| {
+                let (r, backup) = self.require_vault()?.delete_files(&strings(&arg(0)), &str_arg(&arg(1)))?;
+                let mut v = r.to_json();
+                if let Some(b) = backup {
+                    v["backupDir"] = json!(b);
+                }
+                Ok(v)
+            }),
+            "folders" => self.wrap(|| {
+                let v = self.require_vault()?;
+                Ok(json!({ "all": v.all_folders()?, "selected": v.sparse_folders()? }))
+            }),
+            "setFolders" => self.wrap(|| {
+                let list = arg(0).as_array().map(|_| strings(&arg(0)));
+                self.require_vault()?.set_folders(list.as_deref())?;
+                Ok(Value::Null)
+            }),
             "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
             // Releasing does not yet share file summaries (phase 3) or write SolidWorks properties.
             "release" => self.wrap(|| {

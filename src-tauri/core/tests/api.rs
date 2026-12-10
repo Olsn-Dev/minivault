@@ -230,6 +230,14 @@ fn the_vault_methods_are_reached_through_the_api_with_the_ui_argument_shapes() {
     assert_eq!((h[0]["label"].clone(), h[0]["message"].clone(), h[0]["author"].clone()), (json!("–.1"), json!("First"), json!("Anna Andersson")));
     assert_eq!(value(a.call("release", &[json!(["Parts/plate.sldprt"]), json!("Out")])), json!({ "released": [{ "path": "Parts/plate.sldprt", "revision": "A" }] }));
     assert_eq!(error_key(&a.call("release", &[json!(["Parts/plate.sldprt"]), json!("Again")])), "err.alreadyReleased");
+    assert_eq!(value(a.call("createFolder", &[json!("Drawings")])), json!({ "status": "done" }));
+    assert_eq!(value(a.call("moveFiles", &[json!(["readme.txt"]), json!("Drawings")])), json!({ "status": "done" }));
+    let d = value(a.call("deleteFiles", &[json!(["Drawings/readme.txt"]), json!("Gone")]));
+    assert_eq!((d["status"].clone(), d["backupDir"].is_string()), (json!("done"), true));
+    assert_eq!(value(a.call("folders", &[])), json!({ "all": ["Drawings", "Parts"], "selected": null }));
+    assert_eq!(value(a.call("setFolders", &[json!(["Parts"])])), Value::Null);
+    assert_eq!(value(a.call("folders", &[]))["selected"], json!(["Parts"]));
+    assert_eq!(value(a.call("setFolders", &[Value::Null])), Value::Null);
 
     // Check out, change, undo (needs `true` to throw the change away).
     let co = value(a.call("checkout", &[json!(["Parts/plate.sldprt"]), Value::Null]));

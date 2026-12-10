@@ -841,6 +841,250 @@ impl Vault {
         Ok(self.log(p)?.into_iter().find(|e| e.commit == commit).map(|e| e.path).unwrap_or_else(|| p.to_string()))
     }
 
+    // ----- Folders, moving and deleting -----
+
+    /// Creates a folder on the server. A hidden .keep file makes Git keep it while it is empty.
+    pub fn create_folder(&self, folder: &str) -> Res<CheckinResult> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let rel = clean_folder(folder).filter(|f| !f.is_empty()).ok_or_else(|| Error::app("err.badFolderName"))?;
+            if self.read_journal().is_some() {
+                return Err(Error::app("err.pendingUploadExists"));
+            }
+            if self.dir.join(&rel).exists() || self.all_folders()?.contains(&rel) {
+                return Err(app_err("err.folderExists", json!({ "path": rel })));
+            }
+            self.include_in_sparse(&rel)?;
+            let keep = format!("{rel}/{KEEP_FILE}");
+            std::fs::create_dir_all(self.dir.join(&rel))?;
+            std::fs::write(self.dir.join(&keep), "")?;
+            self.g(&["add", "--", &keep])?;
+            self.g(&["commit", "-m", &format!("Create folder {rel}"), "--", &keep])?;
+            self.push_and_unlock()
+        })
+    }
+
+    /// Moves files to another folder. Files that are checked in must be checked out by me
+    /// (lockable types) and have no changes that are not checked in. The move is uploaded at once
+    /// and the check-outs are released, like a check-in. Released revisions follow the file.
+    pub fn move_files(&self, paths: &[String], dest_folder: &str) -> Res<CheckinResult> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let dest = clean_folder(dest_folder).ok_or_else(|| Error::app("err.badFolderName"))?;
+            if self.read_journal().is_some() {
+                return Err(Error::app("err.pendingUploadExists"));
+            }
+            let (modified, untracked) = self.dirty_files()?;
+            let tracked: HashSet<String> = split_z(&self.g(&["ls-files", "-z"])?.stdout).into_iter().collect();
+            let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
+            let moves: Vec<(String, String)> = paths
+                .iter()
+                .map(|from| (from.clone(), if dest.is_empty() { base(from) } else { format!("{dest}/{}", base(from)) }))
+                .filter(|(f, t)| f != t)
+                .collect();
+            let committed: Vec<&(String, String)> = moves.iter().filter(|(f, _)| !untracked.contains(f)).collect();
+            let locks = if committed.iter().any(|(f, _)| is_lockable(f)) || moves.iter().any(|(_, t)| is_lockable(t)) { self.locks()? } else { vec![] };
+            let lock_by_path: HashMap<&str, &LockInfo> = locks.iter().map(|l| (l.path.as_str(), l)).collect();
+
+            for (from, to) in &moves {
+                if tracked.contains(to) || self.dir.join(to).exists() {
+                    return Err(app_err("err.fileExists", json!({ "path": to })));
+                }
+                if let Some(l) = lock_by_path.get(to.as_str()) {
+                    if l.owner != self.opts.me {
+                        return Err(app_err("err.lockedByOther", json!({ "path": to, "owner": l.owner })));
+                    }
+                }
+                if untracked.contains(from) {
+                    continue;
+                }
+                if !self.dir.join(from).exists() {
+                    return Err(app_err("err.notDownloaded", json!({ "path": from })));
+                }
+                if modified.contains(from) {
+                    return Err(app_err("err.uncommittedChanges", json!({ "path": from })));
+                }
+                self.require_my_lock(from, &lock_by_path)?;
+            }
+            let in_use = self.files_in_use(&moves.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>());
+            if !in_use.is_empty() {
+                return Err(app_err("err.filesInUse", json!({ "paths": in_use.join(", ") })));
+            }
+
+            if !dest.is_empty() {
+                self.include_in_sparse(&dest)?;
+                std::fs::create_dir_all(self.dir.join(&dest))?;
+            }
+            for (from, to) in moves.iter().filter(|(f, _)| untracked.contains(f)) {
+                std::fs::rename(self.dir.join(from), self.dir.join(to))?;
+            }
+            if committed.is_empty() {
+                return Ok(CheckinResult::Done { commit: None });
+            }
+
+            let unlock: Vec<String> = committed.iter().filter(|(f, _)| lock_by_path.get(f.as_str()).is_some_and(|l| l.owner == self.opts.me)).map(|(f, _)| f.clone()).collect();
+            let revs = self.revisions()?;
+            let mut tags: Vec<String> = Vec::new();
+            self.write_journal(&unlock, &[])?;
+            let run = |tags: &mut Vec<String>| -> Res<()> {
+                for (from, to) in &committed {
+                    self.g(&["mv", "--", from, to])?;
+                }
+                let what = if committed.len() == 1 { base(&committed[0].0) } else { format!("{} files", committed.len()) };
+                let msg = format!("Move {what} to {}", if dest.is_empty() { "the top folder" } else { dest.as_str() });
+                let mut args = vec!["commit", "-m", msg.as_str(), "--"];
+                for (from, to) in &committed {
+                    args.push(from);
+                    args.push(to);
+                }
+                self.g(&args)?;
+                // Released revisions follow the file: the same letters, on the same versions, under the new path.
+                for (from, to) in &committed {
+                    for (letter, commit) in revs.get(from).cloned().unwrap_or_default() {
+                        let tag = revision_tag(to, &letter);
+                        if self.g_soft(&["rev-parse", "--verify", "--quiet", &format!("refs/tags/{tag}")])?.exit_code == 0 {
+                            continue;
+                        }
+                        let (_, _, comment) = self.revision_info(&revision_tag(from, &letter))?;
+                        let body = format!("Revision {letter}: {to}\n\n{comment}\n\n(Moved from {from}.)");
+                        self.g(&["tag", "-a", &tag, "-m", body.trim(), &commit])?;
+                        tags.push(tag);
+                    }
+                }
+                if !tags.is_empty() {
+                    self.write_journal(&unlock, tags)?;
+                }
+                Ok(())
+            };
+            if let Err(e) = run(&mut tags) {
+                for t in &tags {
+                    let _ = self.g_soft(&["tag", "-d", t]);
+                }
+                self.write_journal(&[], &[])?;
+                return Err(e);
+            }
+            Ok(match self.push_and_unlock()? {
+                CheckinResult::Done { .. } => CheckinResult::Done { commit: Some(self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string()) },
+                pending => pending,
+            })
+        })
+    }
+
+    /// Deletes files from the vault (they stay in the history). Checked-in files of lockable
+    /// types must be checked out by me. A backup copy of every deleted file is kept.
+    pub fn delete_files(&self, paths: &[String], message: &str) -> Res<(CheckinResult, Option<String>)> {
+        self.serial(|| {
+            self.assert_writable()?;
+            if message.trim().is_empty() {
+                return Err(Error::app("err.commentRequired"));
+            }
+            if self.read_journal().is_some() {
+                return Err(Error::app("err.pendingUploadExists"));
+            }
+            let (_, untracked) = self.dirty_files()?;
+            let committed: Vec<String> = paths.iter().filter(|p| !untracked.contains(*p)).cloned().collect();
+            let locks = if committed.iter().any(|p| is_lockable(p)) { self.locks()? } else { vec![] };
+            let lock_by_path: HashMap<&str, &LockInfo> = locks.iter().map(|l| (l.path.as_str(), l)).collect();
+            for p in paths {
+                if !self.dir.join(p).exists() {
+                    return Err(app_err("err.notDownloaded", json!({ "path": p })));
+                }
+                if !untracked.contains(p) {
+                    self.require_my_lock(p, &lock_by_path)?;
+                }
+            }
+            let in_use = self.files_in_use(paths);
+            if !in_use.is_empty() {
+                return Err(app_err("err.filesInUse", json!({ "paths": in_use.join(", ") })));
+            }
+
+            let backup_dir = if paths.iter().any(|p| p.rsplit('/').next() != Some(KEEP_FILE)) { Some(self.backup(paths)?) } else { None };
+            for p in paths.iter().filter(|p| untracked.contains(*p)) {
+                let abs = self.dir.join(p);
+                let _ = if abs.is_dir() { std::fs::remove_dir_all(&abs) } else { std::fs::remove_file(&abs) };
+            }
+            if committed.is_empty() {
+                return Ok((CheckinResult::Done { commit: None }, backup_dir));
+            }
+
+            let unlock: Vec<String> = committed.iter().filter(|p| lock_by_path.get(p.as_str()).is_some_and(|l| l.owner == self.opts.me)).cloned().collect();
+            self.write_journal(&unlock, &[])?;
+            let run = || -> Res<()> {
+                for p in &committed {
+                    let abs = self.dir.join(p);
+                    if let Ok(m) = std::fs::metadata(&abs) {
+                        let _ = set_writable(&abs, m.permissions(), true);
+                    }
+                }
+                let mut rm = vec!["rm", "-q", "--"];
+                rm.extend(committed.iter().map(String::as_str));
+                self.g(&rm)?;
+                let mut ci = vec!["commit", "-m", message.trim(), "--"];
+                ci.extend(committed.iter().map(String::as_str));
+                self.g(&ci)?;
+                Ok(())
+            };
+            if let Err(e) = run() {
+                self.write_journal(&[], &[])?;
+                return Err(e);
+            }
+            Ok((self.push_and_unlock()?, backup_dir))
+        })
+    }
+
+    fn require_my_lock(&self, p: &str, lock_by_path: &HashMap<&str, &LockInfo>) -> Res<()> {
+        if !is_lockable(p) {
+            return Ok(());
+        }
+        match lock_by_path.get(p) {
+            None => Err(app_err("err.notCheckedOutByYou", json!({ "path": p }))),
+            Some(l) if l.owner != self.opts.me => Err(app_err("err.lockedByOther", json!({ "path": p, "owner": l.owner }))),
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// With selective download on, a new or target folder must be part of it or Git hides it.
+    fn include_in_sparse(&self, folder: &str) -> Res<()> {
+        let top = folder.split('/').next().unwrap_or(folder);
+        if let Some(current) = self.sparse_folders()? {
+            if !current.iter().any(|f| f == top || f == folder || folder.starts_with(&format!("{f}/"))) {
+                self.g(&["sparse-checkout", "add", "--", folder])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Chooses the folders to download (`None` or empty = everything). Refuses to remove folders
+    /// that hold local changes.
+    pub fn set_folders(&self, folders: Option<&[String]>) -> Res<()> {
+        self.serial(|| {
+            self.assert_writable()?;
+            match folders {
+                None | Some([]) => {
+                    self.g(&["sparse-checkout", "disable"])?;
+                }
+                Some(list) => {
+                    let (modified, untracked) = self.dirty_files()?;
+                    let keep: Vec<String> = list.iter().map(|f| format!("{}/", f.trim_end_matches('/'))).collect();
+                    let mut lost: Vec<String> = modified.into_iter().chain(untracked).filter(|p| p.contains('/') && !keep.iter().any(|k| p.starts_with(k))).collect();
+                    if !lost.is_empty() {
+                        lost.sort();
+                        return Err(app_err("err.foldersHaveChanges", json!({ "paths": lost.join(", ") })));
+                    }
+                    let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
+                    args.extend(list.iter().map(String::as_str));
+                    self.g(&args)?;
+                }
+            }
+            self.enforce_read_only(None)
+        })
+    }
+
+    /// All folders in the vault (for choosing what to download).
+    pub fn all_folders(&self) -> Res<Vec<String>> {
+        Ok(split_z(&self.g(&["ls-tree", "-r", "-d", "--name-only", "-z", self.upstream_or_head()])?.stdout))
+    }
+
     // ----- History and older versions -----
 
     /// Every version of a file, newest first, with its released revisions and label.

@@ -38,7 +38,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 |---|---|---|
 | 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done |
 | 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
-| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest, Repair, check out, check in, revisions and history done |
+| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest, Repair, check out, check in, revisions, history, folders, moving and deleting done |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
@@ -82,6 +82,8 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
   - `saveVersion` and `exportRevisions` need save and folder dialogs (phase 5) before the UI can call them; the CSV manifest comes with them.
   - `versionInfo` needs the SolidWorks reader (phase 4).
 - **Checked against 1.x:** `core/tests/revisions.rs` compares history (labels, revisions, a moved file), the refusals of releasing, the review requirement, exported revisions and saved versions (the same bytes).
+- **Folders, moving and deleting ported:** `createFolder`, `moveFiles` (revisions follow the file), `deleteFiles` (with a backup), `folders`, `setFolders`.
+- **Checked against 1.x:** `core/tests/folders.rs` compares the refusals and checks that 1.x sees what v2 did, including the carried-over revision tags.
 - **Left for the SolidWorks bridge:**
   - writing version and revision into SolidWorks files at check-in;
   - making checked-out files writable in an open SolidWorks.
