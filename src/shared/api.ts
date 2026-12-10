@@ -212,6 +212,8 @@ export interface MiniVaultApi {
   checkout(paths: string[], overwrite?: string[]): Promise<Result<CheckoutView>>;
   checkin(paths: string[], message: string): Promise<Result<CheckinView>>;
   resumeUpload(): Promise<Result<CheckinView>>;
+  /** Finishes what an interrupted get latest or upload left behind (see Vault.repair). */
+  repairVault(): Promise<Result<{ repaired: boolean; backupDir?: string }>>;
   /** Runs what a check-out needs, step by step, and says which step fails. Changes nothing. */
   testConnection(): Promise<Result<ConnectionStep[]>>;
   /** Undoes the check-out of every file I have checked out but not changed. */
@@ -334,7 +336,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
-  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
+  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',

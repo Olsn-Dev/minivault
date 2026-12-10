@@ -4,6 +4,17 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.7] - 2026-12-10
+
+### Fixed
+- **Get latest and uploads no longer get stuck half-way when files are open in SolidWorks** (#8). To put your check-ins on top of the server version, MiniVault sets your changed files aside and puts them back. Windows does not allow replacing a file that SolidWorks has open, so Git stopped half-way, and every later Get latest failed with "It seems that there is already a rebase-merge directory". MiniVault now checks first whether any of those files is open and asks you to close it, and checks afterwards that an undone attempt really was undone.
+- **Repair for a vault that got stuck.** If it happens anyway (or happened with an earlier version), a message at the top of the vault offers **Repair**. It finishes what was left without losing check-ins made since, and changes Git had set aside are also saved as a backup copy. MiniVault also repairs by itself before Get latest and check-in when nothing is open.
+- **STEP files placed in an assembly are no longer reported as missing.** SolidWorks 3D Interconnect refers to a placed STEP file as "<name>.step.SLDPRT" in a temporary folder; MiniVault now matches it to the STEP file in the vault and shows it in the structure. The same applies to other formats SolidWorks can place as they are (X_T, IGES, SAT and more).
+- **Dialogs scroll when they do not fit** (#9). A long list of files in Check in was squeezed and cut off, so some files could not be seen; now the dialog scrolls and its buttons stay in view.
+
+### Changed
+- **New files that are not checked in are easier to notice.** Their status is "Only on this computer" instead of "Available", and a message at the top says how many there are, that the team cannot see them and that they are not backed up until they are checked in, with buttons to show them and to check them in.
+
 ## [1.2.6] - 2026-12-10
 
 ### Fixed

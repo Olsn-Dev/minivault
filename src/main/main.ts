@@ -625,6 +625,7 @@ const api: MiniVaultApi = {
       shareSummariesSoon();
       return r;
     }),
+  repairVault: () => wrap(() => requireVault().repair()),
   undoCheckout: (paths, discard) => wrap(() => requireVault().undoCheckout(paths, { discardChanges: discard })),
   releaseUnchanged: () => wrap(() => releaseUnchanged()),
   testConnection: () => wrap(() => testConnection()),

@@ -75,6 +75,8 @@ export interface VaultStatus {
   folders: string[] | null;
   /** This computer only views the vault and downloads no files (see setViewOnly). */
   viewOnly: boolean;
+  /** Combining own check-ins with the server version was interrupted and left unfinished (see repair). */
+  interrupted: boolean;
 }
 
 export interface Journal {
@@ -760,7 +762,7 @@ export class Vault {
       f.size = await fsp.stat(path.join(this.dir, f.path)).then((st) => st.size, () => undefined);
     }));
     files.sort((a, b) => a.path.localeCompare(b.path));
-    return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders(), viewOnly: await this.isViewOnly() };
+    return { files, ahead, behind, pending: await this.readJournal(), folders: await this.sparseFolders(), viewOnly: await this.isViewOnly(), interrupted: this.rebaseLeftOver() !== null };
   }
 
   /** Content id (blob) of each path in the index. */
@@ -899,10 +901,11 @@ export class Vault {
 
   private async getLatestInner(opts: { overwrite?: string[] } = {}): Promise<GetLatestResult> {
     await this.fetch();
+    const repaired = await this.repairInner();
     const { ahead, behind } = await this.aheadBehind();
     if (behind === 0) {
       await this.enforceReadOnly();
-      return { ok: true, updated: [] };
+      return { ok: true, updated: [], backupDir: repaired.backupDir };
     }
     const changed = await this.changedUpstream();
     const { modified, untracked } = await this.dirtyFiles();
@@ -911,10 +914,11 @@ export class Vault {
     const blocking = conflicts.filter((p) => !allowed.has(p));
     if (blocking.length > 0) return { ok: false, reason: 'local-changes', conflicts: blocking };
 
-    const inUse = await this.filesInUse(changed);
+    // Replaying own check-ins also sets aside and puts back every changed file (rebase.autoStash).
+    const inUse = await this.filesInUse(ahead > 0 ? await this.filesForRebase() : changed);
     if (inUse.length > 0) return { ok: false, reason: 'files-in-use', inUse };
 
-    let backupDir: string | undefined;
+    let backupDir = repaired.backupDir;
     if (conflicts.length > 0) {
       backupDir = await this.backup(conflicts);
       for (const p of conflicts) {
@@ -925,12 +929,9 @@ export class Vault {
 
     if (ahead > 0) {
       // Own check-ins waiting for upload: replay them on top of the server version.
-      await this.dropFetchedAhead();
-      const r = await this.g(['rebase', UPSTREAM], true);
-      if (r.exitCode !== 0) {
-        await this.g(['rebase', '--abort'], true);
-        throw new VaultError('err.cannotCombine', { details: r.stderr.trim() });
-      }
+      const r = await this.replayOnServer();
+      if ('inUse' in r) return { ok: false, reason: 'files-in-use', inUse: r.inUse };
+      if (!r.ok) throw new VaultError('err.cannotCombine', { details: r.details });
     } else {
       const r = await this.g(['merge', '--ff-only', UPSTREAM], true);
       if (r.exitCode !== 0) {
@@ -1037,6 +1038,108 @@ export class Vault {
     return dir;
   }
 
+  // ----- Combining own check-ins with the server version -----
+
+  /** The folder of an unfinished rebase (left by an interrupted "get latest" or upload), if any. */
+  private rebaseLeftOver(): string | null {
+    for (const name of ['rebase-merge', 'rebase-apply']) {
+      const dir = path.join(this.dir, '.git', name);
+      if (fs.existsSync(dir)) return dir;
+    }
+    return null;
+  }
+
+  /**
+   * The files a rebase onto the server version writes: those changed here (rebase.autoStash sets
+   * them aside and puts them back), those changed on the server, and those in own check-ins.
+   */
+  private async filesForRebase(): Promise<string[]> {
+    const { modified } = await this.dirtyFiles();
+    return [...new Set([...modified, ...(await this.changedUpstream()), ...(await this.changedLocallyCommitted())])];
+  }
+
+  /**
+   * Replays own check-ins on top of the server version. Starts only when none of the files it
+   * writes is open in another program (Windows cannot replace those, and Git would stop half-way).
+   * A rebase that fails is undone; if even that fails, the vault needs repair().
+   */
+  private async replayOnServer(): Promise<{ ok: true } | { ok: false; inUse: string[] } | { ok: false; details: string }> {
+    await this.repairInner();
+    const inUse = await this.filesInUse(await this.filesForRebase());
+    if (inUse.length) return { ok: false, inUse };
+    await this.dropFetchedAhead();
+    const r = await this.g(['rebase', UPSTREAM], true);
+    if (r.exitCode === 0) return { ok: true };
+    const abort = await this.g(['rebase', '--abort'], true);
+    if (this.rebaseLeftOver() || !(await this.onBranch())) {
+      throw new VaultError('err.repairNeeded', { details: (abort.stderr || r.stderr).trim() });
+    }
+    return { ok: false, details: r.stderr.trim() };
+  }
+
+  private async onBranch(): Promise<boolean> {
+    return (await this.g(['symbolic-ref', '-q', 'HEAD'], true)).exitCode === 0;
+  }
+
+  /**
+   * Puts the vault back in order after an interrupted "get latest" or upload: removes the
+   * unfinished rebase while keeping own check-ins and changes. Changes Git had set aside
+   * (its autostash) stay in Git's stash and are also saved as a backup copy.
+   */
+  repair(): Promise<{ repaired: boolean; backupDir?: string }> {
+    return this.serial(() => this.repairInner());
+  }
+
+  private async repairInner(): Promise<{ repaired: boolean; backupDir?: string }> {
+    const leftOver = this.rebaseLeftOver();
+    if (!leftOver) return { repaired: false };
+    const onBranch = await this.onBranch();
+    // The files the repair may write: changed here, and (when HEAD is detached) those that differ
+    // from the version the rebase started from.
+    const touched = new Set((await this.dirtyFiles()).modified);
+    const origHead = await fsp.readFile(path.join(leftOver, 'orig-head'), 'utf8').then((x) => x.trim(), () => '');
+    if (!onBranch && origHead) {
+      for (const p of splitZ((await this.g(['diff', '--name-only', '-z', 'HEAD', origHead], true)).stdout)) touched.add(p);
+    }
+    const inUse = await this.filesInUse([...touched]);
+    if (inUse.length) throw new VaultError('err.filesInUse', { paths: inUse.join(', ') });
+
+    const stashBefore = (await this.g(['rev-parse', '-q', '--verify', 'refs/stash'], true)).stdout.trim();
+    // On the branch, the rebase never got going (or check-ins were made on top since): abort
+    // would reset the branch to where the rebase started and drop those. Quit leaves it as it is.
+    const r = await this.g(['rebase', onBranch ? '--quit' : '--abort'], true);
+    if (this.rebaseLeftOver() || !(await this.onBranch())) {
+      throw new VaultError('err.repairFailed', { details: (r.stderr || r.stdout).trim() });
+    }
+
+    // Files Git could not put back (a conflict while applying its autostash): this vault's version
+    // stays, the set-aside version is in the backup below.
+    const unmerged = splitZ((await this.g(['diff', '--name-only', '-z', '--diff-filter=U'], true)).stdout);
+    if (unmerged.length) await this.g(['checkout', 'HEAD', '--', ...unmerged], true);
+
+    let backupDir: string | undefined;
+    const stash = (await this.g(['rev-parse', '-q', '--verify', 'refs/stash'], true)).stdout.trim();
+    if (stash && stash !== stashBefore) {
+      const files = splitZ((await this.g(['stash', 'show', '--name-only', '-z', stash], true)).stdout);
+      if (files.length) backupDir = await this.backupFrom(stash, files);
+    }
+    await this.enforceReadOnly();
+    return { repaired: true, backupDir };
+  }
+
+  /** Copies these files as they are in `rev` (with their real content, not LFS pointers) into a new backup folder. */
+  private async backupFrom(rev: string, paths: string[]): Promise<string | undefined> {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dir = path.join(this.dir, '.git', 'minivault', 'backup', stamp);
+    await fsp.mkdir(dir, { recursive: true });
+    // Checking out into another folder writes the files there through the LFS filter (run from
+    // that folder, so the paths are relative to it). It also changes the index for these paths,
+    // which the reset puts back.
+    const r = await git(['--git-dir', path.join(this.dir, '.git'), '--work-tree', dir, 'checkout', rev, '--', ...paths], dir, this.opts, { allowFail: true });
+    await this.g(['reset', '-q', '--', ...paths], true);
+    return r.exitCode === 0 ? dir : undefined;
+  }
+
   /**
    * On Windows, files open in e.g. SolidWorks cannot be replaced.
    * Detected by trying to rename the file back and forth.
@@ -1131,6 +1234,7 @@ export class Vault {
       if (await this.readJournal()) {
         throw new VaultError('err.pendingUploadExists');
       }
+      await this.repairInner();
       const locks = await this.locks();
       const lockByPath = new Map(locks.map((l) => [l.path, l]));
       const { modified, untracked } = await this.dirtyFiles();
@@ -1213,6 +1317,11 @@ export class Vault {
 
   private async pushAndUnlock(): Promise<CheckinResult> {
     const journal = await this.readJournal();
+    try {
+      await this.repairInner();
+    } catch (e) {
+      return { status: 'pending', uploaded: false, error: toVaultError(e) };
+    }
 
     // 1. Upload (LFS files first via pre-push, then commits). Retry if the server moved ahead.
     let uploaded = false;
@@ -1237,12 +1346,14 @@ export class Vault {
         } catch (e) {
           return { status: 'pending', uploaded: false, error: toVaultError(e) };
         }
-        await this.dropFetchedAhead();
-        const rb = await this.g(['rebase', UPSTREAM], true);
-        if (rb.exitCode !== 0) {
-          await this.g(['rebase', '--abort'], true);
-          return { status: 'pending', uploaded: false, error: new VaultError('err.conflictWithServer', { details: rb.stderr.trim() }) };
+        let rb: Awaited<ReturnType<Vault['replayOnServer']>>;
+        try {
+          rb = await this.replayOnServer();
+        } catch (e) {
+          return { status: 'pending', uploaded: false, error: toVaultError(e) };
         }
+        if ('inUse' in rb) return { status: 'pending', uploaded: false, error: new VaultError('err.filesInUse', { paths: rb.inUse.join(', ') }) };
+        if (!rb.ok) return { status: 'pending', uploaded: false, error: new VaultError('err.conflictWithServer', { details: rb.details }) };
         continue;
       }
       return { status: 'pending', uploaded: false, error: driveError(err) ?? new VaultError('err.uploadFailed', { details: err.trim() }) };
