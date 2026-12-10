@@ -44,7 +44,7 @@ const UPSTREAM: &str = "origin/main";
 
 type Res<T> = Result<T, Error>;
 
-fn app_err(key: &str, params: Value) -> Error {
+pub(crate) fn app_err(key: &str, params: Value) -> Error {
     Error::App { key: key.into(), params: params.as_object().cloned().unwrap_or_default() }
 }
 

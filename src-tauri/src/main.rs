@@ -9,6 +9,7 @@
 
 use minivault_core::api::{App, Host, PORTED};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +21,19 @@ const METHODS: &str = include_str!("api-methods.json");
 /// What the core needs from the operating system.
 struct TauriHost {
     handle: Mutex<Option<tauri::AppHandle>>,
+}
+
+impl TauriHost {
+    /// A file dialog attached to the main window.
+    fn dialog(&self) -> Option<tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>> {
+        use tauri_plugin_dialog::DialogExt;
+        let handle = self.handle.lock().unwrap().clone()?;
+        let d = handle.dialog().file();
+        Some(match handle.get_webview_window("main") {
+            Some(w) => d.set_parent(&w),
+            None => d,
+        })
+    }
 }
 
 fn quiet(cmd: &mut Command) -> &mut Command {
@@ -73,6 +87,64 @@ impl Host for TauriHost {
             "dark" => Some(tauri::Theme::Dark),
             _ => None,
         });
+    }
+
+    // Dialogs: called from the IPC worker thread (never the main thread, that would deadlock);
+    // the plugin shows them on the main thread, attached to the window.
+    fn choose_folder(&self, default: Option<&Path>) -> Option<PathBuf> {
+        let mut d = self.dialog()?;
+        if let Some(dir) = default {
+            d = d.set_directory(dir);
+        }
+        d.set_can_create_directories(true).blocking_pick_folder()?.into_path().ok()
+    }
+
+    fn choose_files(&self) -> Vec<PathBuf> {
+        let Some(d) = self.dialog() else { return vec![] };
+        d.blocking_pick_files().unwrap_or_default().into_iter().filter_map(|f| f.into_path().ok()).collect()
+    }
+
+    fn save_file(&self, default: &Path, csv: bool) -> Option<PathBuf> {
+        let mut d = self.dialog()?;
+        if let Some(dir) = default.parent() {
+            d = d.set_directory(dir);
+        }
+        if let Some(name) = default.file_name() {
+            d = d.set_file_name(name.to_string_lossy());
+        }
+        if csv {
+            d = d.add_filter("CSV", &["csv"]);
+        }
+        d.blocking_save_file()?.into_path().ok()
+    }
+
+    fn open_path(&self, p: &Path) -> Result<(), String> {
+        if !p.exists() {
+            return Err(format!("{} does not exist", p.display()));
+        }
+        #[cfg(target_os = "macos")]
+        let r = quiet(Command::new("open").arg(p)).status();
+        #[cfg(windows)]
+        let r = quiet(Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(p)).status();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let r = Command::new("xdg-open").arg(p).status();
+        match r {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(format!("could not open the file ({s})")),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn show_in_folder(&self, p: &Path) {
+        #[cfg(target_os = "macos")]
+        let r = quiet(Command::new("open").arg("-R").arg(p)).spawn();
+        #[cfg(windows)]
+        let r = quiet(Command::new("explorer").arg(format!("/select,{}", p.display()))).spawn();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let r = Command::new("xdg-open").arg(p.parent().unwrap_or(p)).spawn();
+        if let Err(e) = r {
+            eprintln!("could not show {}: {e}", p.display());
+        }
     }
 
     fn quit(&self) {
@@ -141,6 +213,21 @@ fn main() {
         fn quit(&self) {
             self.0.quit()
         }
+        fn choose_folder(&self, d: Option<&Path>) -> Option<PathBuf> {
+            self.0.choose_folder(d)
+        }
+        fn choose_files(&self) -> Vec<PathBuf> {
+            self.0.choose_files()
+        }
+        fn save_file(&self, d: &Path, csv: bool) -> Option<PathBuf> {
+            self.0.save_file(d, csv)
+        }
+        fn open_path(&self, p: &Path) -> Result<(), String> {
+            self.0.open_path(p)
+        }
+        fn show_in_folder(&self, p: &Path) {
+            self.0.show_in_folder(p)
+        }
     }
     let core = Arc::new(App::new(
         minivault_core::api::endpoints_from_env(),
@@ -181,6 +268,7 @@ fn main() {
     let on_exit = core.clone();
     let ported = serde_json::to_string(PORTED).unwrap_or_else(|_| "[]".into());
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(core.clone())
         .invoke_handler(tauri::generate_handler![mv, v2_log])
         .setup(move |app| {

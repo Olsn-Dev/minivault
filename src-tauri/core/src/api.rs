@@ -15,7 +15,7 @@ use crate::google_store;
 use crate::vault::{StorageFor, Vault, VaultOptions};
 use std::collections::HashMap;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -117,6 +117,15 @@ pub const PORTED: &[&str] = &[
     "driveProgress",
     "shareDriveFolder",
     "openDriveFolder",
+    "chooseFolder",
+    "chooseFiles",
+    "saveVersion",
+    "exportRevisions",
+    "exportList",
+    "exportBom",
+    "openFile",
+    "showInFolder",
+    "openBackup",
     "checkUpdate",
     "installUpdate",
     "updateProgress",
@@ -131,6 +140,49 @@ pub trait Host: Send + Sync {
     fn set_theme(&self, theme: &str);
     /// Quits the app (after installing an update).
     fn quit(&self) {}
+    /// A folder picked by the user (may be created in the dialog); None when cancelled.
+    fn choose_folder(&self, _default: Option<&Path>) -> Option<PathBuf> {
+        None
+    }
+    /// Files picked by the user; empty when cancelled.
+    fn choose_files(&self) -> Vec<PathBuf> {
+        vec![]
+    }
+    /// Where to save a file; `csv` = offer CSV files only. None when cancelled.
+    fn save_file(&self, _default: &Path, _csv: bool) -> Option<PathBuf> {
+        None
+    }
+    /// Opens a file or folder with its program (shell.openPath); the error text if it failed.
+    fn open_path(&self, _p: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    /// Shows a file selected in Finder or Explorer.
+    fn show_in_folder(&self, _p: &Path) {}
+    /// The system's regional format, e.g. "sv-SE" (app.getSystemLocale()).
+    fn system_locale(&self) -> String {
+        crate::i18n::system_locale().unwrap_or_else(|| "en-US".into())
+    }
+}
+
+/// `p` is inside `dir` (path.resolve(p).startsWith(path.resolve(dir) + sep) in 1.x); with
+/// `or_same`, `dir` itself counts too.
+fn inside(p: &Path, dir: &Path, or_same: bool) -> bool {
+    let abs = |x: &Path| {
+        let x = if x.is_absolute() { x.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(x) };
+        let mut out = PathBuf::new();
+        for c in x.components() {
+            match c {
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                std::path::Component::CurDir => {}
+                other => out.push(other),
+            }
+        }
+        out
+    };
+    let (p, d) = (abs(p), abs(dir));
+    (or_same && p == d) || (p != d && p.starts_with(&d))
 }
 
 /// SolidWorks' answers that are errors are logged, so they can be found later (in "Copy
@@ -461,6 +513,35 @@ impl App {
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
+            // ----- Files and dialogs -----
+            "chooseFolder" => self.host.choose_folder(None).map_or(Value::Null, |p| json!(p.to_string_lossy())),
+            "chooseFiles" => self.wrap(|| Ok(json!(self.host.choose_files().iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()))),
+            "saveVersion" => self.wrap(|| self.save_version(&to_str(&arg(0)), &to_str(&arg(1)), &to_str(&arg(2)))),
+            "exportRevisions" => self.wrap(|| self.export_revisions(&strings(&arg(0)), arg(1) == Value::Bool(true))),
+            "exportList" => self.wrap(|| self.export_list()),
+            "exportBom" => self.wrap(|| self.export_bom(&to_str(&arg(0)), arg(1) == Value::Bool(true))),
+            "openFile" => self.wrap(|| {
+                let v = self.require_vault()?;
+                let p = to_str(&arg(0));
+                self.presence.lock().unwrap().last_opened = Some(p.clone());
+                self.host.open_path(&v.dir.join(&p)).map_err(|e| crate::vault::app_err("err.openFailed", json!({ "details": e })))?;
+                Ok(Value::Null)
+            }),
+            "showInFolder" => {
+                if let Ok(v) = self.require_vault() {
+                    self.host.show_in_folder(&v.dir.join(to_str(&arg(0))));
+                }
+                unit
+            }
+            "openBackup" => {
+                if let Ok(v) = self.require_vault() {
+                    let dir = PathBuf::from(to_str(&arg(0)));
+                    if inside(&dir, &v.dir, true) {
+                        let _ = self.host.open_path(&dir);
+                    }
+                }
+                unit
+            }
             // ----- Updates -----
             "checkUpdate" => self.wrap(|| {
                 let token = self.keeper.tokens().map(|t| t.token);
@@ -1071,6 +1152,120 @@ impl App {
             Err(e) if e.code == crate::github::GitHubErrorCode::NotFound => Err(Error::App { key: "err.userNotFound".into(), params: json!({ "login": name }).as_object().cloned().unwrap_or_default() }),
             Err(e) => Err(e.into()),
         }
+    }
+
+    // ----- Exports -----
+
+    fn documents(&self) -> PathBuf {
+        dirs::document_dir().or_else(dirs::home_dir).unwrap_or_default()
+    }
+
+    fn csv_sep(&self) -> char {
+        crate::export::csv_separator(&self.host.system_locale())
+    }
+
+    fn save_version(&self, p: &str, commit: &str, label: &str) -> Res<Value> {
+        let v = self.require_vault()?;
+        let name = Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let (base, ext) = match name.rfind('.').filter(|&i| i > 0) {
+            Some(i) => (&name[..i], &name[i..]),
+            None => (name.as_str(), ""),
+        };
+        let Some(target) = self.host.save_file(&self.documents().join(format!("{base}_{label}{ext}")), false) else { return Ok(Value::Null) };
+        // Never save the copy inside the vault folder: it would show up as a new file.
+        if inside(&target, &v.dir, false) {
+            return Err(Error::app("err.copyInsideVault"));
+        }
+        v.save_version(p, commit, &target)?;
+        self.host.show_in_folder(&target);
+        Ok(json!(target.to_string_lossy()))
+    }
+
+    fn export_revisions(&self, paths: &[String], convert: bool) -> Res<Value> {
+        let v = self.require_vault()?;
+        let Some(parent) = self.host.choose_folder(Some(&self.documents())) else { return Ok(Value::Null) };
+        let vault_name = v.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = parent.join(format!("{vault_name} export {}", &crate::iso_now()[..10]));
+        let mut dir = stem.clone();
+        let mut n = 2;
+        while dir.exists() {
+            dir = PathBuf::from(format!("{} ({n})", stem.to_string_lossy()));
+            n += 1;
+        }
+        // Never inside the vault folder: the copies would show up as new files.
+        if inside(&dir, &v.dir, false) {
+            return Err(Error::app("err.copyInsideVault"));
+        }
+        let rows = v.export_revisions(paths, &dir)?;
+        let csv = crate::export::to_csv(
+            &["File", "Revision", "Released", "Released by", "Comment", "Commit"],
+            &rows.iter().map(|r| vec![r.path.clone(), r.revision.clone(), r.released_at.clone(), r.released_by.clone(), r.comment.clone(), r.commit.clone()]).collect::<Vec<_>>(),
+            self.csv_sep(),
+        );
+        std::fs::write(dir.join("manifest.csv"), csv)?;
+        let mut converted = 0;
+        let mut failed: Vec<Value> = vec![];
+        if convert && cfg!(windows) {
+            let jobs: Vec<(String, PathBuf, PathBuf)> = rows
+                .iter()
+                .filter_map(|r| {
+                    let file = r.path.split('/').fold(dir.clone(), |d, part| d.join(part));
+                    crate::sw_bridge::export_target(&file).map(|t| (r.path.clone(), file, t))
+                })
+                .collect();
+            let res = remember_solidworks("export", crate::sw_bridge::export_files(&jobs.iter().map(|(_, f, t)| (f.clone(), t.clone())).collect::<Vec<_>>()));
+            for (r, (p, _, _)) in res.iter().zip(&jobs) {
+                match &r.error {
+                    Some(e) => failed.push(json!({ "path": p, "error": e })),
+                    None => converted += 1,
+                }
+            }
+        }
+        let _ = self.host.open_path(&dir);
+        Ok(json!({ "dir": dir.to_string_lossy(), "count": rows.len(), "converted": converted, "failed": failed }))
+    }
+
+    fn export_list(&self) -> Res<Value> {
+        let v = self.require_vault()?;
+        let vault_name = v.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(target) = self.host.save_file(&self.documents().join(format!("{vault_name} files {}.csv", &crate::iso_now()[..10])), true) else { return Ok(Value::Null) };
+        // status({ fetch: false }) in 1.x: locks from the server, no download.
+        let s = v.status(true, false)?;
+        let names = self.display_names.lock().unwrap().clone();
+        let rows: Vec<Vec<String>> = s
+            .files
+            .iter()
+            .filter(|f| f.path.rsplit('/').next() != Some(".keep"))
+            .map(|f| {
+                let rev = f.revision.clone().unwrap_or_default();
+                vec![
+                    f.path.clone(),
+                    rev.clone(),
+                    if f.tracked { crate::vault::version_label(f.revision.as_deref(), f.version) } else { String::new() },
+                    if rev.is_empty() { "In work".into() } else if f.changed_since_revision == Some(true) { format!("Changed since {rev}") } else { "Released".into() },
+                    f.lock.as_ref().map_or(String::new(), |l| names.get(&l.owner).cloned().unwrap_or(l.owner.clone())),
+                    f.lock.as_ref().map_or(String::new(), |l| l.locked_at.clone()),
+                ]
+            })
+            .collect();
+        std::fs::write(&target, crate::export::to_csv(&["File", "Revision", "Version", "Status", "Checked out by", "Checked out at"], &rows, self.csv_sep()))?;
+        Ok(json!(target.to_string_lossy()))
+    }
+
+    fn export_bom(&self, root: &str, summed: bool) -> Res<Value> {
+        let v = self.require_vault()?;
+        let file = root.rsplit('/').next().unwrap_or(root);
+        let name = match file.rfind('.') {
+            Some(i) => &file[..i],
+            None => file,
+        };
+        let Some(target) = self.host.save_file(&self.documents().join(format!("{name} BOM {}.csv", &crate::iso_now()[..10])), true) else { return Ok(Value::Null) };
+        let index = v.structure()?;
+        let s = v.status(false, false)?;
+        let revs: HashMap<String, String> = s.files.iter().filter_map(|f| f.revision.clone().map(|r| (f.path.clone(), r))).collect();
+        let csv = crate::export::bom_csv(&index, root, summed, &|p| revs.get(p).cloned().unwrap_or_default(), self.csv_sep());
+        std::fs::write(&target, csv)?;
+        Ok(json!(target.to_string_lossy()))
     }
 
     /// Removes installers and logs left by an earlier update (a minute after starting).
