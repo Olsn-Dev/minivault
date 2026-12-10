@@ -10,6 +10,9 @@
 //! Errors are [`Error::App`] with a message key (see src/i18n) so that the UI can show them in
 //! the user's language.
 
+mod board;
+pub use board::{kind_of, BoardData};
+
 use crate::error::Error;
 use crate::git::{git, retry_ref_race, GitAuth, GitContext, GitError, GitIdentity, RunOptions, RunResult};
 use base64::Engine;
@@ -229,6 +232,8 @@ pub struct Vault {
     view_only: Mutex<Option<bool>>,
     version_cache: Mutex<Option<(String, HashMap<String, u64>)>>,
     storage_cache: Mutex<Option<(String, Value)>>,
+    /// Board writes one at a time (the queue in notes.ts).
+    board_queue: Mutex<()>,
     http: ureq::Agent,
 }
 
@@ -247,6 +252,7 @@ impl Vault {
             view_only: Mutex::new(None),
             version_cache: Mutex::new(None),
             storage_cache: Mutex::new(None),
+            board_queue: Mutex::new(()),
             http,
         }
     }
@@ -1195,11 +1201,10 @@ impl Vault {
         self.serial(|| {
             self.assert_writable()?;
             self.fetch()?;
-            let (require_review, reviews) = review_gate(self)?;
-            if require_review {
+            let (board, _) = self.board()?;
+            if board.settings["requireReview"] == json!(true) {
                 for p in paths {
-                    let blob = self.g_soft(&["rev-parse", &format!("{UPSTREAM}:{p}")])?.stdout.trim().to_string();
-                    if !approved(&reviews, p, &blob) {
+                    if !self.approved_on_server(&board, p)? {
                         return Err(app_err("err.notApproved", json!({ "path": p })));
                     }
                 }
@@ -2573,54 +2578,6 @@ pub fn version_label(revision: Option<&str>, version: Option<u64>) -> String {
     }
 }
 
-/// Reads the review requirement and the reviews from the board branch (read-only; the board
-/// itself comes with phase 3). Fetched first; offline, the last download is used, as in 1.x.
-fn review_gate(v: &Vault) -> Res<(bool, Vec<Value>)> {
-    const REMOTE_REF: &str = "refs/remotes/origin/minivault-notes";
-    let r = retry_ref_race(|| v.g_soft(&["fetch", "--no-tags", "origin", &format!("+refs/heads/minivault-notes:{REMOTE_REF}")]))?;
-    if r.exit_code != 0 && r.stderr.to_lowercase().contains("find remote ref") {
-        v.g_soft(&["update-ref", "-d", REMOTE_REF])?;
-    }
-    let head = v.g_soft(&["rev-parse", "--verify", "--quiet", &format!("{REMOTE_REF}^{{commit}}")])?;
-    if head.exit_code != 0 {
-        return Ok((false, vec![]));
-    }
-    let commit = head.stdout.trim().to_string();
-    static REVIEW_FILE: OnceLock<Regex> = OnceLock::new();
-    static ID: OnceLock<Regex> = OnceLock::new();
-    let review_file = REVIEW_FILE.get_or_init(|| Regex::new(r"^reviews/[^/]+\.json$").unwrap());
-    let id = ID.get_or_init(|| Regex::new(r"^[a-z0-9-]+$").unwrap());
-    let mut require = false;
-    let mut reviews = Vec::new();
-    for f in v.g(&["ls-tree", "-r", "--name-only", &commit])?.stdout.split('\n') {
-        if f != "settings.json" && !review_file.is_match(f) {
-            continue;
-        }
-        let text = v.g_soft(&["cat-file", "blob", &format!("{commit}:{f}")])?.stdout;
-        let Ok(val) = serde_json::from_str::<Value>(&text) else { continue }; // a damaged item is skipped
-        if f == "settings.json" {
-            require = val["requireReview"] == json!(true);
-            continue;
-        }
-        let is_str = |k: &str| val[k].is_string();
-        let ok = val["id"].as_str().is_some_and(|x| id.is_match(x))
-            && ["path", "blob", "requestedBy", "requestedAt", "message"].iter().all(|k| is_str(k))
-            && ["open", "approved", "rejected", "withdrawn"].contains(&val["state"].as_str().unwrap_or(""));
-        if ok {
-            reviews.push(val);
-        }
-    }
-    Ok((require, reviews))
-}
-
-/// Whether the latest review of `p` approved exactly this content (reviewState in workflow.ts).
-fn approved(reviews: &[Value], p: &str, blob: &str) -> bool {
-    let latest = reviews.iter().filter(|r| r["path"] == p).fold(None::<&Value>, |best, r| match best {
-        Some(b) if r["requestedAt"].as_str() <= b["requestedAt"].as_str() => Some(b),
-        _ => Some(r),
-    });
-    matches!(latest, Some(r) if !blob.is_empty() && r["blob"] == blob && r["state"] == "approved")
-}
 
 /// `ls-tree -z` lines "<mode> blob <hash>\t<path>".
 fn parse_ls_tree(out: &str) -> HashMap<String, String> {

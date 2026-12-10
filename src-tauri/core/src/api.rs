@@ -69,6 +69,37 @@ pub const PORTED: &[&str] = &[
     "setViewOnly",
     "releaseUnchanged",
     "testConnection",
+    "notes",
+    "board",
+    "addNote",
+    "commentImage",
+    "requestFile",
+    "closeRequest",
+    "presence",
+    "setNoteDone",
+    "updateTodo",
+    "deleteNote",
+    "requestReview",
+    "decideReview",
+    "withdrawReview",
+    "addChange",
+    "updateChange",
+    "setBoardSettings",
+    "addLink",
+    "removeLink",
+    "ignoreReference",
+    "unignoreReference",
+    "dismissIssue",
+    "undismissIssue",
+    "honorRelease",
+    "names",
+    "team",
+    "invite",
+    "removeMember",
+    "cancelInvitation",
+    "protectRevisions",
+    "myStatus",
+    "setMyStatus",
 ];
 
 /// What the core asks of the window side.
@@ -113,7 +144,26 @@ pub struct App {
     vault: Mutex<Option<(Arc<Vault>, Value)>>,
     /// GitHub login -> display name, for lock owners.
     display_names: Mutex<HashMap<String, String>>,
+    presence: Mutex<PresenceState>,
 }
+
+/// What this computer last told the team about this person (see share_presence).
+#[derive(Default)]
+struct PresenceState {
+    shared: bool,
+    shared_at: Option<String>,
+    error: Option<Value>,
+    /// Away without having chosen it: locked, asleep, or not used for a while (set by the shell).
+    auto_away: bool,
+    /// The file last opened through MiniVault (set when opening files comes, phase 5).
+    last_opened: Option<String>,
+    my_checkouts: usize,
+    /// When to share next (ms since 1970); 0 = not scheduled.
+    due_at: i64,
+}
+
+/// How often the team is told this person is still online.
+const PRESENCE_EVERY_MS: i64 = 2 * 60_000;
 
 type Res<T> = Result<T, Error>;
 
@@ -134,6 +184,7 @@ impl App {
             git_token: Arc::new(Mutex::new(String::new())),
             vault: Mutex::new(None),
             display_names: Mutex::new(HashMap::new()),
+            presence: Mutex::new(PresenceState::default()),
             user: Mutex::new(None),
             pending: Mutex::new(None),
             platform: if cfg!(windows) { "win32" } else { "darwin" },
@@ -186,7 +237,7 @@ impl App {
                         s.presence = Some(p.to_string());
                     }
                 });
-                // Sharing presence with the team comes with the board (Fas 3).
+                self.share_presence();
                 unit
             }
             "currentUser" => self.wrap(|| self.current_user()),
@@ -209,6 +260,7 @@ impl App {
                 unit
             }
             "signOut" => {
+                self.leave_presence();
                 self.forget_sign_in();
                 *self.vault.lock().unwrap() = None;
                 unit
@@ -240,7 +292,7 @@ impl App {
             }),
             "openVault" => self.wrap(|| self.open_vault(&str_arg(&arg(0)))),
             "closeVault" => {
-                // Leaving presence comes with phase 3.
+                self.leave_presence();
                 *self.vault.lock().unwrap() = None;
                 self.update_settings(|s| s.last_vault = None);
                 unit
@@ -299,6 +351,111 @@ impl App {
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
+            // ----- The board -----
+            "notes" => self.wrap(|| {
+                let (b, offline) = self.require_vault()?.board()?;
+                Ok(json!({ "notes": b.notes, "offline": offline }))
+            }),
+            // Following the vault's storage (Google Drive) comes with phase 4.
+            "board" => self.wrap(|| {
+                let (b, offline) = self.require_vault()?.board()?;
+                Ok(b.to_json(offline))
+            }),
+            "addNote" => self.wrap(|| {
+                let images = arg(5).as_array().cloned().unwrap_or_default();
+                self.require_vault()?.add_note(&to_str(&arg(0)), &to_str(&arg(1)), arg(2) == Value::Bool(true), arg(3).as_str(), arg(4).as_str(), &images)
+            }),
+            "commentImage" => self.wrap(|| Ok(self.require_vault()?.comment_image(&to_str(&arg(0))))),
+            "requestFile" => self.wrap(|| self.require_vault()?.request_file(&to_str(&arg(0)), arg(1).as_str().unwrap_or(""), false)),
+            "closeRequest" => self.wrap(|| self.require_vault()?.close_request(&to_str(&arg(0))).map(|_| Value::Null)),
+            "presence" => self.wrap(|| Ok(json!(self.require_vault()?.presence()?))),
+            "setNoteDone" => self.wrap(|| self.require_vault()?.set_note_done(&to_str(&arg(0)), arg(1) == Value::Bool(true)).map(|_| Value::Null)),
+            "updateTodo" => self.wrap(|| {
+                // null clears a field; a missing or other value leaves it.
+                let patch = arg(1);
+                let field = |k: &str| match patch.get(k) {
+                    Some(Value::Null) => Some(None),
+                    Some(Value::String(s)) => Some(Some(s.as_str())),
+                    _ => None,
+                };
+                self.require_vault()?.update_todo(&to_str(&arg(0)), field("assignee"), field("due")).map(|_| Value::Null)
+            }),
+            "deleteNote" => self.wrap(|| self.require_vault()?.delete_note(&to_str(&arg(0))).map(|_| Value::Null)),
+            "requestReview" => self.wrap(|| {
+                let message = if arg(1).is_null() { String::new() } else { to_str(&arg(1)) };
+                self.require_vault()?.request_review(&to_str(&arg(0)), &message, arg(2).as_str())
+            }),
+            "decideReview" => self.wrap(|| {
+                let comment = if arg(2).is_null() { String::new() } else { to_str(&arg(2)) };
+                self.require_vault()?.decide_review(&to_str(&arg(0)), arg(1) == Value::Bool(true), &comment).map(|_| Value::Null)
+            }),
+            "withdrawReview" => self.wrap(|| self.require_vault()?.withdraw_review(&to_str(&arg(0))).map(|_| Value::Null)),
+            "addChange" => self.wrap(|| {
+                let reason = if arg(1).is_null() { String::new() } else { to_str(&arg(1)) };
+                let files: Vec<String> = arg(2).as_array().map(|a| a.iter().map(to_str).collect()).unwrap_or_default();
+                self.require_vault()?.add_change(&to_str(&arg(0)), &reason, &files)
+            }),
+            "updateChange" => self.wrap(|| {
+                let patch = arg(1);
+                let files: Option<Vec<String>> = patch.get("files").and_then(Value::as_array).map(|a| a.iter().map(to_str).collect());
+                let status = patch.get("status").and_then(Value::as_str).filter(|s| ["open", "done", "cancelled"].contains(s));
+                self.require_vault()?
+                    .update_change(&to_str(&arg(0)), patch.get("title").and_then(Value::as_str), patch.get("reason").and_then(Value::as_str), files.as_deref(), status)
+                    .map(|_| Value::Null)
+            }),
+            "setBoardSettings" => self.wrap(|| self.require_vault()?.set_board_settings(arg(0).get("requireReview") == Some(&Value::Bool(true))).map(|_| Value::Null)),
+            "addLink" => self.wrap(|| {
+                let q = js_number(&arg(2));
+                self.require_vault()?.add_link(&to_str(&arg(0)), &to_str(&arg(1)), if q.is_nan() || q == 0.0 { 1.0 } else { q }).map(|_| Value::Null)
+            }),
+            "removeLink" => self.wrap(|| self.require_vault()?.remove_link(&to_str(&arg(0))).map(|_| Value::Null)),
+            "ignoreReference" => self.wrap(|| self.require_vault()?.ignore_reference(&to_str(&arg(0)), &to_str(&arg(1))).map(|_| Value::Null)),
+            "unignoreReference" => self.wrap(|| self.require_vault()?.unignore_reference(&to_str(&arg(0))).map(|_| Value::Null)),
+            "dismissIssue" => self.wrap(|| self.require_vault()?.dismiss_issue(&to_str(&arg(0)), &to_str(&arg(1))).map(|_| Value::Null)),
+            "undismissIssue" => self.wrap(|| self.require_vault()?.undismiss_issue(&to_str(&arg(0))).map(|_| Value::Null)),
+            "honorRelease" => self.wrap(|| self.honor_release(&arg(0))),
+            "names" => self.wrap(|| Ok(self.names(&arg(0)))),
+            "team" => self.wrap(|| {
+                let (o, r) = self.vault_ref()?;
+                Ok(json!(self.github.team(&self.require_token()?, &o, &r)?))
+            }),
+            "invite" => self.wrap(|| self.invite(&to_str(&arg(0)), arg(1).as_str() != Some("read"))),
+            "removeMember" => self.wrap(|| {
+                let (o, r) = self.vault_ref()?;
+                self.github.remove_member(&self.require_token()?, &o, &r, &to_str(&arg(0)))?;
+                Ok(Value::Null)
+            }),
+            "cancelInvitation" => self.wrap(|| {
+                let (o, r) = self.vault_ref()?;
+                self.github.cancel_invitation(&self.require_token()?, &o, &r, arg(0).as_u64().unwrap_or(0))?;
+                Ok(Value::Null)
+            }),
+            "protectRevisions" => self.wrap(|| {
+                self.github.protect_revisions(&self.require_token()?, &to_str(&arg(0)), &to_str(&arg(1)))?;
+                Ok(Value::Null)
+            }),
+            "myStatus" => self.my_status(),
+            "setMyStatus" => {
+                let choice = arg(0);
+                self.update_settings(|s| match choice.as_str() {
+                    Some("hidden") => {
+                        if s.presence.as_deref().is_some_and(|p| p != "off") {
+                            s.presence_before = s.presence.clone();
+                        }
+                        s.presence = Some("off".into());
+                        s.away = false;
+                    }
+                    Some(c @ ("online" | "away")) => {
+                        if s.presence.as_deref().is_none_or(|p| p == "off") {
+                            s.presence = Some(s.presence_before.clone().unwrap_or_else(|| "online".into()));
+                        }
+                        s.away = c == "away";
+                    }
+                    _ => {}
+                });
+                self.share_presence();
+                self.my_status()
+            }
             "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
             // Releasing does not yet share file summaries (phase 3) or write SolidWorks properties.
             "release" => self.wrap(|| {
@@ -539,6 +696,7 @@ impl App {
             open.1 = r.clone();
         }
         self.remember_vault(&r);
+        self.presence.lock().unwrap().due_at = crate::now_ms() + 3_000;
         Ok(r)
     }
 
@@ -564,6 +722,7 @@ impl App {
             }
         }
         let names = self.display_names.lock().unwrap();
+        self.presence.lock().unwrap().my_checkouts = s.files.iter().filter(|f| f.lock_state == "locked-by-me").count();
         let mut out = crate::vault::status_json(&s);
         out.insert("names".into(), Value::Object(owners.iter().map(|o| (o.clone(), json!(names.get(o).unwrap_or(o)))).collect()));
         out.insert("checkedAt".into(), json!(crate::iso_now()));
@@ -581,8 +740,16 @@ impl App {
         if !team.is_admin {
             return Err(Error::app("err.forceAdminOnly"));
         }
-        v.force_unlock(p)?;
-        Ok(json!({ "requested": false }))
+        match v.force_unlock(p) {
+            Ok(_) => Ok(json!({ "requested": false })),
+            // GitHub only lets its own admin tools force-unlock, not apps (#5): ask the owner's
+            // MiniVault to release the file instead (it does so when the file is unchanged).
+            Err(Error::Git(g)) if g.stderr.to_lowercase().contains("admin access") => {
+                v.request_file(p, "", true)?;
+                Ok(json!({ "requested": true }))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Only files (a dropped folder is skipped), given as full paths outside the vault.
@@ -643,11 +810,174 @@ impl App {
         json!(steps)
     }
 
+    /// Carries out an admin's release request for one of my check-outs.
+    fn honor_release(&self, id: &Value) -> Res<Value> {
+        let v = self.require_vault()?;
+        let (owner, repo) = self.vault_ref()?;
+        let (board, _) = v.board()?;
+        let Some(req) = board.requests.iter().find(|r| r["id"] == to_str(id).as_str() && r["release"] == json!(true)).cloned() else {
+            return Ok(json!({ "result": "gone" }));
+        };
+        // Only an admin may ask for this; anyone else's request is left as an ordinary one.
+        let team = self.github.team(&self.require_token()?, &owner, &repo)?;
+        let from = req["from"].as_str().unwrap_or("");
+        if from != owner && !team.members.iter().any(|m| m.login == from && m.role == crate::github::TeamRole::Admin) {
+            return Ok(json!({ "result": "notAdmin" }));
+        }
+        Ok(json!({ "result": v.honor_release(&req)?, "path": req["path"], "from": req["from"] }))
+    }
+
+    /// Display names of GitHub logins (at most 100), remembered while the app runs.
+    fn names(&self, logins: &Value) -> Value {
+        static LOGIN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re = LOGIN.get_or_init(|| regex::Regex::new(r"^[A-Za-z0-9-]{1,39}$").unwrap());
+        let list: Vec<String> = logins.as_array().map(|a| a.iter().map(to_str).filter(|l| re.is_match(l)).take(100).collect()).unwrap_or_default();
+        let token = self.require_token().ok();
+        for l in &list {
+            if self.display_names.lock().unwrap().contains_key(l) {
+                continue;
+            }
+            let name = token.as_deref().map(|t| self.github.get_display_name(t, l)).unwrap_or_else(|| l.clone());
+            self.display_names.lock().unwrap().insert(l.clone(), name);
+        }
+        let names = self.display_names.lock().unwrap();
+        Value::Object(list.iter().map(|l| (l.clone(), json!(names.get(l).unwrap_or(l)))).collect())
+    }
+
+    fn invite(&self, login: &str, write: bool) -> Res<Value> {
+        let (owner, repo) = self.vault_ref()?;
+        let name = login.trim().trim_start_matches('@').to_string();
+        static LOGIN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        if !LOGIN.get_or_init(|| regex::Regex::new(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$").unwrap()).is_match(&name) {
+            return Err(Error::app("err.invalidLogin"));
+        }
+        match self.github.invite(&self.require_token()?, &owner, &repo, &name, write) {
+            Ok(r) => Ok(json!(r)),
+            Err(e) if e.code == crate::github::GitHubErrorCode::NotFound => Err(Error::App { key: "err.userNotFound".into(), params: json!({ "login": name }).as_object().cloned().unwrap_or_default() }),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    // ----- Presence: who in the team is online -----
+
+    fn my_status(&self) -> Value {
+        let s = self.settings.lock().unwrap();
+        let p = self.presence.lock().unwrap();
+        let mut v = json!({});
+        if let Some(m) = &s.presence {
+            v["mode"] = json!(m);
+        }
+        v["manualAway"] = json!(s.away);
+        v["autoAway"] = json!(p.auto_away);
+        if let Some(a) = &p.shared_at {
+            v["sharedAt"] = json!(a);
+        }
+        if let Some(e) = &p.error {
+            v["error"] = e.clone();
+        }
+        v
+    }
+
+    /// Tells the team this person is online (and maybe what they work on), as they chose.
+    pub fn share_presence(&self) {
+        let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
+        let (mode, away) = {
+            let s = self.settings.lock().unwrap();
+            (s.presence.clone(), s.away)
+        };
+        let Some(mode) = mode else { return };
+        let mut p = self.presence.lock().unwrap();
+        p.due_at = crate::now_ms() + PRESENCE_EVERY_MS;
+        if mode == "off" {
+            // Turned off: say once that they are gone, then nothing more.
+            if p.shared {
+                let _ = v.set_presence(json!({ "online": false }).as_object().unwrap());
+            }
+            p.shared = false;
+            p.error = None;
+            return;
+        }
+        let name = self.user.lock().unwrap().as_ref().and_then(|u| u.name.clone()).filter(|n| !n.is_empty());
+        let mut data = json!({ "online": true });
+        if let Some(n) = name {
+            data["name"] = json!(n);
+        }
+        if mode == "activity" {
+            if let Some(f) = &p.last_opened {
+                data["file"] = json!(f);
+            }
+            data["checkedOut"] = json!(p.my_checkouts);
+        }
+        if away || p.auto_away {
+            data["away"] = json!(true);
+        }
+        match v.set_presence(data.as_object().unwrap()) {
+            Ok(()) => {
+                p.shared = true;
+                p.shared_at = Some(crate::iso_now());
+                p.error = None;
+            }
+            Err(e) => p.error = Some(e.info()),
+        }
+    }
+
+    /// Called by the shell every few seconds: shares presence when it is due.
+    pub fn presence_tick(&self) {
+        let due = self.presence.lock().unwrap().due_at;
+        if due != 0 && crate::now_ms() >= due {
+            self.share_presence();
+        }
+    }
+
+    /// Away because the computer is locked, asleep or idle (the shell knows); tells the team on a change.
+    pub fn set_auto_away(&self, on: bool) {
+        let changed = {
+            let mut p = self.presence.lock().unwrap();
+            std::mem::replace(&mut p.auto_away, on) != on
+        };
+        if changed {
+            self.share_presence();
+        }
+    }
+
+    /// When MiniVault closes or the vault is left: say so (one quick try).
+    pub fn leave_presence(&self) {
+        let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
+        let mut p = self.presence.lock().unwrap();
+        p.due_at = 0;
+        if !p.shared {
+            return;
+        }
+        p.shared = false;
+        let _ = v.set_presence(json!({ "online": false }).as_object().unwrap());
+    }
+
     /// The open vault's owner and repository.
     fn vault_ref(&self) -> Res<(String, String)> {
         let g = self.vault.lock().unwrap();
         let r = g.as_ref().map(|(_, r)| r.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))?;
         Ok((r["owner"].as_str().unwrap_or("").to_string(), r["repo"].as_str().unwrap_or("").to_string()))
+    }
+}
+
+/// String(v) for a value from the UI, as 1.x's handlers do.
+fn to_str(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "null".into(),
+        other => other.to_string(),
+    }
+}
+
+/// Number(v) for a value from the UI.
+fn js_number(v: &Value) -> f64 {
+    match v {
+        Value::Number(n) => n.as_f64().unwrap_or(f64::NAN),
+        Value::String(s) if s.trim().is_empty() => 0.0,
+        Value::String(s) => s.trim().parse().unwrap_or(f64::NAN),
+        Value::Bool(b) => f64::from(u8::from(*b)),
+        Value::Null => 0.0,
+        _ => f64::NAN,
     }
 }
 

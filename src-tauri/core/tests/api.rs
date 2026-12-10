@@ -271,3 +271,63 @@ fn the_vault_methods_are_reached_through_the_api_with_the_ui_argument_shapes() {
     let s = value(a.call("status", &[json!(true)]));
     assert!(s["files"].as_array().unwrap().iter().all(|f| f["lockState"] == "available"), "{s}");
 }
+
+#[test]
+fn the_board_team_and_presence_are_reached_through_the_api() {
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let parent = TempDir::new("mv2-parent");
+    let a = app(&gh, &ud);
+    sign_in(&mut gh, &a, "anna", true);
+    value(a.call("createRepo", &[Value::Null, json!("cad")]));
+    value(a.call("setupVault", &[json!("anna"), json!("cad"), json!(parent.path()), json!(false), json!(false)]));
+
+    let b = value(a.call("board", &[]));
+    assert_eq!((b["notes"].clone(), b["settings"].clone(), b["storage"].clone(), b["offline"].clone()),
+        (json!([]), json!({ "requireReview": false }), json!({ "kind": "github-lfs" }), json!(false)));
+    let n = value(a.call("addNote", &[json!("a.sldprt"), json!("Hi"), json!(true), json!("bertil"), json!("2027-01-02")]));
+    assert_eq!(value(a.call("notes", &[]))["notes"], json!([n]));
+    let id = n["id"].clone();
+    assert_eq!(value(a.call("updateTodo", &[id.clone(), json!({ "assignee": null })])), Value::Null);
+    let after = &value(a.call("notes", &[]))["notes"][0];
+    assert_eq!((after.get("assignee"), after["due"].clone()), (None, json!("2027-01-02")), "null clears, missing keeps");
+    assert_eq!(error_key(&a.call("setNoteDone", &[json!("nope"), json!(true)])), "err.noteNotFound");
+    assert_eq!(error_key(&a.call("requestFile", &[json!("a.sldprt")])), "err.requestNotLocked");
+    let c = value(a.call("addChange", &[json!("Title"), Value::Null, json!(["x", 3])]));
+    assert_eq!((c["reason"].clone(), c["files"].clone()), (json!(""), json!(["x", "3"])));
+    assert_eq!(value(a.call("updateChange", &[c["id"].clone(), json!({ "status": "bogus", "reason": "Why" })])), Value::Null);
+    assert_eq!(value(a.call("board", &[]))["changes"][0]["status"], "open", "unknown status is ignored");
+    assert_eq!(value(a.call("setBoardSettings", &[json!({ "requireReview": "yes" })])), Value::Null);
+    assert_eq!(value(a.call("board", &[]))["settings"]["requireReview"], false, "only true turns it on");
+    assert_eq!(error_key(&a.call("addLink", &[json!("a.sldprt"), json!("b.sldprt"), json!("2")])), "err.linkNotAssembly");
+    assert_eq!(value(a.call("honorRelease", &[json!("nope")])), json!({ "result": "gone" }));
+
+    let names = value(a.call("names", &[json!(["anna", "bad login!", "bertil"])]));
+    assert_eq!(names.as_object().unwrap().keys().collect::<Vec<_>>(), ["anna", "bertil"], "bad logins are left out");
+    assert_eq!(value(a.call("names", &[json!(["anna"])]))["anna"], "Anna Andersson");
+    assert_eq!(error_key(&a.call("invite", &[json!("-bad"), json!("write")])), "err.invalidLogin");
+    assert_eq!(error_key(&a.call("invite", &[json!("nobody"), json!("write")])), "err.userNotFound");
+    assert_eq!(value(a.call("invite", &[json!("@bertil"), json!("read")])), "invited");
+    let team = value(a.call("team", &[]));
+    assert_eq!(team["invitations"][0]["login"], "bertil");
+    assert_eq!(value(a.call("cancelInvitation", &[team["invitations"][0]["id"].clone()])), Value::Null);
+    assert_eq!(value(a.call("team", &[]))["invitations"], json!([]));
+
+    // Own status: hidden remembers the mode before; online brings it back; others see it.
+    assert_eq!(a.call("setSharing", &[json!({ "presence": "activity" })]), Value::Null, "a plain method, without ok");
+    let s = a.call("myStatus", &[]);
+    assert_eq!((s["mode"].clone(), s["manualAway"].clone(), s["sharedAt"].is_string()), (json!("activity"), json!(false), true));
+    let s = a.call("setMyStatus", &[json!("away")]);
+    assert_eq!(s["manualAway"], true);
+    let p = value(a.call("presence", &[]));
+    assert_eq!((p[0]["login"].clone(), p[0]["away"].clone(), p[0]["name"].clone(), p[0]["checkedOut"].clone()),
+        (json!("anna"), json!(true), json!("Anna Andersson"), json!(0)));
+    assert_eq!(a.call("setMyStatus", &[json!("hidden")])["mode"], "off");
+    assert_eq!(value(a.call("presence", &[]))[0]["online"], false, "said once that she left");
+    assert_eq!(a.call("setMyStatus", &[json!("online")])["mode"], "activity");
+    assert_eq!(value(a.call("presence", &[]))[0]["online"], true);
+    a.call("closeVault", &[]);
+    let v = value(a.call("openVault", &[json!(parent.path().join("cad"))]));
+    assert_eq!(v["repo"], "cad");
+    assert_eq!(value(a.call("presence", &[]))[0]["online"], false, "closing the vault says she left");
+}

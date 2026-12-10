@@ -140,6 +140,17 @@ fn main() {
         });
     }
 
+    // Tell the team this person is online every 2 minutes (startPresence in main.ts). Being away
+    // when the computer is idle or locked comes with the app shell (phase 5).
+    {
+        let core = core.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(5));
+            core.presence_tick();
+        });
+    }
+
+    let on_exit = core.clone();
     let ported = serde_json::to_string(PORTED).unwrap_or_else(|_| "[]".into());
     tauri::Builder::default()
         .manage(core.clone())
@@ -156,6 +167,12 @@ fn main() {
             host.set_theme(&core.settings().theme);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MiniVault v2");
+        .build(tauri::generate_context!())
+        .expect("error while running MiniVault v2")
+        .run(move |_, event| {
+            // When MiniVault closes: tell the team (leavePresence in main.ts).
+            if let tauri::RunEvent::Exit = event {
+                on_exit.leave_presence();
+            }
+        });
 }

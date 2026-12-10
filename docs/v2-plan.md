@@ -60,9 +60,9 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
   - Keys in `settings.json` that v2 does not know are kept, not dropped. A later 1.x setting then survives a trip through v2.
   - The system language for the first start is read from macOS's AppleLanguages or Windows' LocaleName, instead of Electron's `getPreferredSystemLanguages`.
 - **Left for later phases:**
-  - Sharing presence after `setSharing` (phase 3).
+  - Sharing presence after `setSharing` (done in phase 3).
   - Finding the Google client secret (phase 4).
-  - `setMyStatus` (phase 3).
+  - `setMyStatus` (done in phase 3).
   - The menu refresh after `setLanguage` (phase 5).
 
 ## Phase 2 notes
@@ -98,3 +98,11 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 - **Left for later phases:**
   - Following Google Drive storage, and putting files back after a failed Drive download (phase 4).
   - Sharing summaries and presence (phase 3).
+
+## Phase 3 notes
+
+- **Part 1, the board (done):** comments and to-dos with pictures, file requests and release requests, reviews, change orders, added files and ignored references, hidden issues, vault settings, presence and own status, display names, and the team methods (`team`, `invite`, `removeMember`, `cancelInvitation`, `protectRevisions`). The board is written exactly as 1.x writes it, and tests check both ways that each version reads what the other wrote, and that both refuse the same things. `release` reads the review requirement through the new board code. A forced unlock that GitHub refuses (#5) now asks the owner's MiniVault to release the file. The shell shares presence every 2 minutes and says goodbye on exit and when the vault is closed.
+- **Part 2, the structure (next):** the SolidWorks reader (`solidworks.ts`), `structure.ts`, file summaries on the board, and sharing them after check-in, release and before view-only.
+- **Left for phase 5:** away when the computer is idle or locked (the shell must watch for it; `set_auto_away` is ready), and the last opened file in presence (comes with opening files).
+
+- **1.x bug found by the comparison tests:** `requestReview` for a file that is not on the server is accepted in 1.x. Without `--verify`, `git rev-parse` prints the name back, so 1.x stores that name as the version. v2 gives `err.notOnServer`, which is what 1.x's code meant to do. Fix it in 1.x too.
