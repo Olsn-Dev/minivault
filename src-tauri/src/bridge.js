@@ -1,0 +1,46 @@
+// Stands in for Electron's preload (src/main/preload.ts): gives the unchanged UI its
+// `window.minivault` object. Runs before the page's own scripts. main.rs puts `METHODS`
+// (API_METHODS from src/shared/api.ts) and `RUST` (the methods ported so far) in front of it.
+//
+// Ported methods go to the `mv` command. Every other method answers with a harmless, correctly
+// shaped default so the UI renders, and is logged once: what is left to port.
+(function () {
+  if (window.minivault) return;
+  const ported = new Set(RUST);
+  const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+  const ok = (value) => ({ ok: true, value });
+  const notPorted = (m) => ({ ok: false, error: { key: 'err.unexpected', params: { details: `${m} is not in v2 yet` } } });
+
+  const myStatus = { manualAway: false, autoAway: false };
+  const DEFAULTS = {
+    // Plain promises (no Result).
+    myStatus, setMyStatus: myStatus, takeLink: null, diagnostics: '', chooseFolder: null, folderWarning: null,
+    updateProgress: { phase: 'idle', received: 0, total: 0 }, driveProgress: { running: false, done: 0, total: 0 },
+    // Result methods the vault view calls while it opens.
+    notes: ok({ notes: [], offline: false }),
+    board: ok({ notes: [], reviews: [], changes: [], links: [], ignores: [], dismissed: [], requests: [], settings: { requireReview: false }, storage: { kind: 'github-lfs' }, offline: false }),
+    presence: ok([]), activity: ok([]), snapshots: ok([]), names: ok({}), newerOf: ok([]), preview: ok(null),
+    structure: ok({ nodes: {}, usedIn: {}, drawings: {}, roots: [], staleDrawings: {} }),
+    folders: ok({ all: [], selected: null }), checkUpdate: ok(null),
+    googleStatus: ok({ configured: false, clientFolder: '', account: null, storage: 'github-lfs' }),
+  };
+  // Methods that return a plain promise of nothing (setters, "open this" actions).
+  const PLAIN = new Set(['setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'reportIssue', 'focusWindow',
+    'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut', 'forgetVault', 'setMenuState', 'cancelGoogleSignIn',
+    'openGoogleSignInPage', 'googleSignOut', 'showInFolder', 'openBackup', 'openUpdatePage']);
+
+  const stubbed = new Set();
+  function stub(m) {
+    if (!stubbed.has(m)) {
+      stubbed.add(m);
+      invoke('v2_log', { line: `not ported yet: ${m}` }).catch(() => {});
+    }
+    if (m in DEFAULTS) return Promise.resolve(structuredClone(DEFAULTS[m]));
+    if (PLAIN.has(m)) return Promise.resolve(undefined);
+    return Promise.resolve(notPorted(m));
+  }
+
+  window.minivault = Object.fromEntries(
+    METHODS.map((m) => [m, (...args) => (ported.has(m) ? invoke('mv', { method: m, args }) : stub(m))]),
+  );
+})();

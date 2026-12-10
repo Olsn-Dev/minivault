@@ -1,0 +1,30 @@
+# MiniVault v2: the 1.x app (Electron, src/) ported to Tauri 2 and Rust, step by step.
+# See docs/v2-plan.md. Two crates, like 1.x's src/core and src/main:
+#   core/  minivault-core: everything that is not the window (Git, GitHub, settings, sign-in).
+#          No Tauri, so its tests build and run fast against the fake servers in test/.
+#   .      minivault: the Tauri shell (window, the bridge for the unchanged UI).
+[workspace]
+members = [".", "core"]
+resolver = "2"
+
+[package]
+name = "minivault"
+version = "2.0.0-dev.1"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+minivault-core = { path = "core" }
+tauri = { version = "2", features = [] }
+serde_json = "1"
+
+# Small binary: optimise for size, link-time optimisation, no unwinding tables, no symbols.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

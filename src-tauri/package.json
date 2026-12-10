@@ -1,0 +1,16 @@
+{
+  "name": "minivault-v2",
+  "private": true,
+  "version": "2.0.0-dev.1",
+  "description": "MiniVault v2: the 1.x app in Tauri 2 and Rust, being ported. Not part of the 1.x release.",
+  "type": "module",
+  "scripts": {
+    "web": "node scripts/prepare-web.mjs",
+    "build": "node scripts/prepare-web.mjs && tauri build --bundles app && node scripts/place-git.mjs",
+    "test": "cargo test -p minivault-core --offline",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

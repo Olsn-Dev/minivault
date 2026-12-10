@@ -1,0 +1,166 @@
+//! The ported API methods end to end, as the UI calls them, against the fake GitHub and a
+//! temporary userData folder: sign in, restart, renew, repositories, sign out.
+mod support;
+
+use minivault_core::api::{App, NoHost};
+use minivault_core::config::load_endpoints;
+use minivault_core::token_store;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use support::{FakeGitHub, TempDir};
+
+fn app(gh: &FakeGitHub, user_data: &TempDir) -> App {
+    let endpoints = load_endpoints(|k| gh.env(k));
+    assert!(endpoints.web_url.starts_with("http://127.0.0.1:") && endpoints.api_url.starts_with("http://127.0.0.1:"));
+    App::new(endpoints, user_data.path().to_path_buf(), "2.0.0-dev.1", Box::new(NoHost))
+}
+
+fn value(r: Value) -> Value {
+    assert_eq!(r["ok"], json!(true), "{r}");
+    r["value"].clone()
+}
+
+fn error_key(r: &Value) -> String {
+    assert_eq!(r["ok"], json!(false), "{r}");
+    r["error"]["key"].as_str().unwrap().to_string()
+}
+
+fn sign_in(gh: &mut FakeGitHub, a: &App, login: &str, remember: bool) -> Value {
+    let start = value(a.call("startSignIn", &[]));
+    assert!(start["verificationUri"].as_str().unwrap().ends_with("/login/device"));
+    gh.approve(start["userCode"].as_str().unwrap(), login);
+    value(a.call("waitSignIn", &[json!(remember)]))
+}
+
+#[test]
+fn sign_in_is_remembered_across_a_restart_and_signing_out_forgets_it() {
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let a = app(&gh, &ud);
+    assert_eq!(value(a.call("currentUser", &[])), json!({ "user": null, "configured": true }));
+    assert_eq!(error_key(&a.call("listRepos", &[])), "err.notSignedIn");
+
+    let user = sign_in(&mut gh, &a, "anna", true);
+    assert_eq!(user, json!({ "id": 1, "login": "anna", "name": "Anna Andersson", "avatarUrl": "" }));
+    assert_eq!(a.git_token(), "tok-anna");
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(token_store::file(ud.path())).unwrap()).unwrap();
+    assert_eq!(file["kind"], "github-app");
+
+    // A new start finds the sign-in.
+    drop(a);
+    let a = app(&gh, &ud);
+    assert_eq!(value(a.call("currentUser", &[]))["user"]["login"], "anna");
+
+    assert_eq!(error_key(&a.call("createRepo", &[Value::Null, json!("with space")])), "err.invalidRepoName");
+    let repo = value(a.call("createRepo", &[Value::Null, json!("cad-vault")]));
+    assert_eq!(repo["fullName"], "anna/cad-vault");
+    assert_eq!(repo["ownerIsOrg"], false);
+    assert_eq!(error_key(&a.call("createRepo", &[Value::Null, json!("cad-vault")])), "gh.nameTaken");
+    value(a.call("createRepo", &[json!("team"), json!("car-2027")]));
+    let repos = value(a.call("listRepos", &[]));
+    assert_eq!(repos.as_array().unwrap().len(), 2);
+    assert_eq!(value(a.call("listOrgs", &[])), json!([{ "login": "team", "avatarUrl": "" }]));
+
+    a.call("signOut", &[]);
+    assert!(!token_store::file(ud.path()).exists());
+    assert_eq!(a.git_token(), "");
+    assert_eq!(error_key(&a.call("listRepos", &[])), "err.notSignedIn");
+    assert_eq!(value(a.call("currentUser", &[]))["user"], Value::Null);
+}
+
+#[test]
+fn without_remember_me_nothing_is_kept() {
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let a = app(&gh, &ud);
+    sign_in(&mut gh, &a, "bertil", false);
+    assert!(!token_store::file(ud.path()).exists());
+    assert_eq!(value(a.call("listRepos", &[])), json!([]));
+    drop(a);
+    assert_eq!(value(app(&gh, &ud).call("currentUser", &[]))["user"], Value::Null);
+}
+
+#[test]
+fn an_expired_token_is_renewed_at_start_and_the_new_one_is_saved() {
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let a = app(&gh, &ud);
+    sign_in(&mut gh, &a, "anna", true);
+    drop(a);
+    // Pretend eight hours went by.
+    let path = token_store::file(ud.path());
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let old_refresh = v["refreshToken"].clone();
+    v["expiresAt"] = json!(minivault_core::now_ms() - 1000);
+    std::fs::write(&path, v.to_string()).unwrap();
+
+    let a = app(&gh, &ud);
+    assert_eq!(value(a.call("currentUser", &[]))["user"]["login"], "anna");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_ne!(saved["refreshToken"], old_refresh, "the renewed tokens are saved");
+    assert!(saved["expiresAt"].as_i64().unwrap() > minivault_core::now_ms() + 7 * 3_600_000);
+
+    // The refresh token no longer works (MiniVault was removed on GitHub): signed out.
+    drop(a);
+    let mut v = saved;
+    v["expiresAt"] = json!(minivault_core::now_ms() - 1000);
+    v["refreshToken"] = old_refresh; // already used
+    std::fs::write(&path, v.to_string()).unwrap();
+    let a = app(&gh, &ud);
+    assert_eq!(value(a.call("currentUser", &[])), json!({ "user": null, "configured": true }));
+    assert!(!path.exists());
+}
+
+#[test]
+fn an_old_oauth_sign_in_asks_to_sign_in_again() {
+    let gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    std::fs::write(token_store::file(ud.path()), r#"{"token":"gho_old"}"#).unwrap();
+    assert_eq!(value(app(&gh, &ud).call("currentUser", &[])), json!({ "user": null, "configured": true, "oldSignIn": true }));
+}
+
+#[test]
+fn a_waiting_sign_in_can_be_cancelled() {
+    let gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let a = Arc::new(app(&gh, &ud));
+    value(a.call("startSignIn", &[]));
+    let waiter = {
+        let a = a.clone();
+        std::thread::spawn(move || a.call("waitSignIn", &[json!(true)]))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    a.call("cancelSignIn", &[]);
+    let r = waiter.join().unwrap();
+    assert_eq!(r["error"], json!({ "key": "err.unexpected", "params": { "details": "cancelled" } }));
+    assert_eq!(error_key(&a.call("waitSignIn", &[json!(true)])), "err.notSignedIn");
+}
+
+#[test]
+fn settings_methods_write_settings_json() {
+    let gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let a = app(&gh, &ud);
+    let info = a.call("appInfo", &[]);
+    assert_eq!(info["version"], "2.0.0-dev.1");
+    assert_eq!(info["theme"], "system");
+    assert!(info.get("notifications").is_none() && info.get("presence").is_none(), "not chosen yet");
+    a.call("setTheme", &[json!("dark")]);
+    a.call("setTheme", &[json!("purple")]);
+    a.call("setLanguage", &[json!("sv")]);
+    a.call("setLanguage", &[json!("de")]);
+    a.call("setTutorialSeen", &[]);
+    a.call("setWriteProperties", &[json!(true)]);
+    a.call("setSharing", &[json!({ "notifications": false, "presence": "online" })]);
+    a.call("setSharing", &[json!({ "presence": "everyone" })]);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(ud.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(v["theme"], "dark");
+    assert_eq!(v["language"], "sv");
+    assert_eq!(v["tutorialSeen"], true);
+    assert_eq!(v["writeProperties"], true);
+    assert_eq!(v["notifications"], false);
+    assert_eq!(v["presence"], "online");
+    let info = a.call("appInfo", &[]);
+    assert_eq!((info["language"].clone(), info["presence"].clone()), (json!("sv"), json!("online")));
+    assert_eq!(a.call("knownVaults", &[]), json!([]));
+}

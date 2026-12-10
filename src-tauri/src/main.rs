@@ -1,0 +1,161 @@
+// MiniVault v2: the unchanged 1.x UI (src/renderer) in Tauri 2, with the core in Rust
+// (core/, minivault-core). This file is only the window side, like src/main/main.ts's window
+// code: the bridge for the UI, opening URLs, the clipboard and the theme.
+//
+// Development builds are "MiniVault v2 dev" with a settings folder of their own (see
+// core/src/paths.rs): they never use the installed MiniVault's folder or its sign-in.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use minivault_core::api::{App, Host, PORTED};
+use serde_json::Value;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+const BRIDGE: &str = include_str!("bridge.js");
+const METHODS: &str = include_str!("api-methods.json");
+
+/// What the core needs from the operating system.
+struct TauriHost {
+    handle: Mutex<Option<tauri::AppHandle>>,
+}
+
+fn quiet(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+impl Host for TauriHost {
+    fn open_url(&self, url: &str) {
+        // Only web pages (shell.openExternal in 1.x is called with GitHub URLs only).
+        if !(url.starts_with("https://") || url.starts_with("http://")) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let r = quiet(Command::new("open").arg(url)).spawn();
+        #[cfg(windows)]
+        let r = quiet(Command::new("rundll32").args(["url.dll,FileProtocolHandler", url])).spawn();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let r = Command::new("xdg-open").arg(url).spawn();
+        if let Err(e) = r {
+            eprintln!("could not open {url}: {e}");
+        }
+    }
+
+    fn copy_text(&self, text: &str) {
+        #[cfg(target_os = "macos")]
+        let program = "pbcopy";
+        #[cfg(windows)]
+        let program = "clip";
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let program = "xclip";
+        let child = quiet(&mut Command::new(program)).stdin(Stdio::piped()).spawn();
+        if let Ok(mut child) = child {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+
+    fn set_theme(&self, theme: &str) {
+        let Some(handle) = self.handle.lock().unwrap().clone() else { return };
+        let Some(win) = handle.get_webview_window("main") else { return };
+        let _ = win.set_theme(match theme {
+            "light" => Some(tauri::Theme::Light),
+            "dark" => Some(tauri::Theme::Dark),
+            _ => None,
+        });
+    }
+}
+
+/// The one IPC entry point: the bridge sends every ported API method here. Runs off the main thread.
+#[tauri::command]
+async fn mv(app: tauri::State<'_, Arc<App>>, method: String, args: Vec<Value>) -> Result<Value, String> {
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let t = std::time::Instant::now();
+        let r = app.call(&method, &args);
+        if std::env::var_os("MINIVAULT_V2_TRACE").is_some() {
+            let outcome = match r.get("ok") {
+                Some(Value::Bool(false)) => format!("error {}", r["error"]["key"]),
+                _ => "ok".into(),
+            };
+            println!("[v2] {method}: {outcome} ({} ms)", t.elapsed().as_millis());
+        }
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn v2_log(line: String) {
+    println!("[v2] {line}");
+}
+
+fn main() {
+    let app_data = minivault_core::paths::app_data_dir();
+    let user_data = match minivault_core::paths::user_data_dir(std::env::var("MINIVAULT_USER_DATA").ok().as_deref(), &app_data) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    println!("[v2] settings folder: {}", user_data.display());
+    let host = Arc::new(TauriHost { handle: Mutex::new(None) });
+    struct Shared(Arc<TauriHost>);
+    impl Host for Shared {
+        fn open_url(&self, url: &str) {
+            self.0.open_url(url)
+        }
+        fn copy_text(&self, text: &str) {
+            self.0.copy_text(text)
+        }
+        fn set_theme(&self, theme: &str) {
+            self.0.set_theme(theme)
+        }
+    }
+    let core = Arc::new(App::new(
+        minivault_core::api::endpoints_from_env(),
+        user_data,
+        env!("CARGO_PKG_VERSION"),
+        Box::new(Shared(host.clone())),
+    ));
+
+    // Renew the token every 5 minutes, like the setInterval in main.ts.
+    {
+        let core = core.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(5 * 60));
+            core.ensure_fresh_token();
+        });
+    }
+
+    let ported = serde_json::to_string(PORTED).unwrap_or_else(|_| "[]".into());
+    tauri::Builder::default()
+        .manage(core.clone())
+        .invoke_handler(tauri::generate_handler![mv, v2_log])
+        .setup(move |app| {
+            // Same size as the Electron window (main.ts).
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("MiniVault")
+                .inner_size(1180.0, 760.0)
+                .min_inner_size(820.0, 520.0)
+                .initialization_script(&format!("const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"))
+                .build()?;
+            *host.handle.lock().unwrap() = Some(app.handle().clone());
+            host.set_theme(&core.settings().theme);
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running MiniVault v2");
+}

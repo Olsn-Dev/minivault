@@ -1,0 +1,51 @@
+# MiniVault v2 (docs/v2-plan.md): tests the Rust core in src-tauri/core against the fake servers
+# in test/, on the three platforms MiniVault is built for. Only for the v2 branch; it publishes
+# nothing, uses no secrets and never talks to the real GitHub.
+name: v2 tests
+
+on:
+  push:
+    branches: [v2]
+    paths: ['src-tauri/**', 'test/**', 'src/**', '.github/workflows/v2.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+          - os: windows-latest
+            rustup: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            rustup: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      # dugite brings the bundled Git the tests run, and the fake GitHub runs on Node.
+      - run: npm ci
+      - name: Rust toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            $init = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+            Invoke-WebRequest "https://static.rust-lang.org/rustup/dist/${{ matrix.rustup }}/rustup-init.exe" -OutFile $init
+            & $init -y --profile minimal --default-toolchain stable
+            if ($LASTEXITCODE) { throw "rustup-init failed: $LASTEXITCODE" }
+            "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          } else {
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          }
+      - name: Core tests
+        working-directory: src-tauri
+        run: cargo test -p minivault-core --locked

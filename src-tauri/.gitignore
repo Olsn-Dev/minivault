@@ -1,0 +1,5 @@
+node_modules/
+web/
+target/
+gen/
+src/api-methods.json

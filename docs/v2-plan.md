@@ -1,0 +1,65 @@
+# MiniVault v2: the port to Tauri and Rust
+
+v2 is the same app with a new engine. The UI (`src/renderer`, `src/i18n`) stays unchanged. Everything behind `window.minivault` (`src/shared/api.ts`, 114 methods) is ported from TypeScript to Rust, one 1.x module at a time, with the same behaviour and the same file formats. The spike that led here is in [v2-spike.md](v2-spike.md).
+
+1.x stays on `main` and keeps shipping. v2 lives on the `v2` branch until it has full parity.
+
+## Rules while v2 is built
+
+- **Separate identity.** Development builds are "MiniVault v2 dev" (`se.minivault.v2dev`). Their settings folder is `<app data>/MiniVault v2 dev`. The code refuses 1.x's own folder (`core/src/paths.rs`), so a v2 build never reads or changes the installed app's settings or sign-in.
+- **Fake servers only.** Tests run against the fake servers in `test/`, never the real GitHub, Git LFS or Google.
+- **Same formats as 1.x.** `settings.json`, `session.json` and the Google files must be byte for byte what 1.x writes, so that going back to 1.x works (`core/tests/stores.rs`).
+- **Nothing on `main` changes.** The `v2` workflow runs only on this branch.
+
+## Layout
+
+| Path | What | 1.x counterpart |
+|---|---|---|
+| `src-tauri/core/` | `minivault-core`: everything that is not the window. No Tauri, so its tests build fast. | `src/core`, non-window parts of `src/main` |
+| `src-tauri/src/` | The Tauri shell: the window, and the bridge that gives the UI `window.minivault`. | Window code in `src/main/main.ts`, `preload.ts` |
+| `src-tauri/core/tests/` | Rust tests against the fake GitHub (`test/serve-fakes.ts` starts it). | `test/*.test.ts` |
+
+Methods not yet ported answer with a harmless default in `src-tauri/src/bridge.js`, and are logged once.
+
+## Run it
+
+```bash
+cd src-tauri
+cargo test -p minivault-core      # the core against the fake servers
+npm ci && npm run web             # needs `npm run build` in the repository first
+cargo run                         # the app; set MINIVAULT_GITHUB_WEB etc. as scripts/dev.ts does
+```
+
+Set `MINIVAULT_V2_TRACE=1` to print every ported call.
+
+## Phases
+
+| Phase | Steps | Status |
+|---|---|---|
+| 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done on Mac; the Windows CI run comes with the first push |
+| 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done on Mac (24 tests); Windows not yet run |
+| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | |
+| 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
+| 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
+| 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
+| 6. The UI in WebKit | CSS fixes (needs before/after screenshots and approval); a 1.x release that moves localStorage preferences into a file | |
+| 7. Release | Parity list (all 114 methods, plus what 1.x gained meanwhile); real name and id; trial on Mac; release as 2.0 through the normal update | |
+
+## Phase 1 notes
+
+- **Checked on Mac:**
+  - The 24 core tests pass.
+  - 1.x's own typecheck and tests still pass on this branch.
+  - The app signs in through the Rust core against the fake GitHub and lists repositories.
+  - The window follows the light/dark setting.
+- **Not yet checked on Windows:** dugite's Windows Git layout, hiding the console window of `git.exe`, the locale lookup, opening URLs and the clipboard. The `v2` workflow runs the core tests there once the branch is pushed.
+
+- **Ported API methods:** `appInfo`, `setLanguage`, `setTheme`, `setTutorialSeen`, `setWriteProperties`, `setSharing` (settings part), `currentUser`, `startSignIn`, `waitSignIn`, `cancelSignIn`, `openSignInPage`, `openInstallPage`, `signOut`, `listRepos`, `listOrgs`, `createRepo`, `knownVaults`.
+- **On purpose different from 1.x:**
+  - Keys in `settings.json` that v2 does not know are kept, not dropped. A later 1.x setting then survives a trip through v2.
+  - The system language for the first start is read from macOS's AppleLanguages or Windows' LocaleName, instead of Electron's `getPreferredSystemLanguages`.
+- **Left for later phases:**
+  - Sharing presence after `setSharing` (phase 3).
+  - Finding the Google client secret (phase 4).
+  - `setMyStatus` (phase 3).
+  - The menu refresh after `setLanguage` (phase 5).
