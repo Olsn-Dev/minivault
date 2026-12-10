@@ -255,7 +255,7 @@ No. Your CAD files live in your **private** repository. This repository only con
 <details>
 <summary><b>What if someone forgets to check in before going on vacation?</b></summary>
 
-Someone with access can **force unlock** the file. MiniVault warns clearly, because the person who had it checked out can then no longer check in their changes. Their changes are not deleted from their computer.
+An admin of the vault can **force unlock** the file. MiniVault warns clearly, because the person who had it checked out can then no longer check in their changes. Their changes are not deleted from their computer. When GitHub does not let MiniVault release the lock itself, the person's own MiniVault is asked to release it instead: it does so the next time it runs, and only if the file has not been changed there.
 </details>
 
 <details>
@@ -298,6 +298,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Google Drive storage as a beta, with switching back to GitHub (1.2.0)
 - [x] Comments on change orders and checks, a Comments tab, your own status, copy diagnostics (1.2.1)
 - [x] Smaller and lighter app, narrow windows, columns, report from the app, steadier locks (1.2.2)
+- [x] Release requests, release unchanged, also check in, "did you mean", name checks, test connection, settings tabs (1.2.3)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)

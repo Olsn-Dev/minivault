@@ -4,6 +4,23 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-10
+
+### Added
+- **Release unchanged.** One button next to *My check-outs* undoes the check-out of every file you have checked out but not changed, so the team can use them. Nothing is lost. When you quit with files checked out, MiniVault offers the same.
+- **Also check in.** Checking in an assembly or a drawing also offers the parts, sub-assemblies and drawings that belong with it and that you have checked out or added, changed or not (unchanged ones are only released). A part or assembly offers its drawings too. Files someone else has checked out are shown but cannot be picked (#4).
+- **"Use …?" for missing references.** When an assembly uses a file that is not in the vault, MiniVault suggests the vault file it most likely means (the same name written differently, such as `Skal.SLDPRT` and `Skal .SLDPRT`, a newer number such as `_v2` and `_v3`, or a small typo) and uses it with one click.
+- **More checks in the Check tab:** parts that are not used in any assembly or drawing, and file names that cause trouble between Mac and Windows (a space before the dot or at the end, characters or names Windows does not allow, very long paths, and names that differ only in upper and lower case).
+- **Test connection** under **Settings → Troubleshooting** does what a check-out needs, one step at a time (sign-in, access to the vault, fetching from GitHub, reading the check-outs) and shows which step fails. It changes nothing.
+- **SolidWorks on Windows:** files that are already open read-only in SolidWorks become writable there right after you check them out, so you can save without reloading. The dialog before opening an assembly can check out the files it uses too.
+
+### Changed
+- **Force unlock is for the vault's admins only.** GitHub refuses it for apps, even for admins, so MiniVault then asks the owner's MiniVault to release the file instead. It does so the next time it runs, and only if the file has not been changed there; a changed file keeps its check-out and the owner is told (#5).
+- **Old names in drawings** are shown as *Old reference* instead of *Not in the vault*, when the drawing also shows an assembly that is found: SolidWorks finds the part through the assembly, and the name updates when the drawing is saved again.
+- **Settings** is split into tabs: *Vault*, *This computer*, *SolidWorks* and *Troubleshooting*.
+- **A calmer bar at the bottom:** check out, check in, undo, save temporarily and open first, then comments and history. *Release revision*, *Move*, *Delete* and *Force unlock* are under *More*.
+- **Easier to read:** secondary text and the status colors have more contrast, the vault name in the sidebar is no longer in capitals, notices that are not errors are yellow instead of red, and keyboard focus shows on every control. MiniVault follows the system's *Reduce motion* and *Increase contrast* settings.
+
 ## [1.2.2] - 2026-12-09
 
 ### Added

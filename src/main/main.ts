@@ -1248,7 +1248,8 @@ function createWindow() {
     const choice = dialog.showMessageBoxSync(win, {
       type: 'question',
       buttons,
-      defaultId: unchanged ? 1 : cancel,
+      // Not releasing by default: SolidWorks may hold unsaved changes that MiniVault cannot see.
+      defaultId: cancel,
       cancelId: cancel,
       message: t(lang, 'close.title', { count: myCheckouts }),
       detail: t(lang, unchanged ? 'close.detailUnchanged' : 'close.detail', { count: unchanged }),
