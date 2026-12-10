@@ -33,3 +33,34 @@ test('without SolidWorks every file gets an error instead of a crash', async () 
   assert.equal(r.length, 1);
   assert.ok(r[0].error);
 });
+
+test('the bridge calls COM objects by name, also with arguments and properties', { skip: process.platform !== 'win32' }, () => {
+  // The helpers from the script, run against a COM object every Windows has (no SolidWorks needed).
+  const helpers = BRIDGE_SCRIPT.slice(BRIDGE_SCRIPT.indexOf('$Invoke ='), BRIDGE_SCRIPT.indexOf('function Get-DocType'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minivault-ps-'));
+  try {
+    const file = path.join(dir, 'helpers.ps1');
+    fs.writeFileSync(file, '﻿' + helpers + `
+$ErrorActionPreference = 'Stop'
+$d = New-Object -ComObject Scripting.Dictionary
+Set-Prop $d 'CompareMode' 1
+[void](Call $d 'Add' 'a' 7)
+[void](Call $d 'Add' 'b' $false)
+"compare=" + (Prop $d 'CompareMode')
+"count=" + (Prop $d 'Count')
+"a=" + (Prop $d 'Item' 'a')
+"b=" + (Prop $d 'Item' 'b')
+"exists=" + (Call $d 'Exists' 'a')
+"nothing=" + ($NoObject -is [Runtime.InteropServices.DispatchWrapper])
+`);
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { encoding: 'utf8' });
+    assert.match(out, /compare=1/);
+    assert.match(out, /count=2/);
+    assert.match(out, /a=7/);
+    assert.match(out, /b=False/);
+    assert.match(out, /exists=True/);
+    assert.match(out, /nothing=True/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

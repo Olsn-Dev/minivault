@@ -4,6 +4,12 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-10
+
+### Fixed
+- **SolidWorks on Windows:** on some computers every call from MiniVault to SolidWorks failed with `TYPE_E_ELEMENTNOTFOUND` (0x8002802B), so files open in SolidWorks stayed read-only after a check-out. MiniVault now calls SolidWorks in a way that does not depend on that lookup. This also applies to writing the version and revision into files and to saving PDF and STEP copies.
+- Errors from SolidWorks are now included in **Copy diagnostics**.
+
 ## [1.2.3] - 2026-12-10
 
 ### Added

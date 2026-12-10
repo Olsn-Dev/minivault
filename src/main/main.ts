@@ -277,7 +277,15 @@ function shareSummariesSoon(delay = 5_000) {
 
 /** The property writer for vaults, when the user turned it on and SolidWorks can be used. */
 function propertyWriter() {
-  return process.platform === 'win32' && settings.writeProperties ? writeProperties : undefined;
+  return process.platform === 'win32' && settings.writeProperties
+    ? async (files: Parameters<typeof writeProperties>[0]) => rememberSolidWorks('write properties', await writeProperties(files))
+    : undefined;
+}
+
+/** SolidWorks' answers that are errors go into "Copy diagnostics", so they can be found later. */
+function rememberSolidWorks<T extends { file: string; error?: string }>(what: string, results: T[]): T[] {
+  for (const r of results) if (r.error) rememberError(`SolidWorks (${what}) ${path.basename(r.file)}: ${r.error}`);
+  return results;
 }
 
 function requireVault(): Vault {
@@ -595,9 +603,8 @@ const api: MiniVaultApi = {
       // Files already open in SolidWorks are read-only there: make them writable at once.
       const sw = r.locked.filter((p) => /\.(sldprt|sldasm|slddrw)$/i.test(p));
       if (sw.length && (await solidWorksAvailable())) {
-        const results = await makeWritableInSolidWorks(sw.map((p) => path.join(v.dir, p)));
+        const results = rememberSolidWorks('make writable', await makeWritableInSolidWorks(sw.map((p) => path.join(v.dir, p))));
         const failed = results.filter((x) => x.error);
-        for (const f of failed) console.warn('could not make writable in SolidWorks:', f.file, f.error);
         return {
           ...view,
           solidWorksTried: failed.length === 0,
@@ -729,7 +736,7 @@ const api: MiniVaultApi = {
           .map((r) => ({ path: r.path, file: path.join(dir, ...r.path.split('/')) }))
           .map((x) => ({ ...x, target: exportTarget(x.file) }))
           .filter((x): x is { path: string; file: string; target: string } => Boolean(x.target));
-        const res = await exportFiles(jobs.map(({ file, target }) => ({ file, target })));
+        const res = rememberSolidWorks('export', await exportFiles(jobs.map(({ file, target }) => ({ file, target }))));
         res.forEach((r, i) => (r.error ? failed.push({ path: jobs[i].path, error: r.error }) : converted++));
       }
       await outside('show export', () => shell.openPath(dir));
