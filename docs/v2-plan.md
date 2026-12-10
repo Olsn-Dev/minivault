@@ -41,7 +41,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 | 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Done (the parts listed below wait for phases 3–5) |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | Done (the parts listed below wait for phases 4–5) |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | Done (the SolidWorks bridge must still be tried on Windows with SolidWorks) |
-| 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
+| 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | Done (the scheme, single instance and notification clicks wait for the real identity in phase 7) |
 | 6. The UI in WebKit | CSS fixes (needs before/after screenshots and approval); a 1.x release that moves localStorage preferences into a file | |
 | 7. Release | Parity list (all 114 methods, plus what 1.x gained meanwhile); real name and id; trial on Mac; release as 2.0 through the normal update | |
 
@@ -131,3 +131,9 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
     - **Differs from 1.x for now:** clicking a notification does not open the file (that needs UNUserNotificationCenter on macOS and an installed app id on Windows: phase 7). Locking counts within 30 seconds rather than at once, and going to sleep is not told to the team (the app cannot share anything while asleep, and 1.x goes back to online on wake anyway). The development build shows notifications as Terminal on macOS.
     - **For the user to try, never a test:** the first notification makes macOS ask for permission.
   - **Was left (now done above):** notifications (the first one asks macOS for permission; the user answers that, never a test), and away when the computer is idle or locked.
+
+## Phase 6 notes
+
+- **Comparing:** `node src-tauri/scripts/side-by-side.ts` starts 1.x (Electron) and v2 next to each other against the same fake servers, signed in as bertil in a test vault, each with its own temporary settings folder.
+- **First comparison (the file list):** the same layout, text and colours. The one difference seen: `<select>` boxes (theme and language in the sidebar, and every other select) get WebKit's up/down arrows instead of Chromium's chevron.
+  - **Proposed fix, waiting for approval:** `appearance: none` with a drawn chevron in `src/renderer/styles.css`, so both engines show the same arrow. Tried only in the generated v2 web folder so far.
