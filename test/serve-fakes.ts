@@ -16,12 +16,19 @@
 //     answers {"ok":true,"value":...} or {"ok":true,"error":"<message key>"} for a VaultError
 //   {"cmd":"lfs-fail","uploads":true,"unlock":false}   make the fake LFS server fail uploads or unlocks
 //   {"cmd":"vault-edit","file":"Docs/notes.txt","size":120,"seed":5}   anna checks in a new version
+//   {"cmd":"sw-write","file":"...","type":"ASSEMBLY","refs":[...],"preview":true,"props":{...}}   a test SolidWorks file
+//   {"cmd":"sw-read","file":"..."}   1.x's readSolidWorks (the preview as base64)
+//   {"cmd":"structure-build","files":[...],"extras":{...}}   1.x's buildStructure
+//   {"cmd":"vault-sw","files":[{"path":"Asm/top.sldasm","type":"ASSEMBLY","refs":[...]}]}   anna checks in SolidWorks files
 // Users: anna (1), bertil (2); organization: team. Stops when stdin closes.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
 import { git } from '../src/core/git.ts';
 import { Vault } from '../src/core/vault.ts';
+import { readSolidWorks } from '../src/core/solidworks.ts';
+import { buildStructure } from '../src/core/structure.ts';
+import { PNG, swFile, type FixtureProps, type FixtureRef } from './sw-fixture.ts';
 import { startFakeGitHub, tokenFor } from './fake-github.ts';
 import { startLfsServer } from './lfs-server.ts';
 
@@ -97,6 +104,12 @@ async function vaultMore() {
 }
 
 const rl = readline.createInterface({ input: process.stdin });
+/** A test SolidWorks file from a command: `preview` true = a small PNG, a string = base64 of one. */
+function swTestFile(self: string, c: { type?: FixtureRef['type']; refs?: FixtureRef[]; preview?: boolean | string; props?: FixtureProps }): Buffer {
+  const preview = c.preview === true ? PNG : typeof c.preview === 'string' ? Buffer.from(c.preview, 'base64') : undefined;
+  return swFile(self, c.type ?? 'PART', c.refs ?? [], preview, c.props);
+}
+
 rl.on('line', (line) => void handle(line));
 async function handle(line: string) {
   if (!line.trim()) return;
@@ -132,6 +145,33 @@ async function handle(line: string) {
       await fsp.writeFile(abs, bytes(c.size, c.seed));
       const r = await anna.checkin([c.file], `Edit ${c.file}`);
       if (r.status !== 'done') throw new Error(`check-in of ${c.file}: ${r.status}`);
+      return console.log(JSON.stringify({ ok: true }));
+    }
+    if (c.cmd === 'sw-write') {
+      await fsp.mkdir(path.dirname(c.file), { recursive: true });
+      await fsp.writeFile(c.file, swTestFile(path.basename(c.file), c));
+      return console.log(JSON.stringify({ ok: true }));
+    }
+    if (c.cmd === 'sw-read') {
+      const r = readSolidWorks(await fsp.readFile(c.file), c.file);
+      const value = JSON.parse(JSON.stringify({ ...r, preview: r.preview?.toString('base64') }));
+      return console.log(JSON.stringify({ ok: true, value }));
+    }
+    if (c.cmd === 'structure-build') {
+      return console.log(JSON.stringify({ ok: true, value: JSON.parse(JSON.stringify(buildStructure(c.files, c.extras ?? {}))) }));
+    }
+    if (c.cmd === 'vault-sw') {
+      const anna = await Vault.open(path.join(root, 'anna'), vaultOpts('anna'));
+      const paths: string[] = c.files.map((f: { path: string }) => f.path);
+      const tracked = new Set((await git(['ls-files', '-z', '--', ...paths], anna.dir, vaultOpts('anna'))).stdout.split('\0').filter(Boolean));
+      if (tracked.size) await anna.checkout([...tracked]);
+      for (const f of c.files) {
+        const abs = path.join(anna.dir, f.path);
+        await fsp.mkdir(path.dirname(abs), { recursive: true });
+        await fsp.writeFile(abs, swTestFile(path.basename(f.path), f));
+      }
+      const r = await anna.checkin(paths, c.message ?? 'SolidWorks files');
+      if (r.status !== 'done') throw new Error(`check-in: ${r.status}`);
       return console.log(JSON.stringify({ ok: true }));
     }
     if (c.cmd === 'vault-status') {

@@ -140,13 +140,14 @@ fn main() {
         });
     }
 
-    // Tell the team this person is online every 2 minutes (startPresence in main.ts). Being away
+    // Tell the team this person is online every 2 minutes (startPresence in main.ts), and share
+    // file summaries a little after opening, check-in and release (shareSummariesSoon). Being away
     // when the computer is idle or locked comes with the app shell (phase 5).
     {
         let core = core.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(5));
-            core.presence_tick();
+            core.tick();
         });
     }
 

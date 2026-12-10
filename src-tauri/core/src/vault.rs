@@ -11,7 +11,9 @@
 //! the user's language.
 
 mod board;
-pub use board::{kind_of, BoardData};
+mod sw;
+pub use board::BoardData;
+pub use crate::structure::kind_of;
 
 use crate::error::Error;
 use crate::git::{git, retry_ref_race, GitAuth, GitContext, GitError, GitIdentity, RunOptions, RunResult};
@@ -234,6 +236,11 @@ pub struct Vault {
     storage_cache: Mutex<Option<(String, Value)>>,
     /// Board writes one at a time (the queue in notes.ts).
     board_queue: Mutex<()>,
+    /// SolidWorks files read (solidworks.json), loaded on first use.
+    sw_cache: Mutex<Option<serde_json::Map<String, Value>>>,
+    /// File summaries seen on the board, and when the board was last downloaded for them.
+    summary_cache: Mutex<HashMap<String, Value>>,
+    summary_fetched_at: Mutex<i64>,
     http: ureq::Agent,
 }
 
@@ -253,6 +260,9 @@ impl Vault {
             version_cache: Mutex::new(None),
             storage_cache: Mutex::new(None),
             board_queue: Mutex::new(()),
+            sw_cache: Mutex::new(None),
+            summary_cache: Mutex::new(HashMap::new()),
+            summary_fetched_at: Mutex::new(0),
             http,
         }
     }

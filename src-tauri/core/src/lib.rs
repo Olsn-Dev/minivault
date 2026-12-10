@@ -10,11 +10,14 @@ pub mod github;
 pub mod google_store;
 pub mod i18n;
 pub mod settings;
+pub mod solidworks;
+pub mod structure;
 pub mod token_keeper;
 pub mod token_store;
 pub mod vault;
 mod files;
 pub mod paths;
+pub mod picture;
 
 /// Milliseconds since 1970, like `Date.now()`.
 pub fn now_ms() -> i64 {

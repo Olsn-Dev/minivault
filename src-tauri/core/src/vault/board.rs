@@ -11,6 +11,7 @@
 //! parents, so it never builds up history.
 
 use super::{app_err, Res, Vault, UPSTREAM};
+use crate::structure::kind_of;
 use crate::error::Error;
 use crate::git::{git, retry_ref_race, RunOptions};
 use regex::Regex;
@@ -196,23 +197,13 @@ pub(super) fn parse_batch(out: &str, count: usize) -> Vec<Option<String>> {
     result
 }
 
-/// SolidWorks file kind from the name (kindOf in structure.ts).
-pub fn kind_of(name: &str) -> Option<&'static str> {
-    match name.rsplit('.').next().map(str::to_lowercase).as_deref() {
-        Some("sldasm") => Some("assembly"),
-        Some("sldprt") => Some("part"),
-        Some("slddrw") => Some("drawing"),
-        _ => None,
-    }
-}
-
 impl Vault {
-    fn run_input(&self, args: &[&str], input: &str) -> Res<String> {
+    pub(super) fn run_input(&self, args: &[&str], input: &str) -> Res<String> {
         Ok(git(args, &self.dir, &self.ctx(), &RunOptions { input: Some(input.to_string()), ..Default::default() })?.stdout)
     }
 
     /// Downloads the newest board. False when there is none on the server yet.
-    fn board_fetch(&self) -> Res<bool> {
+    pub(super) fn board_fetch(&self) -> Res<bool> {
         let r = retry_ref_race(|| self.g_soft(&["fetch", "--no-tags", "origin", &format!("+refs/heads/{NOTES_BRANCH}:{REMOTE_REF}")]))?;
         if r.exit_code == 0 {
             return Ok(true);
@@ -225,12 +216,12 @@ impl Vault {
         Err(Error::Other(if r.stderr.trim().is_empty() { "git fetch failed".into() } else { r.stderr.trim().to_string() }))
     }
 
-    fn board_head(&self) -> Option<String> {
+    pub(super) fn board_head(&self) -> Option<String> {
         let r = self.g_soft(&["rev-parse", "--verify", "--quiet", &format!("{REMOTE_REF}^{{commit}}")]).ok()?;
         (r.exit_code == 0).then(|| r.stdout.trim().to_string())
     }
 
-    fn board_read(&self, commit: Option<&str>) -> Res<BoardData> {
+    pub(super) fn board_read(&self, commit: Option<&str>) -> Res<BoardData> {
         let mut b = BoardData { settings: json!({ "requireReview": false }), storage: json!({ "kind": "github-lfs" }), ..Default::default() };
         let Some(commit) = commit else { return Ok(b) };
         static FILE: OnceLock<Regex> = OnceLock::new();
@@ -278,12 +269,20 @@ impl Vault {
     }
 
     /// Applies a change on top of the newest board and uploads it; retries if someone was faster.
-    fn board_write(&self, message: &str, mut change: impl FnMut(&BoardData) -> Res<Edit>) -> Res<()> {
+    fn board_write(&self, message: &str, change: impl FnMut(&BoardData) -> Res<Edit>) -> Res<()> {
+        self.board_write_if(message, change, |_| true)
+    }
+
+    /// As board_write, but skips the upload when `worth(parent)` says there is nothing new.
+    pub(super) fn board_write_if(&self, message: &str, mut change: impl FnMut(&BoardData) -> Res<Edit>, worth: impl Fn(Option<&str>) -> bool) -> Res<()> {
         let _queue = self.board_queue.lock().unwrap_or_else(|e| e.into_inner());
         static REJECTED: OnceLock<Regex> = OnceLock::new();
         for _ in 0..5 {
             self.board_fetch()?;
             let parent = self.board_head();
+            if !worth(parent.as_deref()) {
+                return Ok(());
+            }
             let (put, remove) = change(&self.board_read(parent.as_deref())?)?;
             if put.is_empty() && remove.is_empty() {
                 return Ok(());

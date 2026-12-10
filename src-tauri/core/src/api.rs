@@ -100,6 +100,8 @@ pub const PORTED: &[&str] = &[
     "protectRevisions",
     "myStatus",
     "setMyStatus",
+    "structure",
+    "preview",
 ];
 
 /// What the core asks of the window side.
@@ -145,6 +147,9 @@ pub struct App {
     /// GitHub login -> display name, for lock owners.
     display_names: Mutex<HashMap<String, String>>,
     presence: Mutex<PresenceState>,
+    /// When to share file summaries next (ms since 1970; 0 = not planned), and whether it runs.
+    summaries_due: Mutex<i64>,
+    summaries_running: AtomicBool,
 }
 
 /// What this computer last told the team about this person (see share_presence).
@@ -185,6 +190,8 @@ impl App {
             vault: Mutex::new(None),
             display_names: Mutex::new(HashMap::new()),
             presence: Mutex::new(PresenceState::default()),
+            summaries_due: Mutex::new(0),
+            summaries_running: AtomicBool::new(false),
             user: Mutex::new(None),
             pending: Mutex::new(None),
             platform: if cfg!(windows) { "win32" } else { "darwin" },
@@ -309,8 +316,16 @@ impl App {
             "repairVault" => self.wrap(|| Ok(self.require_vault()?.repair()?.to_json())),
             // Making checked-out files writable in an open SolidWorks comes with the SolidWorks bridge.
             "checkout" => self.wrap(|| Ok(self.require_vault()?.checkout(&strings(&arg(0)), &strings(&arg(1)))?.to_json())),
-            "checkin" => self.wrap(|| Ok(self.require_vault()?.checkin(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json())),
-            "resumeUpload" => self.wrap(|| Ok(self.require_vault()?.resume_pending()?.to_json())),
+            "checkin" => self.wrap(|| {
+                let r = self.require_vault()?.checkin(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json();
+                self.share_summaries_soon(5_000);
+                Ok(r)
+            }),
+            "resumeUpload" => self.wrap(|| {
+                let r = self.require_vault()?.resume_pending()?.to_json();
+                self.share_summaries_soon(5_000);
+                Ok(r)
+            }),
             "undoCheckout" => self.wrap(|| self.require_vault()?.undo_checkout(&strings(&arg(0)), arg(1) == Value::Bool(true))),
             "forceUnlock" => self.wrap(|| self.force_unlock(&str_arg(&arg(0)))),
             "addFiles" => self.wrap(|| self.add_files(&arg(0), &arg(1))),
@@ -344,10 +359,33 @@ impl App {
                 self.require_vault()?.delete_snapshots(ids.as_deref());
                 Ok(Value::Null)
             }),
-            // Sharing file summaries before the files go comes with phase 3.
             "setViewOnly" => self.wrap(|| {
-                self.require_vault()?.set_view_only(arg(0) == Value::Bool(true))?;
+                let v = self.require_vault()?;
+                let on = arg(0) == Value::Bool(true);
+                if on {
+                    // Share what this computer knows about its files before they are removed from it.
+                    loop {
+                        match v.publish_summaries() {
+                            Ok(n) if n >= 200 => continue,
+                            Ok(_) => break,
+                            Err(e) => {
+                                eprintln!("sharing file summaries failed: {e}");
+                                break;
+                            }
+                        }
+                    }
+                }
+                v.set_view_only(on)?;
+                if !on {
+                    self.share_summaries_soon(5_000);
+                }
                 Ok(Value::Null)
+            }),
+            "structure" => self.wrap(|| self.require_vault()?.structure()),
+            "preview" => self.wrap(|| {
+                let png = self.require_vault()?.preview(&str_arg(&arg(0)))?;
+                let size = arg(1).as_f64().filter(|s| s.is_finite() && *s >= 1.0).unwrap_or(1.0) as u32;
+                Ok(png.and_then(|b| crate::picture::data_url(&b, size)).map_or(Value::Null, Value::String))
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
@@ -457,9 +495,10 @@ impl App {
                 self.my_status()
             }
             "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
-            // Releasing does not yet share file summaries (phase 3) or write SolidWorks properties.
+            // Writing SolidWorks properties at release comes with the SolidWorks bridge (phase 4).
             "release" => self.wrap(|| {
                 let r = self.require_vault()?.release(&strings(&arg(0)), &str_arg(&arg(1)))?;
+                self.share_summaries_soon(5_000);
                 Ok(json!({ "released": r.iter().map(|(p, l)| json!({ "path": p, "revision": l })).collect::<Vec<_>>() }))
             }),
             _ => json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": format!("{method} is not in v2 yet") } } }),
@@ -669,7 +708,8 @@ impl App {
         let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
         *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
         self.remember_vault(&r);
-        // Sharing file summaries and presence come with phase 3.
+        self.presence.lock().unwrap().due_at = crate::now_ms() + 3_000;
+        self.share_summaries_soon(15_000);
         Ok(r)
     }
 
@@ -697,6 +737,7 @@ impl App {
         }
         self.remember_vault(&r);
         self.presence.lock().unwrap().due_at = crate::now_ms() + 3_000;
+        self.share_summaries_soon(15_000);
         Ok(r)
     }
 
@@ -921,12 +962,47 @@ impl App {
         }
     }
 
-    /// Called by the shell every few seconds: shares presence when it is due.
-    pub fn presence_tick(&self) {
+    /// Called by the shell every few seconds: shares presence and file summaries when due.
+    pub fn tick(&self) {
         let due = self.presence.lock().unwrap().due_at;
         if due != 0 && crate::now_ms() >= due {
             self.share_presence();
         }
+        let due = *self.summaries_due.lock().unwrap();
+        if due != 0 && crate::now_ms() >= due {
+            *self.summaries_due.lock().unwrap() = 0;
+            self.share_summaries();
+        }
+    }
+
+    /// Shares summaries of the files on this computer a little later, so that computers that
+    /// only view the vault can show the structure (shareSummariesSoon in main.ts).
+    fn share_summaries_soon(&self, delay_ms: i64) {
+        *self.summaries_due.lock().unwrap() = crate::now_ms() + delay_ms;
+    }
+
+    /// Up to 200 per round; keeps going while there are more. Errors are only logged: it is
+    /// tried again after the next check-in or the next time the vault is opened.
+    pub fn share_summaries(&self) {
+        let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
+        if self.summaries_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        loop {
+            let still_open = self.vault.lock().unwrap().as_ref().is_some_and(|(o, _)| Arc::ptr_eq(o, &v));
+            if !still_open {
+                break;
+            }
+            match v.publish_summaries() {
+                Ok(n) if n >= 200 => continue,
+                Ok(_) => break,
+                Err(e) => {
+                    eprintln!("sharing file summaries failed: {e}");
+                    break;
+                }
+            }
+        }
+        self.summaries_running.store(false, Ordering::SeqCst);
     }
 
     /// Away because the computer is locked, asleep or idle (the shell knows); tells the team on a change.

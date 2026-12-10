@@ -301,6 +301,8 @@ fn the_board_team_and_presence_are_reached_through_the_api() {
     assert_eq!(value(a.call("board", &[]))["settings"]["requireReview"], false, "only true turns it on");
     assert_eq!(error_key(&a.call("addLink", &[json!("a.sldprt"), json!("b.sldprt"), json!("2")])), "err.linkNotAssembly");
     assert_eq!(value(a.call("honorRelease", &[json!("nope")])), json!({ "result": "gone" }));
+    assert_eq!(value(a.call("structure", &[])), json!({ "nodes": {}, "usedIn": {}, "drawings": {}, "roots": [], "staleDrawings": {} }));
+    assert_eq!(value(a.call("preview", &[json!("readme.txt"), json!(64)])), Value::Null);
 
     let names = value(a.call("names", &[json!(["anna", "bad login!", "bertil"])]));
     assert_eq!(names.as_object().unwrap().keys().collect::<Vec<_>>(), ["anna", "bertil"], "bad logins are left out");

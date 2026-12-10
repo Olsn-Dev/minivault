@@ -39,7 +39,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 | 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done |
 | 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
 | 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Done (the parts listed below wait for phases 3–5) |
-| 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
+| 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | Done (the parts listed below wait for phases 4–5) |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
 | 6. The UI in WebKit | CSS fixes (needs before/after screenshots and approval); a 1.x release that moves localStorage preferences into a file | |
@@ -102,7 +102,10 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 ## Phase 3 notes
 
 - **Part 1, the board (done):** comments and to-dos with pictures, file requests and release requests, reviews, change orders, added files and ignored references, hidden issues, vault settings, presence and own status, display names, and the team methods (`team`, `invite`, `removeMember`, `cancelInvitation`, `protectRevisions`). The board is written exactly as 1.x writes it, and tests check both ways that each version reads what the other wrote, and that both refuse the same things. `release` reads the review requirement through the new board code. A forced unlock that GitHub refuses (#5) now asks the owner's MiniVault to release the file. The shell shares presence every 2 minutes and says goodbye on exit and when the vault is closed.
-- **Part 2, the structure (next):** the SolidWorks reader (`solidworks.ts`), `structure.ts`, file summaries on the board, and sharing them after check-in, release and before view-only.
+- **Part 2, the structure (done):** the SolidWorks reader (`solidworks.ts`), `buildStructure` (`structure.ts`), the cache of read files and previews in `.git/minivault` (same format and names as 1.x, so both use it), previews, out-of-date drawings, and file summaries on the board. Summaries are shared after opening, check-in and release, and before view-only removes the files. Tests check that the reader and the structure give exactly what 1.x gives, and that each version reads the other's summaries.
+  - v2 shares previews in summaries as PNG (200, 150 or 100 pixels wide, at most 48 KB); 1.x shares JPEG. Both read either.
+  - Sorting by name follows ICU's root order closely, not exactly: JavaScript's `localeCompare` uses the computer's language, so 1.x does not sort the same everywhere either.
+  - The bill of materials, the totals and the grouping by assembly in `structure.ts` stay in the interface, which still runs them. `exportBom` and `exportList` save with a dialog (phase 5).
 - **Left for phase 5:** away when the computer is idle or locked (the shell must watch for it; `set_auto_away` is ready), and the last opened file in presence (comes with opening files).
 
 - **1.x bug found by the comparison tests:** `requestReview` for a file that is not on the server is accepted in 1.x. Without `--verify`, `git rev-parse` prints the name back, so 1.x stores that name as the version. v2 gives `err.notOnServer`, which is what 1.x's code meant to do. Fix it in 1.x too.
