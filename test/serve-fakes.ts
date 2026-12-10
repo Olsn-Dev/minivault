@@ -14,6 +14,7 @@
 //   {"cmd":"vault-status","dir":"...","user":"bertil"}   1.x's Vault.status() of a folder
 //   {"cmd":"vault-call","dir":"...","user":"bertil","method":"getLatest","args":[{}]}   any Vault method;
 //     answers {"ok":true,"value":...} or {"ok":true,"error":"<message key>"} for a VaultError
+//   {"cmd":"lfs-fail","uploads":true,"unlock":false}   make the fake LFS server fail uploads or unlocks
 //   {"cmd":"vault-edit","file":"Docs/notes.txt","size":120,"seed":5}   anna checks in a new version
 // Users: anna (1), bertil (2); organization: team. Stops when stdin closes.
 import fsp from 'node:fs/promises';
@@ -117,6 +118,11 @@ async function handle(line: string) {
         if (!key) throw e;
         return console.log(JSON.stringify({ ok: true, error: key }));
       }
+    }
+    if (c.cmd === 'lfs-fail') {
+      lfs.failUploads = c.uploads === true;
+      lfs.failUnlock = c.unlock === true;
+      return console.log(JSON.stringify({ ok: true }));
     }
     if (c.cmd === 'vault-edit') {
       const anna = await Vault.open(path.join(root, 'anna'), vaultOpts('anna'));

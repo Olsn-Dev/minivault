@@ -199,3 +199,48 @@ fn a_new_vault_is_set_up_opened_again_and_its_status_read() {
     assert_eq!(a.call("knownVaults", &[]), json!([]));
     assert_eq!(error_key(&a.call("openVault", &[json!(dir)])), "err.notAVault");
 }
+
+#[test]
+fn the_vault_methods_are_reached_through_the_api_with_the_ui_argument_shapes() {
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let parent = TempDir::new("mv2-parent");
+    let src = TempDir::new("mv2-src");
+    let a = app(&gh, &ud);
+    sign_in(&mut gh, &a, "anna", true);
+    value(a.call("createRepo", &[Value::Null, json!("cad")]));
+    value(a.call("setupVault", &[json!("anna"), json!("cad"), json!(parent.path()), json!(false), json!(false)]));
+    let part = src.path().join("plate.sldprt");
+    std::fs::write(&part, "plate").unwrap();
+    std::fs::write(src.path().join("readme.txt"), "hi").unwrap();
+
+    // Only absolute paths to files are added; no folder means the vault's top folder.
+    let added = value(a.call("addFiles", &[json!([part, "relative.txt", src.path()]), json!("Parts")]));
+    assert_eq!(added, json!(["Parts/plate.sldprt"]));
+    assert_eq!(value(a.call("addFiles", &[json!([src.path().join("readme.txt")]), Value::Null])), json!(["readme.txt"]));
+    assert_eq!(value(a.call("addFiles", &[json!("not a list"), Value::Null])), json!([]));
+    assert_eq!(error_key(&a.call("checkin", &[json!(["Parts/plate.sldprt", "readme.txt"]), json!("")])), "err.commentRequired");
+    assert_eq!(value(a.call("checkin", &[json!(["Parts/plate.sldprt", "readme.txt"]), json!("First")])), json!({ "status": "done" }));
+    assert_eq!(value(a.call("resumeUpload", &[])), json!({ "status": "done" }));
+    assert_eq!(value(a.call("getLatest", &[Value::Null])), json!({ "ok": true, "updated": [] }));
+    assert_eq!(value(a.call("newerOf", &[json!(["Parts/plate.sldprt"])])), json!([]));
+    assert_eq!(value(a.call("updateFiles", &[json!(["Parts/plate.sldprt"])])), json!({ "ok": true, "updated": [] }));
+    assert_eq!(value(a.call("repairVault", &[])), json!({ "repaired": false }));
+
+    // Check out, change, undo (needs `true` to throw the change away).
+    let co = value(a.call("checkout", &[json!(["Parts/plate.sldprt"]), Value::Null]));
+    assert_eq!(co, json!({ "locked": ["Parts/plate.sldprt"], "failed": [] }));
+    let file = parent.path().join("cad/Parts/plate.sldprt");
+    std::fs::write(&file, "changed").unwrap();
+    assert_eq!(value(a.call("undoCheckout", &[json!(["Parts/plate.sldprt"]), Value::Null])), json!({ "ok": false, "modified": ["Parts/plate.sldprt"] }));
+    let undone = value(a.call("undoCheckout", &[json!(["Parts/plate.sldprt"]), json!(true)]));
+    assert_eq!(undone["ok"], true);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "plate");
+
+    // Force unlock: anna owns the repository, so she is an admin.
+    value(a.call("checkout", &[json!(["Parts/plate.sldprt"]), json!([])]));
+    assert_eq!(value(a.call("forceUnlock", &[json!("Parts/plate.sldprt")])), json!({ "requested": false }));
+    assert_eq!(error_key(&a.call("forceUnlock", &[json!("Parts/plate.sldprt")])), "err.notCheckedOut");
+    let s = value(a.call("status", &[json!(true)]));
+    assert!(s["files"].as_array().unwrap().iter().all(|f| f["lockState"] == "available"), "{s}");
+}

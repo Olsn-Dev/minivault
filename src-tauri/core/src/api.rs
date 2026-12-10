@@ -46,6 +46,12 @@ pub const PORTED: &[&str] = &[
     "newerOf",
     "updateFiles",
     "repairVault",
+    "checkout",
+    "checkin",
+    "resumeUpload",
+    "undoCheckout",
+    "forceUnlock",
+    "addFiles",
 ];
 
 /// What the core asks of the window side.
@@ -232,6 +238,13 @@ impl App {
             "newerOf" => self.wrap(|| Ok(json!(self.require_vault()?.newer_of(&strings(&arg(0)))?))),
             "updateFiles" => self.wrap(|| Ok(self.require_vault()?.update_files(&strings(&arg(0)))?.to_json())),
             "repairVault" => self.wrap(|| Ok(self.require_vault()?.repair()?.to_json())),
+            // Making checked-out files writable in an open SolidWorks comes with the SolidWorks bridge.
+            "checkout" => self.wrap(|| Ok(self.require_vault()?.checkout(&strings(&arg(0)), &strings(&arg(1)))?.to_json())),
+            "checkin" => self.wrap(|| Ok(self.require_vault()?.checkin(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json())),
+            "resumeUpload" => self.wrap(|| Ok(self.require_vault()?.resume_pending()?.to_json())),
+            "undoCheckout" => self.wrap(|| self.require_vault()?.undo_checkout(&strings(&arg(0)), arg(1) == Value::Bool(true))),
+            "forceUnlock" => self.wrap(|| self.force_unlock(&str_arg(&arg(0)))),
+            "addFiles" => self.wrap(|| self.add_files(&arg(0), &arg(1))),
             _ => json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": format!("{method} is not in v2 yet") } } }),
         }
     }
@@ -495,6 +508,42 @@ impl App {
         out.insert("names".into(), Value::Object(owners.iter().map(|o| (o.clone(), json!(names.get(o).unwrap_or(o)))).collect()));
         out.insert("checkedAt".into(), json!(crate::iso_now()));
         Ok(Value::Object(out))
+    }
+}
+
+impl App {
+    /// Only admins may release someone else's file. GitHub refuses it for apps even then (#5);
+    /// asking the owner's MiniVault to release it instead comes with the shared board (phase 3).
+    fn force_unlock(&self, p: &str) -> Res<Value> {
+        let v = self.require_vault()?;
+        let (owner, repo) = self.vault_ref()?;
+        let team = self.github.team(&self.require_token()?, &owner, &repo)?;
+        if !team.is_admin {
+            return Err(Error::app("err.forceAdminOnly"));
+        }
+        v.force_unlock(p)?;
+        Ok(json!({ "requested": false }))
+    }
+
+    /// Only files (a dropped folder is skipped), given as full paths outside the vault.
+    fn add_files(&self, paths: &Value, dest: &Value) -> Res<Value> {
+        let v = self.require_vault()?;
+        let files: Vec<PathBuf> = paths
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()).collect())
+            .unwrap_or_default();
+        if files.is_empty() {
+            return Ok(json!([]));
+        }
+        let dest = if dest.is_null() { String::new() } else { str_arg(dest) };
+        Ok(json!(v.add_files(&files, &dest)?))
+    }
+
+    /// The open vault's owner and repository.
+    fn vault_ref(&self) -> Res<(String, String)> {
+        let g = self.vault.lock().unwrap();
+        let r = g.as_ref().map(|(_, r)| r.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))?;
+        Ok((r["owner"].as_str().unwrap_or("").to_string(), r["repo"].as_str().unwrap_or("").to_string()))
     }
 }
 

@@ -1207,6 +1207,363 @@ impl Vault {
         busy
     }
 
+    // ----- Check out -----
+
+    /// Gets the latest version, then locks the files. Files that cannot be locked are listed
+    /// with the reason; a stop for local changes or open files is in `blocked`.
+    pub fn checkout(&self, paths: &[String], overwrite: &[String]) -> Res<CheckoutResult> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let mut res = CheckoutResult::default();
+            for p in paths.iter().filter(|p| !is_lockable(p)) {
+                res.failed.push(CheckoutFailure { path: p.clone(), owner: None, error: Error::app("err.fileTypeNotLockable") });
+            }
+            let todo: Vec<&String> = paths.iter().filter(|p| is_lockable(p)).collect();
+            if todo.is_empty() {
+                return Ok(res);
+            }
+
+            // 1. Make sure we have the latest version before locking.
+            let latest = self.get_latest_inner(overwrite)?;
+            if !matches!(latest, GetLatestResult::Done { .. }) {
+                res.blocked = Some(latest);
+                return Ok(res);
+            }
+
+            // 2. Lock. Only files that exist on the server or on this computer (a new file).
+            for p in todo {
+                let on_server = self.g_soft(&["cat-file", "-e", &format!("HEAD:{p}")])?.exit_code == 0;
+                if !on_server && !self.dir.join(p).exists() {
+                    res.failed.push(CheckoutFailure { path: p.clone(), owner: None, error: app_err("err.notOnServer", json!({ "path": p })) });
+                    continue;
+                }
+                let r = self.lfs_lock(&["lfs", "lock", "--json", p])?;
+                if r.exit_code == 0 {
+                    res.locked.push(p.clone());
+                    continue;
+                }
+                let owner = self.locks().ok().and_then(|ls| ls.into_iter().find(|l| &l.path == p)).map(|l| l.owner);
+                if owner.as_deref() == Some(self.opts.me.as_str()) {
+                    res.locked.push(p.clone()); // already checked out by me
+                    continue;
+                }
+                let error = match &owner {
+                    Some(o) => app_err("err.lockedBy", json!({ "owner": o })),
+                    None if crate::git::is_transient_error(&r.stderr) => app_err("err.checkoutNetwork", json!({ "details": r.stderr.trim() })),
+                    None => app_err("err.checkoutFailed", json!({ "details": r.stderr.trim() })),
+                };
+                res.failed.push(CheckoutFailure { path: p.clone(), owner, error });
+            }
+
+            // 3. If someone checked in a new version between fetching and locking: get latest again.
+            if !res.locked.is_empty() {
+                self.fetch()?;
+                let changed: HashSet<String> = self.changed_upstream()?.into_iter().collect();
+                if res.locked.iter().any(|p| changed.contains(p)) {
+                    let again = self.get_latest_inner(&[])?;
+                    if !matches!(again, GetLatestResult::Done { .. }) {
+                        res.blocked = Some(again);
+                    }
+                }
+            }
+            self.enforce_read_only(None)?;
+            Ok(res)
+        })
+    }
+
+    /// `git lfs lock/unlock …`, tried again on a transient network error. Never fails on the
+    /// exit code (callers look at it).
+    fn lfs_lock(&self, args: &[&str]) -> Res<RunResult> {
+        Ok(crate::git::retry_transient(|| self.g_soft(args), 3, self.opts.retry_delay)?)
+    }
+
+    // ----- Check in -----
+
+    /// Checks in (commits) the files, uploads them and then releases their locks. An upload or
+    /// unlock that fails is kept in a journal and finished by resume_pending().
+    /// Writing version and revision into SolidWorks files comes with the SolidWorks bridge.
+    pub fn checkin(&self, paths: &[String], message: &str) -> Res<CheckinResult> {
+        self.serial(|| {
+            self.assert_writable()?;
+            if message.trim().is_empty() {
+                return Err(Error::app("err.commentRequired"));
+            }
+            if self.read_journal().is_some() {
+                return Err(Error::app("err.pendingUploadExists"));
+            }
+            self.repair_inner()?;
+            let locks = self.locks()?;
+            let lock_by_path: HashMap<&str, &LockInfo> = locks.iter().map(|l| (l.path.as_str(), l)).collect();
+            let (modified, untracked) = self.dirty_files()?;
+            let me = self.opts.me.as_str();
+            let mut to_unlock: Vec<String> = Vec::new();
+            let mut to_commit: Vec<String> = Vec::new();
+            for p in paths {
+                let is_new = untracked.contains(p);
+                let lock = lock_by_path.get(p.as_str());
+                if is_lockable(p) && !is_new {
+                    match lock {
+                        Some(l) if l.owner == me => to_unlock.push(p.clone()),
+                        Some(l) => return Err(app_err("err.lockedByOther", json!({ "path": p, "owner": l.owner }))),
+                        None => return Err(app_err("err.notCheckedOutByYou", json!({ "path": p }))),
+                    }
+                } else if let Some(l) = lock {
+                    if is_new && l.owner != me {
+                        return Err(app_err("err.lockedByOther", json!({ "path": p, "owner": l.owner })));
+                    }
+                    if l.owner == me {
+                        to_unlock.push(p.clone());
+                    }
+                }
+                if modified.contains(p) || is_new {
+                    to_commit.push(p.clone());
+                }
+            }
+
+            let abs: Vec<PathBuf> = to_commit.iter().map(|p| self.dir.join(p)).collect();
+            check_sizes(&abs, &to_commit)?;
+
+            // Journal first: if anything is interrupted we know what to unlock later.
+            self.write_journal(&to_unlock, &[])?;
+
+            let mut commit = None;
+            if !to_commit.is_empty() {
+                let run = || -> Res<String> {
+                    let mut add = vec!["add", "--"];
+                    add.extend(to_commit.iter().map(String::as_str));
+                    self.g(&add)?;
+                    let mut ci = vec!["commit", "-m", message.trim(), "--"];
+                    ci.extend(to_commit.iter().map(String::as_str));
+                    self.g(&ci)?;
+                    Ok(self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string())
+                };
+                match run() {
+                    Ok(c) => commit = Some(c),
+                    Err(e) => {
+                        self.write_journal(&[], &[])?;
+                        return Err(e);
+                    }
+                }
+            }
+            Ok(match self.push_and_unlock()? {
+                CheckinResult::Done { .. } => CheckinResult::Done { commit },
+                pending => pending,
+            })
+        })
+    }
+
+    /// Resumes an interrupted check-in (upload and unlock).
+    pub fn resume_pending(&self) -> Res<CheckinResult> {
+        self.serial(|| self.push_and_unlock())
+    }
+
+    fn write_journal(&self, unlock: &[String], tags: &[String]) -> Res<()> {
+        let p = self.journal_path();
+        if unlock.is_empty() && tags.is_empty() {
+            let _ = std::fs::remove_file(&p);
+            return Ok(());
+        }
+        let mut j = json!({ "unlock": unlock });
+        if !tags.is_empty() {
+            j["tags"] = json!(tags);
+        }
+        j["startedAt"] = json!(crate::iso_now());
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::files::write_atomic(&p, &serde_json::to_string_pretty(&j).unwrap())?;
+        Ok(())
+    }
+
+    fn push_and_unlock(&self) -> Res<CheckinResult> {
+        let journal = self.read_journal();
+        let list = |k: &str| -> Vec<String> {
+            journal.as_ref().and_then(|j| j[k].as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        let pending = |uploaded: bool, error: Error| Ok(CheckinResult::Pending { uploaded, error: to_vault_error(error) });
+        if let Err(e) = self.repair_inner() {
+            return pending(false, e);
+        }
+
+        // 1. Upload (LFS files first through pre-push, then commits). Retry if the server moved ahead.
+        let mut uploaded = false;
+        let mut attempt = 0;
+        while attempt < 4 && !uploaded {
+            attempt += 1;
+            let ahead = self.ahead_behind().map(|(a, _)| a).unwrap_or(1);
+            if !(ahead > 0 || !self.has_upstream()) {
+                uploaded = true;
+                break;
+            }
+            let r = self.g_soft(&["push", REMOTE, &format!("HEAD:refs/heads/{BRANCH}")])?;
+            if r.exit_code == 0 {
+                self.g_soft(&["fetch", REMOTE])?;
+                uploaded = true;
+                break;
+            }
+            let err = r.stderr;
+            static REJECTED: OnceLock<Regex> = OnceLock::new();
+            static HOOK: OnceLock<Regex> = OnceLock::new();
+            let rejected = REJECTED.get_or_init(|| Regex::new(r"(?i)non-fast-forward|fetch first|rejected").unwrap());
+            let hook = HOOK.get_or_init(|| Regex::new(r"(?i)pre-push|lfs").unwrap());
+            if rejected.is_match(&err) && !hook.is_match(&err) {
+                // Someone else uploaded meanwhile. Fetch and replay our check-ins on top.
+                if let Err(e) = self.fetch() {
+                    return pending(false, e);
+                }
+                match self.replay_on_server() {
+                    Err(e) => return pending(false, e),
+                    Ok(Replay::InUse(in_use)) => return pending(false, app_err("err.filesInUse", json!({ "paths": in_use.join(", ") }))),
+                    Ok(Replay::Failed(details)) => return pending(false, app_err("err.conflictWithServer", json!({ "details": details }))),
+                    Ok(Replay::Done) => continue,
+                }
+            }
+            // Errors from Google Drive storage come with phase 4.
+            return pending(false, app_err("err.uploadFailed", json!({ "details": err.trim() })));
+        }
+        if !uploaded {
+            return pending(false, Error::app("err.uploadFailedRetries"));
+        }
+
+        // Revisions carried over from moved files. The locks are kept until they are uploaded too.
+        let mut unlock = list("unlock");
+        let tags = list("tags");
+        if !tags.is_empty() {
+            let refs: Vec<String> = tags.iter().map(|t| format!("refs/tags/{t}")).collect();
+            let mut args = vec!["push", "--atomic", REMOTE];
+            args.extend(refs.iter().map(String::as_str));
+            let r = self.g_soft(&args)?;
+            if r.exit_code != 0 && !r.stderr.to_lowercase().contains("already exists") {
+                return pending(false, app_err("err.uploadFailed", json!({ "details": r.stderr.trim() })));
+            }
+            self.write_journal(&unlock, &[])?;
+        }
+
+        // 2. Only now: unlock.
+        if journal.is_some() {
+            static GONE: OnceLock<Regex> = OnceLock::new();
+            let gone = GONE.get_or_init(|| Regex::new(r"(?i)no matching locks|lock .* not found|not locked").unwrap());
+            let mut remaining = Vec::new();
+            let mut last_err = String::new();
+            let mut current: Option<Option<Vec<LockInfo>>> = None;
+            for p in unlock.drain(..) {
+                let mut r = self.lfs_lock(&["lfs", "unlock", &p])?;
+                if r.exit_code != 0 && !self.dir.join(&p).exists() {
+                    // Moved or deleted: unlock by lock id, which does not need the file.
+                    let cur = current.get_or_insert_with(|| self.locks().ok());
+                    let lock = cur.as_ref().and_then(|ls| ls.iter().find(|l| l.path == p && l.owner == self.opts.me)).cloned();
+                    if cur.is_some() && lock.is_none() {
+                        continue;
+                    }
+                    if let Some(l) = lock {
+                        r = self.lfs_lock(&["lfs", "unlock", "--id", &l.id])?;
+                    }
+                }
+                if r.exit_code == 0 || gone.is_match(&r.stderr) {
+                    continue;
+                }
+                remaining.push(p);
+                last_err = r.stderr.trim().to_string();
+            }
+            self.write_journal(&remaining, &[])?;
+            if !remaining.is_empty() {
+                return pending(true, app_err("err.uploadedButUnlockFailed", json!({ "details": last_err })));
+            }
+        }
+        let _ = self.enforce_read_only(None);
+        Ok(CheckinResult::Done { commit: None })
+    }
+
+    // ----- Undo check-out -----
+
+    /// Releases the locks. If a file is modified, `discard_changes` is required (the changes are
+    /// then saved as a backup copy before the file is restored).
+    pub fn undo_checkout(&self, paths: &[String], discard_changes: bool) -> Res<Value> {
+        self.serial(|| {
+            let waiting: Vec<String> = self.read_journal().map(|j| {
+                let unlock: Vec<&str> = j["unlock"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+                paths.iter().filter(|p| unlock.contains(&p.as_str())).cloned().collect()
+            }).unwrap_or_default();
+            if !waiting.is_empty() {
+                return Err(app_err("err.waitingForUpload", json!({ "paths": waiting.join(", ") })));
+            }
+            let (modified, _) = self.dirty_files()?;
+            let changed: Vec<String> = paths.iter().filter(|p| modified.contains(*p)).cloned().collect();
+            if !changed.is_empty() && !discard_changes {
+                return Ok(json!({ "ok": false, "modified": changed }));
+            }
+            let mut out = json!({ "ok": true });
+            if !changed.is_empty() {
+                out["backupDir"] = json!(self.backup(&changed)?);
+                for p in &changed {
+                    self.force_restore(p)?;
+                }
+            }
+            static GONE: OnceLock<Regex> = OnceLock::new();
+            let gone = GONE.get_or_init(|| Regex::new(r"(?i)no matching locks|not locked").unwrap());
+            for p in paths {
+                let r = self.lfs_lock(&["lfs", "unlock", p])?;
+                if r.exit_code != 0 && !gone.is_match(&r.stderr) {
+                    return Err(app_err("err.cannotUnlock", json!({ "path": p, "details": r.stderr.trim() })));
+                }
+            }
+            self.enforce_read_only(None)?;
+            Ok(out)
+        })
+    }
+
+    // ----- Force unlock -----
+
+    /// Releases someone else's lock (GitHub only allows it for admins).
+    pub fn force_unlock(&self, p: &str) -> Res<LockInfo> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let lock = self.locks()?.into_iter().find(|l| l.path == p).ok_or_else(|| app_err("err.notCheckedOut", json!({ "path": p })))?;
+            let args = ["lfs", "unlock", "--force", "--id", lock.id.as_str()];
+            let r = self.lfs_lock(&args)?;
+            if r.exit_code != 0 {
+                return Err(GitError { args: args.iter().map(|a| a.to_string()).collect(), exit_code: r.exit_code, stdout: r.stdout, stderr: r.stderr }.into());
+            }
+            self.enforce_read_only(None)?;
+            Ok(lock)
+        })
+    }
+
+    // ----- Add files -----
+
+    /// Copies files into the vault. They are checked in with checkin(). Never overwrites.
+    pub fn add_files(&self, sources: &[PathBuf], dest_folder: &str) -> Res<Vec<String>> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let target = lexical_join(&self.dir, dest_folder);
+            if !target.starts_with(&self.dir) {
+                return Err(Error::app("err.targetOutsideVault"));
+            }
+            std::fs::create_dir_all(&target)?;
+            let rel = |abs: &Path| abs.strip_prefix(&self.dir).unwrap_or(abs).to_string_lossy().replace('\\', "/");
+            let kept: Vec<&PathBuf> = sources.iter().filter(|s| !file_name(s).starts_with("~$")).collect();
+            for src in &kept {
+                let dst = target.join(file_name(src));
+                if dst.exists() {
+                    return Err(app_err("err.fileExists", json!({ "path": rel(&dst) })));
+                }
+            }
+            let names: Vec<String> = kept.iter().map(|s| file_name(s)).collect();
+            check_sizes(&kept.iter().map(|s| s.to_path_buf()).collect::<Vec<_>>(), &names)?;
+            let mut added = Vec::new();
+            for src in kept {
+                let dst = target.join(file_name(src));
+                // Never overwrite (COPYFILE_EXCL in 1.x).
+                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&dst)?;
+                std::io::copy(&mut std::fs::File::open(src)?, &mut out)?;
+                drop(out);
+                set_writable(&dst, std::fs::metadata(&dst)?.permissions(), true)?;
+                added.push(rel(&dst));
+            }
+            Ok(added)
+        })
+    }
+
     fn assert_writable(&self) -> Res<()> {
         if self.is_view_only() {
             return Err(Error::app("err.viewOnly"));
@@ -1268,6 +1625,130 @@ impl Repaired {
         }
         v
     }
+}
+
+/// A file that could not be checked out.
+#[derive(Clone, Debug)]
+pub struct CheckoutFailure {
+    pub path: String,
+    pub owner: Option<String>,
+    pub error: Error,
+}
+
+/// What checkout() did. As CheckoutResult in 1.x.
+#[derive(Clone, Debug, Default)]
+pub struct CheckoutResult {
+    pub locked: Vec<String>,
+    pub failed: Vec<CheckoutFailure>,
+    /// Set if getting the latest version was stopped by local changes or open files.
+    pub blocked: Option<GetLatestResult>,
+}
+
+impl CheckoutResult {
+    /// The view the UI gets (1.x's api.checkout, before the SolidWorks part).
+    pub fn to_json(&self) -> Value {
+        let failed: Vec<Value> = self
+            .failed
+            .iter()
+            .map(|f| {
+                let mut v = json!({ "path": f.path });
+                if let Some(o) = &f.owner {
+                    v["owner"] = json!(o);
+                }
+                v["error"] = f.error.info();
+                v
+            })
+            .collect();
+        let mut v = json!({ "locked": self.locked, "failed": failed });
+        if let Some(b) = &self.blocked {
+            v["blocked"] = b.to_json();
+        }
+        v
+    }
+}
+
+/// What checkin() and resume_pending() did.
+#[derive(Clone, Debug)]
+pub enum CheckinResult {
+    Done { commit: Option<String> },
+    /// Checked in here but not finished: uploading (`uploaded` false) or unlocking failed.
+    Pending { uploaded: bool, error: Error },
+}
+
+impl CheckinResult {
+    /// The view the UI gets (checkinView in 1.x; no SolidWorks property problems yet).
+    pub fn to_json(&self) -> Value {
+        match self {
+            Self::Done { .. } => json!({ "status": "done" }),
+            Self::Pending { uploaded, error } => json!({ "status": "pending", "uploaded": uploaded, "error": error.info() }),
+        }
+    }
+}
+
+/// An error kept for "pending": MiniVault's own errors stay, anything else is an upload error.
+fn to_vault_error(e: Error) -> Error {
+    match e {
+        Error::App { .. } => e,
+        other => app_err("err.uploadFailed", json!({ "details": other.to_string() })),
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// `base/rel` with `.` and `..` resolved without touching the disk (path.join in Node).
+fn lexical_join(base: &Path, rel: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for c in Path::new(rel).components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::Normal(n) => out.push(n),
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => out = PathBuf::from(c.as_os_str()),
+            std::path::Component::CurDir => {}
+        }
+    }
+    out
+}
+
+/// GitHub's size limits (src/core/limits.ts).
+const LFS_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const GIT_MAX_BYTES: u64 = 100 * 1024 * 1024;
+
+/// 1536 -> "1.50 KB" (1024-based), as formatBytes in 1.x.
+pub fn format_bytes(n: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < units.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    let s = if i == 0 {
+        n.to_string()
+    } else if v >= 100.0 {
+        format!("{v:.0}")
+    } else if v >= 10.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.2}")
+    };
+    format!("{s} {}", units[i])
+}
+
+/// Refuses files GitHub would not accept. `names` = how to name each file in the error.
+fn check_sizes(files: &[PathBuf], names: &[String]) -> Res<()> {
+    for (f, name) in files.iter().zip(names) {
+        let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        let lfs = is_lockable(&f.to_string_lossy());
+        if size > if lfs { LFS_MAX_BYTES } else { GIT_MAX_BYTES } {
+            let key = if lfs { "err.fileTooLargeLfs" } else { "err.fileTooLargeGit" };
+            return Err(app_err(key, json!({ "path": name, "size": format_bytes(size) })));
+        }
+    }
+    Ok(())
 }
 
 enum Replay {

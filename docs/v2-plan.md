@@ -38,7 +38,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 |---|---|---|
 | 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done |
 | 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
-| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest and Repair done |
+| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest, Repair, check out and check in done |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
@@ -75,6 +75,12 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
   - updating single files before opening;
   - replaying own check-ins, and a conflict that is undone;
   - repairing an interrupted rebase.
+- **Check-out and check-in ported:** `checkout`, `checkin`, `resumeUpload`, `undoCheckout`, `forceUnlock`, `addFiles`.
+- **Checked against 1.x:** `core/tests/checkin.rs` compares answers and refusals with 1.x. It also lets v2 and 1.x work in the same vault, each getting what the other checks in, with the same file list. It covers an upload or unlock that fails and is finished later.
+- **Left for the SolidWorks bridge:**
+  - writing version and revision into SolidWorks files at check-in;
+  - making checked-out files writable in an open SolidWorks.
+- **Left for phase 3:** when GitHub refuses a forced unlock (#5), asking the owner's MiniVault to release the file.
 - **Left for later phases:**
   - Following Google Drive storage, and putting files back after a failed Drive download (phase 4).
   - Sharing summaries and presence (phase 3).
