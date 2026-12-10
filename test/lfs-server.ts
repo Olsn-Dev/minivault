@@ -19,6 +19,8 @@ export interface LfsTestServer {
   failUploads: boolean;
   /** Every unlock responds 503. */
   failUnlock: boolean;
+  /** Refuse forced unlocks as GitHub does for the App's token (#5). */
+  refuseForce: boolean;
   /** Every request responds 503. */
   offline: boolean;
   /**
@@ -40,7 +42,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
   const objects = new Map<string, Buffer>();
   let nextId = 1;
 
-  const state = { failUploads: false, failUnlock: false, offline: false, batchRequests: 0, dropLocks: 0, dropAfterLocking: false };
+  const state = { failUploads: false, failUnlock: false, refuseForce: false, offline: false, batchRequests: 0, dropLocks: 0, dropAfterLocking: false };
 
   const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
@@ -132,6 +134,7 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
         const lock = [...locks.values()].find((l) => l.id === unlockMatch[1]);
         if (!lock) return send(404, { message: 'Lock not found' });
         if (lock.owner.name !== user && !force) return send(403, { message: `Locked by ${lock.owner.name}` });
+        if (lock.owner.name !== user && state.refuseForce) return send(403, { message: 'You must have admin access to force delete a lock' });
         locks.delete(lock.path);
         return send(200, { lock });
       }
@@ -163,6 +166,12 @@ export async function startLfsServer(tokens: Record<string, string>): Promise<Lf
     },
     set failUnlock(v) {
       state.failUnlock = v;
+    },
+    get refuseForce() {
+      return state.refuseForce;
+    },
+    set refuseForce(v) {
+      state.refuseForce = v;
     },
     get offline() {
       return state.offline;

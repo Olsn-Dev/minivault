@@ -221,11 +221,24 @@ fn the_vault_structure_and_file_summaries_are_shared_with_1x() {
     assert_eq!(full["nodes"]["Asm/top.SLDASM"]["properties"]["Description"], "Top ÅÄÖ");
     let cache: Value = serde_json::from_str(&std::fs::read_to_string(r.join("rs/.git/minivault/solidworks.json")).unwrap()).unwrap();
     assert_eq!(cache["Asm/top.SLDASM"]["v"], 3);
-    // 1.x reads v2's cache (and finds the preview v2 stored where 1.x looks).
-    std::fs::copy(r.join("rs/.git/minivault/solidworks.json"), r.join("ts/.git/minivault/solidworks.json")).unwrap();
     let ts_pic = buffer(&call(&mut gh, &r.join("ts"), "preview", json!(["Asm/top.SLDASM"])));
     assert_eq!(rs.preview("Asm/top.SLDASM").unwrap(), ts_pic);
     assert!(ts_pic.is_some());
+    // 1.x uses v2's cache in the same folder: a marked entry and a marked preview come back as they are.
+    let cache_file = r.join("rs/.git/minivault/solidworks.json");
+    let mut c: Value = serde_json::from_str(&std::fs::read_to_string(&cache_file).unwrap()).unwrap();
+    c["Asm/top.SLDASM"]["properties"]["Marked"] = json!("by the test");
+    std::fs::write(&cache_file, serde_json::to_string(&c).unwrap()).unwrap();
+    let previews: Vec<PathBuf> = std::fs::read_dir(r.join("rs/.git/minivault/previews")).unwrap().map(|e| e.unwrap().path()).collect();
+    for f in &previews {
+        let mut b = std::fs::read(f).unwrap();
+        b.extend(b"marked");
+        std::fs::write(f, b).unwrap();
+    }
+    let seen = call(&mut gh, &r.join("rs"), "structure", json!([]));
+    assert_eq!(seen["nodes"]["Asm/top.SLDASM"]["properties"]["Marked"], "by the test");
+    let pic = buffer(&call(&mut gh, &r.join("rs"), "preview", json!(["Asm/top.SLDASM"]))).unwrap();
+    assert!(pic.ends_with(b"marked"), "1.x finds the preview where v2 stored it");
 
     // 1.x shares summaries; a v2 copy that only views the vault shows the same structure.
     let n = call(&mut gh, &r.join("ts"), "publishSummaries", json!([]));

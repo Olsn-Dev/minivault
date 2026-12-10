@@ -920,6 +920,8 @@ impl App {
     }
 
     /// Tells the team this person is online (and maybe what they work on), as they chose.
+    /// The push runs without holding the presence lock, so a slow network never holds up the
+    /// status or own-status calls.
     pub fn share_presence(&self) {
         let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
         let (mode, away) = {
@@ -927,32 +929,38 @@ impl App {
             (s.presence.clone(), s.away)
         };
         let Some(mode) = mode else { return };
-        let mut p = self.presence.lock().unwrap();
-        p.due_at = crate::now_ms() + PRESENCE_EVERY_MS;
-        if mode == "off" {
-            // Turned off: say once that they are gone, then nothing more.
-            if p.shared {
-                let _ = v.set_presence(json!({ "online": false }).as_object().unwrap());
-            }
-            p.shared = false;
-            p.error = None;
-            return;
-        }
         let name = self.user.lock().unwrap().as_ref().and_then(|u| u.name.clone()).filter(|n| !n.is_empty());
-        let mut data = json!({ "online": true });
-        if let Some(n) = name {
-            data["name"] = json!(n);
-        }
-        if mode == "activity" {
-            if let Some(f) = &p.last_opened {
-                data["file"] = json!(f);
+        let data = {
+            let mut p = self.presence.lock().unwrap();
+            p.due_at = crate::now_ms() + PRESENCE_EVERY_MS;
+            if mode == "off" {
+                // Turned off: say once that they are gone, then nothing more.
+                let was = std::mem::replace(&mut p.shared, false);
+                p.error = None;
+                drop(p);
+                if was {
+                    let _ = v.set_presence(json!({ "online": false }).as_object().unwrap());
+                }
+                return;
             }
-            data["checkedOut"] = json!(p.my_checkouts);
-        }
-        if away || p.auto_away {
-            data["away"] = json!(true);
-        }
-        match v.set_presence(data.as_object().unwrap()) {
+            let mut data = json!({ "online": true });
+            if let Some(n) = name {
+                data["name"] = json!(n);
+            }
+            if mode == "activity" {
+                if let Some(f) = &p.last_opened {
+                    data["file"] = json!(f);
+                }
+                data["checkedOut"] = json!(p.my_checkouts);
+            }
+            if away || p.auto_away {
+                data["away"] = json!(true);
+            }
+            data
+        };
+        let r = v.set_presence(data.as_object().unwrap());
+        let mut p = self.presence.lock().unwrap();
+        match r {
             Ok(()) => {
                 p.shared = true;
                 p.shared_at = Some(crate::iso_now());
@@ -1019,13 +1027,14 @@ impl App {
     /// When MiniVault closes or the vault is left: say so (one quick try).
     pub fn leave_presence(&self) {
         let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
-        let mut p = self.presence.lock().unwrap();
-        p.due_at = 0;
-        if !p.shared {
-            return;
+        let was = {
+            let mut p = self.presence.lock().unwrap();
+            p.due_at = 0;
+            std::mem::replace(&mut p.shared, false)
+        };
+        if was {
+            let _ = v.set_presence(json!({ "online": false }).as_object().unwrap());
         }
-        p.shared = false;
-        let _ = v.set_presence(json!({ "online": false }).as_object().unwrap());
     }
 
     /// The open vault's owner and repository.

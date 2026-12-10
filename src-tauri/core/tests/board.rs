@@ -253,3 +253,71 @@ fn file_requests_release_requests_and_presence() {
     assert_eq!(rs.iter().map(|x| (x["login"].clone(), x.get("away").cloned())).collect::<Vec<_>>(), [(json!("anna"), Some(json!(true))), (json!("bertil"), None)]);
     assert_eq!(rs[1]["file"], PART);
 }
+
+fn keys(v: &Value) -> Vec<String> {
+    v.as_object().unwrap().keys().cloned().collect()
+}
+
+/// The board files hold the keys in the order 1.x writes them (Value equality ignores order).
+#[test]
+fn items_have_the_keys_in_the_order_1x_writes_them() {
+    let mut p = Pair::new();
+    let png = json!({ "type": "image/png", "data": "iVBORw0KGgo=" });
+    let item = |b: &Value, list: &str, id: &Value| b[list].as_array().unwrap().iter().find(|x| x["id"] == *id).unwrap().clone();
+    let same = |what: &str, rs: &Value, ts: &Value| assert_eq!(keys(rs), keys(ts), "{what}");
+
+    let n1 = p.rs.add_note(PART, "a", true, Some("anna"), Some("2026-12-24"), std::slice::from_ref(&png)).unwrap();
+    let n2 = p.ts("addNote", json!([PART, "b", true, { "assignee": "anna", "due": "2026-12-24", "images": [png] }]));
+    same("note", &n1, &n2);
+    p.rs.set_note_done(n1["id"].as_str().unwrap(), true).unwrap();
+    p.ts("setNoteDone", json!([n2["id"], true]));
+    p.rs.update_todo(n1["id"].as_str().unwrap(), Some(Some("bertil")), None).unwrap();
+    p.ts("updateTodo", json!([n2["id"], { "assignee": "bertil" }]));
+    let b = p.ts("board", json!([]));
+    same("done to-do", &item(&b, "notes", &n1["id"]), &item(&b, "notes", &n2["id"]));
+
+    let r1 = p.rs.request_review(PART, "m", Some("anna")).unwrap();
+    let r2 = p.ts("requestReview", json!(["Drawings/rear bracket ÅÄÖ.slddrw", "m", "anna"]));
+    same("review", &r1, &r2);
+    let a1 = p.anna("requestReview", json!([NOTES, "x"]));
+    let a2 = p.anna("requestReview", json!(["Docs/readme.md", "y"]));
+    let a2 = if a2.get("error").is_some() { p.anna("requestReview", json!([PART, "y"])) } else { a2 };
+    p.rs.decide_review(a1["id"].as_str().unwrap(), true, "Fine").unwrap();
+    p.ts("decideReview", json!([a2["id"], true, "Fine"]));
+    let b = p.ts("board", json!([]));
+    same("decided review", &item(&b, "reviews", &a1["id"]), &item(&b, "reviews", &a2["id"]));
+
+    let c1 = p.rs.add_change("T", "R", &[PART.into()]).unwrap();
+    let c2 = p.ts("addChange", json!(["T", "R", [PART]]));
+    same("change", &c1, &c2);
+    p.rs.update_change(c1["id"].as_str().unwrap(), None, None, None, Some("done")).unwrap();
+    p.ts("updateChange", json!([c2["id"], { "status": "done" }]));
+    let b = p.ts("board", json!([]));
+    same("closed change", &item(&b, "changes", &c1["id"]), &item(&b, "changes", &c2["id"]));
+
+    let q1 = p.rs.request_file(SHAFT, "m", true).unwrap();
+    let q2 = p.ts("requestFile", json!([SHAFT, "m", true]));
+    same("request", &q1, &q2);
+
+    p.rs.add_link(ASM, SHAFT, 2.0).unwrap();
+    p.ts("addLink", json!([ASM, PART, 2]));
+    p.rs.ignore_reference(ASM, "a.sldprt").unwrap();
+    p.ts("ignoreReference", json!([ASM, "b.sldprt"]));
+    p.rs.dismiss_issue("k1", "why").unwrap();
+    p.ts("dismissIssue", json!(["k2", "why"]));
+    let b = p.ts("board", json!([]));
+    for list in ["links", "ignores", "dismissed"] {
+        let items = b[list].as_array().unwrap();
+        assert_eq!(items.len(), 2, "{list}");
+        same(list, &items[0], &items[1]);
+    }
+
+    let mut me = Map::new();
+    for (k, v) in [("online", json!(true)), ("name", json!("B")), ("file", json!(PART)), ("checkedOut", json!(1)), ("away", json!(true))] {
+        me.insert(k.into(), v);
+    }
+    p.rs.set_presence(&me).unwrap();
+    p.anna("setPresence", json!([me]));
+    let pr = p.rs.presence().unwrap();
+    same("presence", &pr[0], &pr[1]);
+}

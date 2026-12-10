@@ -14,7 +14,8 @@
 //   {"cmd":"vault-status","dir":"...","user":"bertil"}   1.x's Vault.status() of a folder
 //   {"cmd":"vault-call","dir":"...","user":"bertil","method":"getLatest","args":[{}]}   any Vault method;
 //     answers {"ok":true,"value":...} or {"ok":true,"error":"<message key>"} for a VaultError
-//   {"cmd":"lfs-fail","uploads":true,"unlock":false}   make the fake LFS server fail uploads or unlocks
+//   {"cmd":"lfs-fail","uploads":true,"unlock":false,"refuseForce":false}   make the fake LFS server fail
+//     uploads or unlocks, or refuse forced unlocks as GitHub does for the App's token (#5)
 //   {"cmd":"vault-edit","file":"Docs/notes.txt","size":120,"seed":5}   anna checks in a new version
 //   {"cmd":"sw-write","file":"...","type":"ASSEMBLY","refs":[...],"preview":true,"props":{...}}   a test SolidWorks file
 //   {"cmd":"sw-read","file":"..."}   1.x's readSolidWorks (the preview as base64)
@@ -135,6 +136,7 @@ async function handle(line: string) {
     if (c.cmd === 'lfs-fail') {
       lfs.failUploads = c.uploads === true;
       lfs.failUnlock = c.unlock === true;
+      lfs.refuseForce = c.refuseForce === true;
       return console.log(JSON.stringify({ ok: true }));
     }
     if (c.cmd === 'vault-edit') {

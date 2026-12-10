@@ -333,3 +333,39 @@ fn the_board_team_and_presence_are_reached_through_the_api() {
     assert_eq!(v["repo"], "cad");
     assert_eq!(value(a.call("presence", &[]))[0]["online"], false, "closing the vault says she left");
 }
+
+#[test]
+fn a_forced_unlock_github_refuses_becomes_a_release_request_the_owner_honors() {
+    let mut gh = FakeGitHub::start();
+    let (ud_a, ud_b) = (TempDir::new("mv2-ud"), TempDir::new("mv2-ud"));
+    let (pa, pb, src) = (TempDir::new("mv2-parent"), TempDir::new("mv2-parent"), TempDir::new("mv2-src"));
+    let anna = app(&gh, &ud_a);
+    sign_in(&mut gh, &anna, "anna", true);
+    value(anna.call("createRepo", &[Value::Null, json!("cad")]));
+    value(anna.call("setupVault", &[json!("anna"), json!("cad"), json!(pa.path()), json!(false), json!(false)]));
+    std::fs::write(src.path().join("plate.sldprt"), "plate").unwrap();
+    value(anna.call("addFiles", &[json!([src.path().join("plate.sldprt")]), Value::Null]));
+    assert_eq!(value(anna.call("checkin", &[json!(["plate.sldprt"]), json!("First")])), json!({ "status": "done" }));
+
+    let bertil = app(&gh, &ud_b);
+    sign_in(&mut gh, &bertil, "bertil", true);
+    value(bertil.call("setupVault", &[json!("anna"), json!("cad"), json!(pb.path()), json!(false), json!(false)]));
+    value(bertil.call("checkout", &[json!(["plate.sldprt"]), Value::Null]));
+    assert_eq!(error_key(&bertil.call("forceUnlock", &[json!("plate.sldprt")])), "err.forceAdminOnly");
+
+    // GitHub refuses the App's forced unlock (#5): a release request goes to bertil instead.
+    gh.cmd(json!({ "cmd": "lfs-fail", "refuseForce": true }));
+    assert_eq!(value(anna.call("forceUnlock", &[json!("plate.sldprt")])), json!({ "requested": true }));
+    let reqs = value(bertil.call("board", &[]))["requests"].clone();
+    assert_eq!((reqs[0]["from"].clone(), reqs[0]["to"].clone(), reqs[0]["release"].clone()), (json!("anna"), json!("bertil"), json!(true)));
+    let r = value(bertil.call("honorRelease", &[reqs[0]["id"].clone()]));
+    assert_eq!(r, json!({ "result": "released", "path": "plate.sldprt", "from": "anna" }));
+    assert_eq!(value(anna.call("board", &[]))["requests"], json!([]));
+    let files = value(anna.call("status", &[json!(true)]))["files"].clone();
+    assert_eq!(files.as_array().unwrap().iter().find(|f| f["path"] == "plate.sldprt").unwrap()["lockState"], "available");
+
+    // Without the refusal, the forced unlock simply works.
+    gh.cmd(json!({ "cmd": "lfs-fail" }));
+    value(bertil.call("checkout", &[json!(["plate.sldprt"]), Value::Null]));
+    assert_eq!(value(anna.call("forceUnlock", &[json!("plate.sldprt")])), json!({ "requested": false }));
+}
