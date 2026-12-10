@@ -38,7 +38,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 |---|---|---|
 | 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done |
 | 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
-| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest, Repair, check out, check in, revisions, history, folders, moving and deleting done |
+| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Done (the parts listed below wait for phases 3–5) |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
@@ -84,10 +84,17 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 - **Checked against 1.x:** `core/tests/revisions.rs` compares history (labels, revisions, a moved file), the refusals of releasing, the review requirement, exported revisions and saved versions (the same bytes).
 - **Folders, moving and deleting ported:** `createFolder`, `moveFiles` (revisions follow the file), `deleteFiles` (with a backup), `folders`, `setFolders`.
 - **Checked against 1.x:** `core/tests/folders.rs` compares the refusals and checks that 1.x sees what v2 did, including the carried-over revision tags.
+- **Small helpers ported:** `activity`, `storage`, `cleanLocal`, `saveSnapshot`, `snapshots`, `restoreSnapshot`, `deleteSnapshots`, `setViewOnly`, `releaseUnchanged`, `testConnection`.
+- **Checked against 1.x:** `core/tests/helpers.rs` covers the activity list, storage use, cleaning local copies, intermediate versions (1.x reads v2's) and the view-only switch.
+- **50 of the 114 methods are ported.** The rest belong to later phases:
+  - phase 3: the board;
+  - phase 4: Drive, SolidWorks and structure;
+  - phase 5: dialogs, opening files, the updater and the menu.
+  - The team methods are wired with the board work.
 - **Left for the SolidWorks bridge:**
   - writing version and revision into SolidWorks files at check-in;
   - making checked-out files writable in an open SolidWorks.
-- **Left for phase 3:** sharing file summaries after a check-in or release; when GitHub refuses a forced unlock (#5), asking the owner's MiniVault to release the file.
+- **Left for phase 3:** sharing file summaries before view-only removes the files and after a check-in or release; when GitHub refuses a forced unlock (#5), asking the owner's MiniVault to release the file.
 - **Left for later phases:**
   - Following Google Drive storage, and putting files back after a failed Drive download (phase 4).
   - Sharing summaries and presence (phase 3).

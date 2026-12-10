@@ -228,6 +228,7 @@ pub struct Vault {
     busy: AtomicBool,
     view_only: Mutex<Option<bool>>,
     version_cache: Mutex<Option<(String, HashMap<String, u64>)>>,
+    storage_cache: Mutex<Option<(String, Value)>>,
     http: ureq::Agent,
 }
 
@@ -245,6 +246,7 @@ impl Vault {
             busy: AtomicBool::new(false),
             view_only: Mutex::new(None),
             version_cache: Mutex::new(None),
+            storage_cache: Mutex::new(None),
             http,
         }
     }
@@ -2031,6 +2033,268 @@ impl Vault {
     // ----- View only -----
 
     /// A view-only vault downloads no files: it shows the list, structure and board, nothing else.
+    // ----- Activity -----
+
+    /// The latest check-ins and released revisions, newest first.
+    pub fn activity(&self, limit: usize) -> Res<Vec<Value>> {
+        self.serial(|| {
+            let n = format!("-n{limit}");
+            let r = self.g_soft(&["-c", "core.quotepath=off", "log", self.upstream_or_head(), &n, "--name-status", "-M", "--format=%x1e%H%x1f%an%x1f%aI%x1f%B%x1d"])?;
+            let mut out: Vec<Value> = Vec::new();
+            for rec in r.stdout.split('\x1e') {
+                let Some((head, body)) = rec.split_once('\x1d') else { continue };
+                let h: Vec<&str> = head.split('\x1f').collect();
+                let mut files = Vec::new();
+                for line in body.split('\n') {
+                    let parts: Vec<&str> = line.split('\t').collect();
+                    if parts.len() < 2 {
+                        continue;
+                    }
+                    let p = parts[parts.len() - 1];
+                    if p == ".gitattributes" || p == ".gitignore" {
+                        continue;
+                    }
+                    files.push(match parts[0].chars().next() {
+                        Some('R') => json!({ "path": p, "change": "moved", "from": parts[1] }),
+                        Some('A') => json!({ "path": p, "change": "added" }),
+                        Some('D') => json!({ "path": p, "change": "deleted" }),
+                        _ => json!({ "path": p, "change": "changed" }),
+                    });
+                }
+                if files.is_empty() {
+                    continue;
+                }
+                let get = |i: usize| h.get(i).copied().unwrap_or("");
+                out.push(json!({ "kind": "commit", "date": get(2), "author": get(1), "message": get(3).trim(), "files": files, "commit": get(0) }));
+            }
+            let count = format!("--count={limit}");
+            let tags = self.g_soft(&["for-each-ref", "--sort=-taggerdate", &count, "--format=%(refname)%00%(taggerdate:iso-strict)%00%(taggername)%00%(*objectname)%00%(contents)%1e", "refs/tags/rev/"])?;
+            static MOVED: OnceLock<Regex> = OnceLock::new();
+            let moved = MOVED.get_or_init(|| Regex::new(r"\(Moved from .*\.\)\s*$").unwrap());
+            for rec in tags.stdout.split('\x1e') {
+                let rec = rec.strip_prefix('\n').unwrap_or(rec);
+                let f: Vec<&str> = rec.split('\0').collect();
+                let get = |i: usize| f.get(i).copied().unwrap_or("");
+                let Some((path, letter)) = (!get(0).is_empty()).then(|| parse_revision_tag(get(0))).flatten() else { continue };
+                if get(1).is_empty() {
+                    continue;
+                }
+                // Revisions copied when a file was moved are not new releases.
+                if moved.is_match(get(4)) {
+                    continue;
+                }
+                let message = get(4).split("\n\n").skip(1).collect::<Vec<_>>().join("\n\n").trim().to_string();
+                out.push(json!({ "kind": "release", "date": get(1), "author": get(2), "revision": letter, "commit": get(3), "message": message, "files": [{ "path": path, "change": "changed" }] }));
+            }
+            // Stable, as Array.prototype.sort in 1.x.
+            out.sort_by_key(|e| std::cmp::Reverse(iso_ms(e["date"].as_str().unwrap_or(""))));
+            out.truncate(limit);
+            Ok(out)
+        })
+    }
+
+    // ----- Sizes and storage -----
+
+    /// Storage used in Git LFS, counted from the history (each version's pointer holds its size),
+    /// and on this computer.
+    pub fn storage(&self) -> Res<Value> {
+        self.serial(|| {
+            let refs = self.g_soft(&["for-each-ref", "--format=%(objectname)"])?.stdout;
+            let head = self.g_soft(&["rev-parse", "--verify", "--quiet", "HEAD"])?.stdout;
+            let key = format!("{refs}{head}");
+            let cached = self.storage_cache.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
+            let mut value = match cached {
+                Some(v) => v,
+                None => {
+                    let v = if head.trim().is_empty() { json!({ "lfsBytes": 0, "versions": 0, "files": [] }) } else { self.count_lfs()? };
+                    *self.storage_cache.lock().unwrap() = Some((key, v.clone()));
+                    v
+                }
+            };
+            value["localBytes"] = json!(dir_size(&self.dir.join(".git/lfs/objects")));
+            value["snapshotBytes"] = json!(dir_size(&self.snapshot_dir("")));
+            Ok(value)
+        })
+    }
+
+    fn count_lfs(&self) -> Res<Value> {
+        let specs: Vec<String> = LOCKABLE_EXTENSIONS.iter().map(|e| format!(":(icase)*.{e}")).collect();
+        let mut args = vec!["log", "--all", "--format=", "-p", "-U0", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=AM", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        let r = self.g(&args)?;
+        let mut order: Vec<String> = Vec::new();
+        let mut seen: HashMap<String, (u64, String)> = HashMap::new();
+        let (mut file, mut oid) = (String::new(), String::new());
+        for line in r.stdout.split('\n') {
+            if let Some(f) = line.strip_prefix("+++ ") {
+                file = f.strip_prefix("b/").unwrap_or(f).trim_end_matches('\t').to_string();
+                oid.clear();
+            } else if let Some(o) = line.strip_prefix("+oid sha256:") {
+                oid = o.trim().to_string();
+            } else if let Some(size) = line.strip_prefix("+size ") {
+                if !oid.is_empty() {
+                    if !seen.contains_key(&oid) {
+                        order.push(oid.clone());
+                        seen.insert(oid.clone(), (size.trim().parse().unwrap_or(0), file.clone()));
+                    }
+                    oid.clear();
+                }
+            }
+        }
+        let mut by_file: Vec<(String, u64, u64)> = Vec::new();
+        let mut lfs_bytes = 0;
+        for o in &order {
+            let (size, p) = &seen[o];
+            lfs_bytes += size;
+            match by_file.iter_mut().find(|e| &e.0 == p) {
+                Some(e) => {
+                    e.1 += size;
+                    e.2 += 1;
+                }
+                None => by_file.push((p.clone(), *size, 1)),
+            }
+        }
+        by_file.sort_by(|a, b| b.1.cmp(&a.1));
+        by_file.truncate(12);
+        let files: Vec<Value> = by_file.into_iter().map(|(p, b, v)| json!({ "path": p, "bytes": b, "versions": v })).collect();
+        Ok(json!({ "lfsBytes": lfs_bytes, "versions": order.len(), "files": files }))
+    }
+
+    /// Deletes copies of older versions from this computer (Git LFS prune). Only versions that are
+    /// on the server are deleted; the current versions stay. Returns the bytes freed.
+    pub fn clean_local(&self) -> Res<u64> {
+        self.serial(|| {
+            let dir = self.dir.join(".git/lfs/objects");
+            let before = dir_size(&dir);
+            let r = self.g_soft(&["lfs", "prune", "--verify-remote"])?;
+            if r.exit_code != 0 {
+                // Nothing is deleted when a version is not on the server (e.g. a check-in waiting for upload).
+                if format!("{}{}", r.stderr, r.stdout).to_lowercase().contains("missing on remote") {
+                    return Err(Error::app("err.cleanNotOnServer"));
+                }
+                return Err(GitError { args: vec!["lfs".into(), "prune".into()], exit_code: r.exit_code, stdout: r.stdout, stderr: r.stderr }.into());
+            }
+            Ok(before.saturating_sub(dir_size(&dir)))
+        })
+    }
+
+    // ----- Intermediate versions (this computer only) -----
+
+    fn snapshot_dir(&self, id: &str) -> PathBuf {
+        let d = self.dir.join(".git").join("minivault").join("snapshots");
+        if id.is_empty() { d } else { d.join(id) }
+    }
+
+    /// Saves a copy of the files on this computer only. Nothing is uploaded.
+    pub fn save_snapshot(&self, paths: &[String], note: &str) -> Res<Value> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let id = crate::iso_now().replace([':', '.'], "-");
+            let mut files = Vec::new();
+            for p in paths {
+                let src = self.dir.join(p);
+                if !src.exists() {
+                    continue;
+                }
+                let dst = self.snapshot_dir(&id).join("files").join(p);
+                if let Some(parent) = dst.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::copy(&src, &dst)?;
+                files.push(json!({ "path": p, "size": std::fs::metadata(&dst)?.len() }));
+            }
+            if files.is_empty() {
+                return Err(Error::app("err.nothingToSnapshot"));
+            }
+            let snap = json!({ "id": id, "date": crate::iso_now(), "note": note.trim(), "files": files });
+            std::fs::write(self.snapshot_dir(&id).join("snapshot.json"), serde_json::to_string_pretty(&snap).unwrap())?;
+            Ok(snap)
+        })
+    }
+
+    /// Intermediate versions, newest first.
+    pub fn snapshots(&self) -> Vec<Value> {
+        let mut out: Vec<Value> = std::fs::read_dir(self.snapshot_dir(""))
+            .map(|d| {
+                d.flatten()
+                    .filter_map(|e| serde_json::from_str::<Value>(&std::fs::read_to_string(e.path().join("snapshot.json")).ok()?).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+        out
+    }
+
+    /// Puts a file back as it was in an intermediate version. The file must be checked out by
+    /// me; the current file is backed up first.
+    pub fn restore_snapshot(&self, id: &str, p: &str) -> Res<String> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let src = self.snapshot_dir(&base_name(id)).join("files").join(p);
+            if id.is_empty() || !src.exists() {
+                return Err(Error::app("err.snapshotMissing"));
+            }
+            if !self.locks()?.iter().any(|l| l.path == p && l.owner == self.opts.me) {
+                return Err(app_err("err.notCheckedOutByYou", json!({ "path": p })));
+            }
+            let backup_dir = self.backup(&[p.to_string()])?;
+            let dst = self.dir.join(p);
+            if let Some(parent) = dst.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&src, &dst)?;
+            Ok(backup_dir)
+        })
+    }
+
+    /// Deletes intermediate versions (all of them when `ids` is None).
+    pub fn delete_snapshots(&self, ids: Option<&[String]>) {
+        let list: Vec<String> = match ids {
+            Some(l) => l.to_vec(),
+            None => std::fs::read_dir(self.snapshot_dir("")).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default(),
+        };
+        for id in list {
+            let name = base_name(&id);
+            if !name.is_empty() {
+                let _ = std::fs::remove_dir_all(self.snapshot_dir(&name));
+            }
+        }
+    }
+
+    // ----- View only switch -----
+
+    /// Turns view-only on (removes the files from this computer; refused while there are local
+    /// changes, uploads waiting or files checked out by me) or off (downloads everything again).
+    pub fn set_view_only(&self, on: bool) -> Res<()> {
+        self.serial(|| {
+            if on == self.is_view_only() {
+                return Ok(());
+            }
+            if on {
+                let (modified, untracked) = self.dirty_files()?;
+                let mine: Vec<String> = self.locks().unwrap_or_default().into_iter().filter(|l| l.owner == self.opts.me).map(|l| l.path).collect();
+                let mut blocking: Vec<String> = modified.into_iter().chain(untracked).chain(self.changed_locally_committed()?).chain(mine).collect();
+                blocking.sort();
+                blocking.dedup();
+                if !blocking.is_empty() {
+                    let more = if blocking.len() > 10 { " …" } else { "" };
+                    return Err(app_err("err.viewOnlyBlocked", json!({ "paths": format!("{}{more}", blocking[..blocking.len().min(10)].join(", ")) })));
+                }
+                self.g(&["config", "--local", "minivault.viewOnly", "true"])?;
+                let mut args = vec!["sparse-checkout", "set", "--no-cone", "--"];
+                args.extend(VIEW_ONLY_PATTERNS);
+                self.g(&args)?;
+            } else {
+                self.g_soft(&["config", "--local", "--unset", "minivault.viewOnly"])?;
+                self.g(&["sparse-checkout", "disable"])?;
+                *self.view_only.lock().unwrap() = Some(false);
+                self.enforce_read_only(None)?;
+            }
+            *self.view_only.lock().unwrap() = Some(on);
+            Ok(())
+        })
+    }
+
     pub fn is_view_only(&self) -> bool {
         let mut flag = self.view_only.lock().unwrap();
         if flag.is_none() {
@@ -2148,6 +2412,54 @@ fn to_vault_error(e: Error) -> Error {
         Error::App { .. } => e,
         other => app_err("err.uploadFailed", json!({ "details": other.to_string() })),
     }
+}
+
+/// path.basename for an id from the UI, so it cannot reach outside the snapshot folder.
+fn base_name(s: &str) -> String {
+    s.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string()
+}
+
+/// Sum of the file sizes in a folder and below (0 when it does not exist).
+fn dir_size(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Milliseconds since 1970 of an ISO 8601 time with an offset ("2026-12-10T20:01:02+01:00" or
+/// "...Z"), as Date.parse. Unreadable times sort last (0).
+pub fn iso_ms(s: &str) -> i64 {
+    let num = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i64>().ok());
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(sec)) = (num(0, 4), num(5, 7), num(8, 10), num(11, 13), num(14, 16), num(17, 19)) else { return 0 };
+    let mut rest = &s[19..];
+    let mut ms = 0;
+    if let Some(frac) = rest.strip_prefix('.') {
+        let digits: String = frac.chars().take_while(char::is_ascii_digit).collect();
+        ms = format!("{digits:0<3}")[..3].parse().unwrap_or(0);
+        rest = &frac[digits.len()..];
+    }
+    let offset_min = match rest.as_bytes().first() {
+        Some(b'+') | Some(b'-') => {
+            let sign = if rest.starts_with('-') { -1 } else { 1 };
+            let oh: i64 = rest.get(1..3).and_then(|x| x.parse().ok()).unwrap_or(0);
+            let om: i64 = rest.get(4..6).and_then(|x| x.parse().ok()).unwrap_or(0);
+            sign * (oh * 60 + om)
+        }
+        _ => 0,
+    };
+    // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    ((days * 86400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + ms
 }
 
 fn file_name(p: &Path) -> String {

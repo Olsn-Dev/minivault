@@ -59,6 +59,16 @@ pub const PORTED: &[&str] = &[
     "deleteFiles",
     "folders",
     "setFolders",
+    "activity",
+    "storage",
+    "cleanLocal",
+    "saveSnapshot",
+    "snapshots",
+    "restoreSnapshot",
+    "deleteSnapshots",
+    "setViewOnly",
+    "releaseUnchanged",
+    "testConnection",
 ];
 
 /// What the core asks of the window side.
@@ -271,6 +281,24 @@ impl App {
                 self.require_vault()?.set_folders(list.as_deref())?;
                 Ok(Value::Null)
             }),
+            "activity" => self.wrap(|| Ok(json!(self.require_vault()?.activity(60)?))),
+            "storage" => self.wrap(|| self.require_vault()?.storage()),
+            "cleanLocal" => self.wrap(|| Ok(json!(self.require_vault()?.clean_local()?))),
+            "saveSnapshot" => self.wrap(|| self.require_vault()?.save_snapshot(&strings(&arg(0)), &str_arg(&arg(1)))),
+            "snapshots" => self.wrap(|| Ok(json!(self.require_vault()?.snapshots()))),
+            "restoreSnapshot" => self.wrap(|| Ok(json!({ "backupDir": self.require_vault()?.restore_snapshot(&str_arg(&arg(0)), &str_arg(&arg(1)))? }))),
+            "deleteSnapshots" => self.wrap(|| {
+                let ids = arg(0).as_array().map(|_| strings(&arg(0)));
+                self.require_vault()?.delete_snapshots(ids.as_deref());
+                Ok(Value::Null)
+            }),
+            // Sharing file summaries before the files go comes with phase 3.
+            "setViewOnly" => self.wrap(|| {
+                self.require_vault()?.set_view_only(arg(0) == Value::Bool(true))?;
+                Ok(Value::Null)
+            }),
+            "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
+            "testConnection" => self.wrap(|| Ok(self.test_connection())),
             "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
             // Releasing does not yet share file summaries (phase 3) or write SolidWorks properties.
             "release" => self.wrap(|| {
@@ -569,6 +597,50 @@ impl App {
         }
         let dest = if dest.is_null() { String::new() } else { str_arg(dest) };
         Ok(json!(v.add_files(&files, &dest)?))
+    }
+
+    /// Undoes the check-out of my files that I have not changed (nothing is lost).
+    fn release_unchanged(&self) -> Res<Value> {
+        let v = self.require_vault()?;
+        let s = v.status(true, true)?;
+        let list: Vec<String> = s.files.iter().filter(|f| f.lock_state == "locked-by-me" && f.tracked && !f.modified && !f.pending_upload).map(|f| f.path.clone()).collect();
+        if !list.is_empty() {
+            let r = v.undo_checkout(&list, false)?;
+            // Changed in the meantime: those keep their check-out.
+            if r["ok"] == json!(false) {
+                let changed: Vec<String> = serde_json::from_value(r["modified"].clone()).unwrap_or_default();
+                let rest: Vec<String> = list.into_iter().filter(|p| !changed.contains(p)).collect();
+                if !rest.is_empty() {
+                    v.undo_checkout(&rest, false)?;
+                }
+                return Ok(json!({ "released": rest }));
+            }
+        }
+        Ok(json!({ "released": list }))
+    }
+
+    /// Sign-in, the repository, downloading and the lock list, each timed (for troubleshooting).
+    fn test_connection(&self) -> Value {
+        let mut steps = Vec::new();
+        let mut step = |name: &str, run: &dyn Fn() -> Res<()>| {
+            let started = std::time::Instant::now();
+            let r = run();
+            let mut s = json!({ "name": name, "ok": r.is_ok(), "ms": started.elapsed().as_millis() as u64 });
+            if let Err(e) = r {
+                s["error"] = e.info();
+            }
+            steps.push(s);
+        };
+        step("signIn", &|| self.github.get_user(&self.require_token()?).map(|_| ()).map_err(Into::into));
+        if self.vault.lock().unwrap().is_some() {
+            step("repo", &|| {
+                let (o, r) = self.vault_ref()?;
+                self.github.team(&self.require_token()?, &o, &r).map(|_| ()).map_err(Into::into)
+            });
+            step("fetch", &|| self.require_vault()?.fetch());
+            step("locks", &|| self.require_vault()?.locks().map(|_| ()));
+        }
+        json!(steps)
     }
 
     /// The open vault's owner and repository.

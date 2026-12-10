@@ -238,6 +238,21 @@ fn the_vault_methods_are_reached_through_the_api_with_the_ui_argument_shapes() {
     assert_eq!(value(a.call("setFolders", &[json!(["Parts"])])), Value::Null);
     assert_eq!(value(a.call("folders", &[]))["selected"], json!(["Parts"]));
     assert_eq!(value(a.call("setFolders", &[Value::Null])), Value::Null);
+    assert_eq!(value(a.call("activity", &[]))[0]["message"], "Gone", "newest first");
+    assert_eq!(value(a.call("storage", &[]))["versions"], 1);
+    assert!(value(a.call("cleanLocal", &[])).is_u64());
+    let snap = value(a.call("saveSnapshot", &[json!(["Parts/plate.sldprt"]), json!("note")]));
+    assert_eq!(value(a.call("snapshots", &[])), json!([snap]));
+    assert_eq!(error_key(&a.call("restoreSnapshot", &[snap["id"].clone(), json!("Parts/plate.sldprt")])), "err.notCheckedOutByYou");
+    assert_eq!(value(a.call("deleteSnapshots", &[Value::Null])), Value::Null);
+    value(a.call("checkout", &[json!(["Parts/plate.sldprt"]), Value::Null]));
+    assert_eq!(value(a.call("releaseUnchanged", &[])), json!({ "released": ["Parts/plate.sldprt"] }));
+    let steps = value(a.call("testConnection", &[]));
+    assert_eq!(steps.as_array().unwrap().iter().map(|s| (s["name"].clone(), s["ok"].clone())).collect::<Vec<_>>(),
+        [("signIn", true), ("repo", true), ("fetch", true), ("locks", true)].map(|(n, o)| (json!(n), json!(o))));
+    assert_eq!(value(a.call("setViewOnly", &[json!(true)])), Value::Null);
+    assert_eq!(value(a.call("status", &[json!(false)]))["viewOnly"], true);
+    assert_eq!(value(a.call("setViewOnly", &[json!(false)])), Value::Null);
 
     // Check out, change, undo (needs `true` to throw the change away).
     let co = value(a.call("checkout", &[json!(["Parts/plate.sldprt"]), Value::Null]));
