@@ -40,6 +40,20 @@
     return Promise.resolve(notPorted(m));
   }
 
+  // Commands from the menu bar and clicked links: main.rs calls these (src/main/preload.ts's
+  // minivaultMenu and minivaultLink).
+  const listeners = { menu: new Set(), link: new Set() };
+  const channel = (name) => ({
+    on(cb) {
+      listeners[name].add(cb);
+      return () => listeners[name].delete(cb);
+    },
+  });
+  window.minivaultMenu = channel('menu');
+  window.minivaultLink = channel('link');
+  window.__mvMenu = (command) => listeners.menu.forEach((cb) => cb(command));
+  window.__mvLink = () => listeners.link.forEach((cb) => cb());
+
   window.minivault = Object.fromEntries(
     METHODS.map((m) => [m, (...args) => (ported.has(m) ? invoke('mv', { method: m, args }) : stub(m))]),
   );

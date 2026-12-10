@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+mod menu;
+
 const BRIDGE: &str = include_str!("bridge.js");
 const METHODS: &str = include_str!("api-methods.json");
 
@@ -157,6 +159,23 @@ impl Host for TauriHost {
         let _ = win.set_focus();
     }
 
+    fn set_menu(&self, lang: &str, vault: bool, enabled: &serde_json::Map<String, Value>) {
+        #[cfg(target_os = "macos")]
+        if let Some(handle) = self.handle.lock().unwrap().clone() {
+            let (lang, enabled) = (lang.to_string(), enabled.clone());
+            let h = handle.clone();
+            // Menus are built on the main thread.
+            let _ = handle.run_on_main_thread(move || match menu::build(&h, &lang, vault, &enabled) {
+                Ok(m) => {
+                    let _ = h.set_menu(m);
+                }
+                Err(e) => eprintln!("could not build the menu: {e}"),
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (lang, vault, enabled);
+    }
+
     fn quit(&self) {
         let Some(handle) = self.handle.lock().unwrap().clone() else { return };
         // Give the UI a moment to show "restarting"; the update script takes over.
@@ -226,6 +245,9 @@ fn main() {
         fn focus_window(&self) {
             self.0.focus_window()
         }
+        fn set_menu(&self, lang: &str, vault: bool, enabled: &serde_json::Map<String, Value>) {
+            self.0.set_menu(lang, vault, enabled)
+        }
         fn choose_folder(&self, d: Option<&Path>) -> Option<PathBuf> {
             self.0.choose_folder(d)
         }
@@ -290,6 +312,7 @@ fn main() {
     let ported = serde_json::to_string(PORTED).unwrap_or_else(|_| "[]".into());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .manage(core.clone())
         .invoke_handler(tauri::generate_handler![mv, v2_log])
         .setup(move |app| {
@@ -302,6 +325,7 @@ fn main() {
                 .build()?;
             *host.handle.lock().unwrap() = Some(app.handle().clone());
             host.set_theme(&core.settings().theme);
+            core.refresh_menu();
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -117,6 +117,7 @@ pub const PORTED: &[&str] = &[
     "driveProgress",
     "shareDriveFolder",
     "openDriveFolder",
+    "setMenuState",
     "diagnostics",
     "reportIssue",
     "focusWindow",
@@ -147,6 +148,9 @@ pub trait Host: Send + Sync {
     fn quit(&self) {}
     /// Brings the window to the front (restoring it when minimised).
     fn focus_window(&self) {}
+    /// Builds the menu bar (macOS) in `lang`; commands are usable when a vault is open and the
+    /// UI has not turned them off in `enabled`.
+    fn set_menu(&self, _lang: &str, _vault: bool, _enabled: &serde_json::Map<String, Value>) {}
     /// A folder picked by the user (may be created in the dialog); None when cancelled.
     fn choose_folder(&self, _default: Option<&Path>) -> Option<PathBuf> {
         None
@@ -287,6 +291,9 @@ pub struct App {
     updater: crate::updater::Updater,
     /// A minivault:// link the UI has not taken yet: (owner, repo, file).
     pending_link: Mutex<Option<(String, String, String)>>,
+    /// The menu bar's state from the UI, and what was last built (refreshMenu in main.ts).
+    menu_state: Mutex<(bool, serde_json::Map<String, Value>)>,
+    last_menu: Mutex<String>,
 }
 
 /// What this computer last told the team about this person (see share_presence).
@@ -338,6 +345,8 @@ impl App {
             pending_google: Mutex::new(None),
             drive_copy: Mutex::new((false, 0, 0)),
             pending_link: Mutex::new(None),
+            menu_state: Mutex::new((false, serde_json::Map::new())),
+            last_menu: Mutex::new(String::new()),
             updater: crate::updater::Updater::new(std::env::var("MINIVAULT_UPDATE_API").ok(), user_data.clone()),
             user: Mutex::new(None),
             pending: Mutex::new(None),
@@ -363,6 +372,7 @@ impl App {
                 if let Some(l) = arg(0).as_str().filter(|l| crate::i18n::is_lang(l)) {
                     self.update_settings(|s| s.language = l.to_string());
                 }
+                self.refresh_menu();
                 unit
             }
             "setTheme" => {
@@ -560,6 +570,12 @@ impl App {
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
+            "setMenuState" => {
+                let st = arg(0);
+                *self.menu_state.lock().unwrap() = (st["vault"] == Value::Bool(true), st["enabled"].as_object().cloned().unwrap_or_default());
+                self.refresh_menu();
+                unit
+            }
             // ----- Help, links and the window -----
             "diagnostics" => {
                 let text = self.diagnostics_text();
@@ -1342,6 +1358,21 @@ impl App {
         let csv = crate::export::bom_csv(&index, root, summed, &|p| revs.get(p).cloned().unwrap_or_default(), self.csv_sep());
         std::fs::write(&target, csv)?;
         Ok(json!(target.to_string_lossy()))
+    }
+
+    /// Builds the menu again when the language or the state changed.
+    pub fn refresh_menu(&self) {
+        let lang = self.settings.lock().unwrap().language.clone();
+        let (vault, enabled) = self.menu_state.lock().unwrap().clone();
+        let key = json!([lang, vault, enabled]).to_string();
+        {
+            let mut last = self.last_menu.lock().unwrap();
+            if *last == key {
+                return;
+            }
+            *last = key;
+        }
+        self.host.set_menu(&lang, vault, &enabled);
     }
 
     /// A minivault:// link MiniVault was started with or that was clicked while it runs.
