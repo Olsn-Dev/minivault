@@ -18,6 +18,8 @@ pub mod structure;
 pub mod sw_bridge;
 pub mod token_keeper;
 pub mod token_store;
+pub mod update;
+pub mod updater;
 pub mod vault;
 mod files;
 pub mod paths;

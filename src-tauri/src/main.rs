@@ -74,6 +74,15 @@ impl Host for TauriHost {
             _ => None,
         });
     }
+
+    fn quit(&self) {
+        let Some(handle) = self.handle.lock().unwrap().clone() else { return };
+        // Give the UI a moment to show "restarting"; the update script takes over.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            handle.exit(0);
+        });
+    }
 }
 
 /// The one IPC entry point: the bridge sends every ported API method here. Runs off the main thread.
@@ -129,6 +138,9 @@ fn main() {
         fn set_theme(&self, theme: &str) {
             self.0.set_theme(theme)
         }
+        fn quit(&self) {
+            self.0.quit()
+        }
     }
     let core = Arc::new(App::new(
         minivault_core::api::endpoints_from_env(),
@@ -154,6 +166,15 @@ fn main() {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(5));
             core.tick();
+        });
+    }
+
+    // Later, so a just-finished installer has quit and its file is no longer in use (cleanUpdates).
+    {
+        let core = core.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(60));
+            core.clean_updates();
         });
     }
 

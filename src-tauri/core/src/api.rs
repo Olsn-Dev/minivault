@@ -117,6 +117,10 @@ pub const PORTED: &[&str] = &[
     "driveProgress",
     "shareDriveFolder",
     "openDriveFolder",
+    "checkUpdate",
+    "installUpdate",
+    "updateProgress",
+    "openUpdatePage",
 ];
 
 /// What the core asks of the window side.
@@ -125,6 +129,8 @@ pub trait Host: Send + Sync {
     fn copy_text(&self, text: &str);
     /// "system", "light" or "dark" (nativeTheme.themeSource in 1.x).
     fn set_theme(&self, theme: &str);
+    /// Quits the app (after installing an update).
+    fn quit(&self) {}
 }
 
 /// SolidWorks' answers that are errors are logged, so they can be found later (in "Copy
@@ -182,6 +188,7 @@ pub struct App {
     pending_google: Mutex<Option<Pending>>,
     /// Progress of copying a vault's files to Drive or back: (running, done, total).
     drive_copy: Mutex<(bool, usize, usize)>,
+    updater: crate::updater::Updater,
 }
 
 /// What this computer last told the team about this person (see share_presence).
@@ -232,6 +239,7 @@ impl App {
             google_account: Mutex::new(None),
             pending_google: Mutex::new(None),
             drive_copy: Mutex::new((false, 0, 0)),
+            updater: crate::updater::Updater::new(std::env::var("MINIVAULT_UPDATE_API").ok(), user_data.clone()),
             user: Mutex::new(None),
             pending: Mutex::new(None),
             platform: if cfg!(windows) { "win32" } else { "darwin" },
@@ -453,6 +461,25 @@ impl App {
             }),
             "releaseUnchanged" => self.wrap(|| self.release_unchanged()),
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
+            // ----- Updates -----
+            "checkUpdate" => self.wrap(|| {
+                let token = self.keeper.tokens().map(|t| t.token);
+                self.updater.check(&self.version, token.as_deref())
+            }),
+            "installUpdate" => self.wrap(|| {
+                if self.updater.install()? {
+                    self.host.quit();
+                }
+                Ok(Value::Null)
+            }),
+            "updateProgress" => self.updater.progress(),
+            "openUpdatePage" => {
+                let url = to_str(&arg(0));
+                if url.starts_with("https://github.com/") {
+                    self.host.open_url(&url);
+                }
+                unit
+            }
             // ----- Google Drive storage -----
             "googleStatus" => self.wrap(|| self.google_status()),
             "startGoogleSignIn" => self.wrap(|| {
@@ -1044,6 +1071,11 @@ impl App {
             Err(e) if e.code == crate::github::GitHubErrorCode::NotFound => Err(Error::App { key: "err.userNotFound".into(), params: json!({ "login": name }).as_object().cloned().unwrap_or_default() }),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Removes installers and logs left by an earlier update (a minute after starting).
+    pub fn clean_updates(&self) {
+        self.updater.clean();
     }
 
     // ----- SolidWorks -----
