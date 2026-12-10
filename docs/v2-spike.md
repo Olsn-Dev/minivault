@@ -5,6 +5,8 @@ Code: [`spike/tauri/`](../spike/tauri/). This is a measurement, not the port. No
 
 ## Summary
 
+Mac arm64 (Windows numbers follow below):
+
 | | Electron 1.2.7 | Tauri spike | Change |
 |---|---|---|---|
 | Download (`.zip`, electron-builder's own) | 132.7 MB | – | |
@@ -16,6 +18,25 @@ Code: [`spike/tauri/`](../spike/tauri/). This is a measurement, not the port. No
 | File list on screen (median of 5)¹ | 2.89 s | 2.63 s | −9 %, favours the spike¹ |
 | Memory, physical footprint, all processes (median) | 208 MB (176–240) | **137 MB** (132–141) | −34 % |
 | Memory, RSS, all processes (median) | 506 MB | **234 MB** | −54 % |
+
+### Windows (GitHub Actions, `.github/workflows/v2-spike.yml`)
+
+Both apps were built on the runner. Each was started 3 times with an empty userData (the sign-in screen; no vault, no sign-in) and measured 15 s after start over its whole process tree. Zips are made with `Compress-Archive` for both.
+
+| | Electron x64 | Tauri x64 | Electron ARM64 | Tauri ARM64 |
+|---|---|---|---|---|
+| Zip (`Compress-Archive`) | 185.9 MB | **44.7 MB** (−76 %) | 182.1 MB | **42.2 MB** (−77 %) |
+| electron-builder's zip | 175.4 MB | – | 170.8 MB | – |
+| Unpacked folder | 406 MB | **99 MB** (−76 %) | 398 MB | **92 MB** (−77 %) |
+| Of which bundled Git (MinGit) | 95 MB | 95 MB | 88 MB | 88 MB |
+| Memory, private bytes (median) | 139 MB | **111 MB** (−20 %) | 147 MB | **117 MB** (−20 %) |
+| Memory, working set (median) | 311 MB | 329 MB (+6 %) | 332 MB | 353 MB (+6 %) |
+| Processes | 4 | 7 (app + WebView2) | 4 | 7 |
+
+What this shows:
+- **Size.** The saving holds on Windows: about −76 %. The Tauri binary is 4.8 MB. The bundled Git is now almost all of the app, so pruning MinGit further is the next size lever.
+- **Memory is a smaller win on Windows.** Private memory is 20 % lower. The working set is a little higher, because WebView2's processes map the shared Edge runtime, which counts in the working set but is shared with Edge and other WebView2 apps.
+- **Caveat.** These were measured on the sign-in screen, not with a vault open.
 
 ¹ The two start-up rows are not a fair comparison of Electron and Tauri.
 - **The spike skips work.** Before 1.x replaces its loading spinner, `openVault` runs `configure()` (`git lfs install` plus 8 `git config` writes), then `restoreGoogle`, then `followStorage()`, which reads the board over the network. The spike's `openVault` returns at once, so most of the 0.65 s against 1.42 s gap is work the spike skips.
@@ -121,7 +142,7 @@ Nothing in the UI code had to change for it to run.
   - Shrinking preview images (`nativeImage`): the `image` crate.
 - **The Drive transfer agent** today runs as Node through `ELECTRON_RUN_AS_NODE`. In Rust, the app binary can serve as the agent itself (for example with `--drive-agent`). That is simpler, but it is new code.
 - **SolidWorks.** The PowerShell bridge and the OLE reading of `.SLDPRT` files (previews, references, properties) need a port, with the `cfb` crate for the compound file format. Windows testing with SolidWorks is required.
-- **Windows.** Tauri uses WebView2, which Windows 10 and 11 have (Evergreen). Windows x64 and ARM64 need to be measured on CI the same way. The Git there (MinGit) is larger, so the relative saving will be somewhat smaller.
+- **Windows.** Tauri uses WebView2, which Windows 10 and 11 have (Evergreen). The spike builds and starts on Windows x64 and ARM64 (see the Windows table). The Rust side needs dugite's Windows layout for Git (`cmd\git.exe`, `ucrt64`/`clangarm64`). That is written, but no vault was opened on Windows.
 
 ## The update path to v2 (constraints, not built)
 
@@ -168,10 +189,10 @@ The existing fake servers in `test/` are plain HTTP, so they can stay in Node an
 
 ## Recommendation
 
-**Go.** The size drops by 84 % (download about 23 MB instead of 133 MB), memory drops by a third to a half, and the UI carries over unchanged. Start-up is not slower, but a fair speed comparison is still to be made.
+**Go.** The size drops by 84 % on Mac (download about 23 MB instead of 133 MB) and by 76 % on Windows (about 45 MB instead of 175 MB). Memory drops by a third to a half on Mac and by a fifth on Windows, and the UI carries over unchanged. Start-up is not slower, but a fair speed comparison is still to be made.
 
 Conditions:
-1. Measure Windows x64 and ARM64 on CI before committing to the port, since WebView2 and a larger Git change the numbers there. Use the fake servers and an empty userData, never a real vault or sign-in. Add the fair "first paint" start-up number.
+1. Done for size: Windows x64 and ARM64 save about 76 %, and private memory drops by 20 %. Still to do: the fair "first paint" start-up number, and memory with a vault open. Use the fake servers and an empty userData, never a real vault or sign-in.
 2. Fix the small WebKit differences (`<select>` appearance, scrollbar corner, and the table widths once their cause is confirmed) in 1.x's CSS first, so both engines look the same and the UI really stays shared.
 3. Ship the localStorage mirror in a 1.x release well before v2.
 4. Port in the order of the table, and keep 1.x releasing from `main` until v2 has full parity.
