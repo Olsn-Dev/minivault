@@ -38,7 +38,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 |---|---|---|
 | 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done |
 | 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
-| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest, Repair, check out and check in done |
+| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close, status, get latest, Repair, check out, check in, revisions and history done |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
@@ -77,10 +77,15 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
   - repairing an interrupted rebase.
 - **Check-out and check-in ported:** `checkout`, `checkin`, `resumeUpload`, `undoCheckout`, `forceUnlock`, `addFiles`.
 - **Checked against 1.x:** `core/tests/checkin.rs` compares answers and refusals with 1.x. It also lets v2 and 1.x work in the same vault, each getting what the other checks in, with the same file list. It covers an upload or unlock that fails and is finished later.
+- **Revisions and history ported:** `history`, `release`; `saveVersion`, `exportRevisions` and restoring a version in the core.
+  - `release` reads the review requirement and the reviews from the board branch (read-only) and refuses unapproved versions, as 1.x does.
+  - `saveVersion` and `exportRevisions` need save and folder dialogs (phase 5) before the UI can call them; the CSV manifest comes with them.
+  - `versionInfo` needs the SolidWorks reader (phase 4).
+- **Checked against 1.x:** `core/tests/revisions.rs` compares history (labels, revisions, a moved file), the refusals of releasing, the review requirement, exported revisions and saved versions (the same bytes).
 - **Left for the SolidWorks bridge:**
   - writing version and revision into SolidWorks files at check-in;
   - making checked-out files writable in an open SolidWorks.
-- **Left for phase 3:** when GitHub refuses a forced unlock (#5), asking the owner's MiniVault to release the file.
+- **Left for phase 3:** sharing file summaries after a check-in or release; when GitHub refuses a forced unlock (#5), asking the owner's MiniVault to release the file.
 - **Left for later phases:**
   - Following Google Drive storage, and putting files back after a failed Drive download (phase 4).
   - Sharing summaries and presence (phase 3).

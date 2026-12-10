@@ -52,6 +52,8 @@ pub const PORTED: &[&str] = &[
     "undoCheckout",
     "forceUnlock",
     "addFiles",
+    "history",
+    "release",
 ];
 
 /// What the core asks of the window side.
@@ -245,6 +247,12 @@ impl App {
             "undoCheckout" => self.wrap(|| self.require_vault()?.undo_checkout(&strings(&arg(0)), arg(1) == Value::Bool(true))),
             "forceUnlock" => self.wrap(|| self.force_unlock(&str_arg(&arg(0)))),
             "addFiles" => self.wrap(|| self.add_files(&arg(0), &arg(1))),
+            "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
+            // Releasing does not yet share file summaries (phase 3) or write SolidWorks properties.
+            "release" => self.wrap(|| {
+                let r = self.require_vault()?.release(&strings(&arg(0)), &str_arg(&arg(1)))?;
+                Ok(json!({ "released": r.iter().map(|(p, l)| json!({ "path": p, "revision": l })).collect::<Vec<_>>() }))
+            }),
             _ => json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": format!("{method} is not in v2 yet") } } }),
         }
     }

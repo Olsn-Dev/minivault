@@ -841,6 +841,219 @@ impl Vault {
         Ok(self.log(p)?.into_iter().find(|e| e.commit == commit).map(|e| e.path).unwrap_or_else(|| p.to_string()))
     }
 
+    // ----- History and older versions -----
+
+    /// Every version of a file, newest first, with its released revisions and label.
+    pub fn history(&self, p: &str) -> Res<Vec<HistoryEntry>> {
+        self.serial(|| {
+            let revs = self.revisions()?.remove(p).unwrap_or_default();
+            let mut entries: Vec<HistoryEntry> = self
+                .log(p)?
+                .into_iter()
+                .map(|e| HistoryEntry {
+                    revisions: revs.iter().filter(|(_, c)| *c == e.commit).map(|(l, _)| l.clone()).collect(),
+                    commit: e.commit,
+                    author: e.author,
+                    date: e.date,
+                    message: e.message,
+                    path: e.path,
+                    moved: e.moved,
+                    label: String::new(),
+                })
+                .collect();
+            // Labels from the oldest version up: a released version is its letter, later ones count from it.
+            let mut letter: Option<String> = None;
+            let mut n = 0;
+            let mut last = String::new();
+            for e in entries.iter_mut().rev() {
+                if !e.revisions.is_empty() {
+                    let l = latest_letter(e.revisions.iter().map(String::as_str));
+                    n = 0;
+                    last = l.clone();
+                    letter = Some(l);
+                } else if !e.moved || last.is_empty() {
+                    n += 1;
+                    last = version_label(letter.as_deref(), Some(n));
+                }
+                e.label = last.clone();
+            }
+            Ok(entries)
+        })
+    }
+
+    /// Writes the real content (not the LFS pointer) of `p` in `commit` to `dest`.
+    fn extract(&self, p: &str, commit: &str, dest: &Path, overwrite: bool) -> Res<()> {
+        let from = self.path_at(p, commit)?;
+        let tmp = std::env::temp_dir().join(format!("minivault-{}-{}", std::process::id(), crate::now_ms()));
+        std::fs::create_dir_all(&tmp)?;
+        let run = || -> Res<()> {
+            // .gitattributes must exist in the temporary work tree first, otherwise the LFS filter
+            // does not run and you only get the pointer file.
+            let work = tmp.to_string_lossy().into_owned();
+            let env = vec![("GIT_INDEX_FILE".to_string(), tmp.join(".index").to_string_lossy().into_owned())];
+            let soft = RunOptions { allow_fail: true, env: env.clone(), ..Default::default() };
+            git(&["--work-tree", &work, "checkout", commit, "--", ".gitattributes"], &self.dir, &self.ctx(), &soft)?;
+            git(&["--work-tree", &work, "checkout", commit, "--", &from], &self.dir, &self.ctx(), &RunOptions { env, ..Default::default() })?;
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let src = tmp.join(&from);
+            if overwrite {
+                if let Ok(m) = std::fs::metadata(dest) {
+                    set_writable(dest, m.permissions(), true)?;
+                }
+                std::fs::copy(&src, dest)?;
+            } else {
+                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(dest)?;
+                std::io::copy(&mut std::fs::File::open(&src)?, &mut out)?;
+            }
+            set_writable(dest, std::fs::metadata(dest)?.permissions(), true)?;
+            Ok(())
+        };
+        let r = run();
+        let _ = std::fs::remove_dir_all(&tmp);
+        r
+    }
+
+    /// Saves an older version of the file as a copy (never overwrites).
+    pub fn save_version(&self, p: &str, commit: &str, dest: &Path) -> Res<PathBuf> {
+        self.serial(|| {
+            self.assert_writable()?;
+            if dest.exists() {
+                return Err(app_err("err.fileExists", json!({ "path": dest.to_string_lossy() })));
+            }
+            self.extract(p, commit, dest, false)?;
+            Ok(dest.to_path_buf())
+        })
+    }
+
+    /// Replaces the working file with an older version. Requires that I have it checked out.
+    pub fn restore_version(&self, p: &str, commit: &str) -> Res<String> {
+        self.serial(|| {
+            self.assert_writable()?;
+            if !self.locks()?.iter().any(|l| l.path == p && l.owner == self.opts.me) {
+                return Err(Error::app("err.checkOutFirst"));
+            }
+            let backup_dir = self.backup(&[p.to_string()])?;
+            self.extract(p, commit, &self.dir.join(p), true)?;
+            Ok(backup_dir)
+        })
+    }
+
+    // ----- Revisions -----
+
+    /// Releases the next revision of each file. The files must be checked in and uploaded and,
+    /// when the vault requires it, approved by someone else in their current version.
+    /// Writing the letter into SolidWorks files first comes with the SolidWorks bridge.
+    pub fn release(&self, paths: &[String], message: &str) -> Res<Vec<(String, String)>> {
+        self.serial(|| {
+            self.assert_writable()?;
+            self.fetch()?;
+            let (require_review, reviews) = review_gate(self)?;
+            if require_review {
+                for p in paths {
+                    let blob = self.g_soft(&["rev-parse", &format!("{UPSTREAM}:{p}")])?.stdout.trim().to_string();
+                    if !approved(&reviews, p, &blob) {
+                        return Err(app_err("err.notApproved", json!({ "path": p })));
+                    }
+                }
+            }
+            let (modified, untracked) = self.dirty_files()?;
+            let pending: HashSet<String> = self.changed_locally_committed()?.into_iter().collect();
+            let upstream: HashSet<String> = self.changed_upstream()?.into_iter().collect();
+            let revs = self.revisions()?;
+            let mut tags: Vec<(String, String, String, String)> = Vec::new(); // path, letter, tag, commit
+            for p in paths {
+                if untracked.contains(p) {
+                    return Err(app_err("err.notCheckedIn", json!({ "path": p })));
+                }
+                if modified.contains(p) {
+                    return Err(app_err("err.uncommittedChanges", json!({ "path": p })));
+                }
+                if pending.contains(p) {
+                    return Err(app_err("err.waitingForUpload", json!({ "paths": p })));
+                }
+                if upstream.contains(p) {
+                    return Err(app_err("err.newerOnServer", json!({ "path": p })));
+                }
+                let commit = self.g(&["log", "-1", "--format=%H", UPSTREAM, "--", p])?.stdout.trim().to_string();
+                if commit.is_empty() {
+                    return Err(app_err("err.notOnServer", json!({ "path": p })));
+                }
+                let existing = revs.get(p).cloned().unwrap_or_default();
+                if let Some((l, _)) = existing.iter().find(|(_, c)| *c == commit) {
+                    return Err(app_err("err.alreadyReleased", json!({ "path": p, "revision": l })));
+                }
+                // Same content as the latest revision (e.g. the file was only moved since): nothing new to release.
+                if !existing.is_empty() {
+                    let last = latest_letter(existing.iter().map(|(l, _)| l.as_str()));
+                    let last_commit = &existing.iter().find(|(l, _)| *l == last).unwrap().1;
+                    let now = self.g_soft(&["rev-parse", &format!("{UPSTREAM}:{p}")])?.stdout.trim().to_string();
+                    let then = self.g_soft(&["rev-parse", &format!("{last_commit}:{}", self.path_at(p, last_commit)?)])?.stdout.trim().to_string();
+                    if !now.is_empty() && now == then {
+                        return Err(app_err("err.alreadyReleased", json!({ "path": p, "revision": last })));
+                    }
+                }
+                let letters: Vec<&str> = existing.iter().map(|(l, _)| l.as_str()).collect();
+                let letter = next_revision(&letters);
+                tags.push((p.clone(), letter.clone(), revision_tag(p, &letter), commit));
+            }
+            for (p, letter, tag, commit) in &tags {
+                let body = format!("Revision {letter}: {p}\n\n{}", message.trim());
+                self.g(&["tag", "-a", tag, "-m", &body, commit])?;
+            }
+            let refs: Vec<String> = tags.iter().map(|t| format!("refs/tags/{}", t.2)).collect();
+            let mut args = vec!["push", "--atomic", REMOTE];
+            args.extend(refs.iter().map(String::as_str));
+            let r = self.g_soft(&args)?;
+            if r.exit_code != 0 {
+                for t in &tags {
+                    self.g_soft(&["tag", "-d", &t.2])?;
+                }
+                return Err(app_err("err.releaseFailed", json!({ "details": r.stderr.trim() })));
+            }
+            Ok(tags.into_iter().map(|(p, l, _, _)| (p, l)).collect())
+        })
+    }
+
+    /// Who released a revision, when, and with what comment (the tag message without its title).
+    fn revision_info(&self, tag: &str) -> Res<(String, String, String)> {
+        let r = self.g(&["for-each-ref", "--format=%(taggerdate:iso-strict)%00%(taggername)%00%(contents)", &format!("refs/tags/{tag}")])?;
+        let out = r.stdout.strip_suffix('\n').unwrap_or(&r.stdout);
+        let f: Vec<&str> = out.split('\0').collect();
+        let contents = f.get(2).copied().unwrap_or("");
+        let comment = contents.split("\n\n").skip(1).collect::<Vec<_>>().join("\n\n").trim().to_string();
+        Ok((f.first().copied().unwrap_or("").to_string(), f.get(1).copied().unwrap_or("").to_string(), comment))
+    }
+
+    /// Saves the latest released revision of each file into `dest_dir`, in the same folders as in
+    /// the vault (so references between SolidWorks files keep working). Every file must have a
+    /// released revision.
+    pub fn export_revisions(&self, paths: &[String], dest_dir: &Path) -> Res<Vec<ExportRow>> {
+        self.serial(|| {
+            if dest_dir.exists() && std::fs::read_dir(dest_dir)?.next().is_some() {
+                return Err(app_err("err.folderNotEmpty", json!({ "dir": dest_dir.to_string_lossy() })));
+            }
+            let revs = self.revisions()?;
+            let mut plan = Vec::new();
+            for p in paths {
+                let list = revs.get(p).filter(|l| !l.is_empty()).ok_or_else(|| app_err("err.notReleased", json!({ "path": p })))?;
+                let letter = latest_letter(list.iter().map(|(l, _)| l.as_str()));
+                let commit = list.iter().find(|(l, _)| *l == letter).unwrap().1.clone();
+                plan.push((p, letter, commit));
+            }
+            let mut rows = Vec::new();
+            for (p, letter, commit) in plan {
+                let mut dest = dest_dir.to_path_buf();
+                dest.extend(p.split('/'));
+                self.extract(p, &commit, &dest, false)?;
+                let (at, by, comment) = self.revision_info(&revision_tag(p, &letter))?;
+                rows.push(ExportRow { path: p.clone(), revision: letter, released_at: at, released_by: by, comment, commit });
+            }
+            Ok(rows)
+        })
+    }
+
     // ----- Read-only -----
 
     /// Lockable files not checked out by me must be read-only; mine must be writable.
@@ -1759,15 +1972,98 @@ enum Replay {
 
 struct LogEntry {
     commit: String,
-    #[allow(dead_code)]
     author: String,
-    #[allow(dead_code)]
     date: String,
-    #[allow(dead_code)]
     message: String,
     path: String,
-    #[allow(dead_code)]
     moved: bool,
+}
+
+/// One version of a file in its history (HistoryEntry in 1.x, same JSON key order).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HistoryEntry {
+    pub commit: String,
+    pub author: String,
+    pub date: String,
+    pub message: String,
+    /// Where the file was in this version (differs from today's path if it was moved).
+    pub path: String,
+    /// Only moved in this version; the content did not change.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    pub revisions: Vec<String>,
+    /// The version as shown, e.g. "B.2" (see version_label).
+    pub label: String,
+}
+
+/// A released revision, saved for a supplier (ExportRow in 1.x).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRow {
+    pub path: String,
+    pub revision: String,
+    pub released_at: String,
+    pub released_by: String,
+    pub comment: String,
+    pub commit: String,
+}
+
+/// "B.2" for the second version after revision B; "B" for the release itself (labels.ts).
+pub fn version_label(revision: Option<&str>, version: Option<u64>) -> String {
+    match (revision, version) {
+        (r, None) => r.unwrap_or("–").to_string(),
+        (Some(r), Some(0)) => r.to_string(),
+        (r, Some(v)) => format!("{}.{v}", r.unwrap_or("–")),
+    }
+}
+
+/// Reads the review requirement and the reviews from the board branch (read-only; the board
+/// itself comes with phase 3). Fetched first; offline, the last download is used, as in 1.x.
+fn review_gate(v: &Vault) -> Res<(bool, Vec<Value>)> {
+    const REMOTE_REF: &str = "refs/remotes/origin/minivault-notes";
+    let r = retry_ref_race(|| v.g_soft(&["fetch", "--no-tags", "origin", &format!("+refs/heads/minivault-notes:{REMOTE_REF}")]))?;
+    if r.exit_code != 0 && r.stderr.to_lowercase().contains("find remote ref") {
+        v.g_soft(&["update-ref", "-d", REMOTE_REF])?;
+    }
+    let head = v.g_soft(&["rev-parse", "--verify", "--quiet", &format!("{REMOTE_REF}^{{commit}}")])?;
+    if head.exit_code != 0 {
+        return Ok((false, vec![]));
+    }
+    let commit = head.stdout.trim().to_string();
+    static REVIEW_FILE: OnceLock<Regex> = OnceLock::new();
+    static ID: OnceLock<Regex> = OnceLock::new();
+    let review_file = REVIEW_FILE.get_or_init(|| Regex::new(r"^reviews/[^/]+\.json$").unwrap());
+    let id = ID.get_or_init(|| Regex::new(r"^[a-z0-9-]+$").unwrap());
+    let mut require = false;
+    let mut reviews = Vec::new();
+    for f in v.g(&["ls-tree", "-r", "--name-only", &commit])?.stdout.split('\n') {
+        if f != "settings.json" && !review_file.is_match(f) {
+            continue;
+        }
+        let text = v.g_soft(&["cat-file", "blob", &format!("{commit}:{f}")])?.stdout;
+        let Ok(val) = serde_json::from_str::<Value>(&text) else { continue }; // a damaged item is skipped
+        if f == "settings.json" {
+            require = val["requireReview"] == json!(true);
+            continue;
+        }
+        let is_str = |k: &str| val[k].is_string();
+        let ok = val["id"].as_str().is_some_and(|x| id.is_match(x))
+            && ["path", "blob", "requestedBy", "requestedAt", "message"].iter().all(|k| is_str(k))
+            && ["open", "approved", "rejected", "withdrawn"].contains(&val["state"].as_str().unwrap_or(""));
+        if ok {
+            reviews.push(val);
+        }
+    }
+    Ok((require, reviews))
+}
+
+/// Whether the latest review of `p` approved exactly this content (reviewState in workflow.ts).
+fn approved(reviews: &[Value], p: &str, blob: &str) -> bool {
+    let latest = reviews.iter().filter(|r| r["path"] == p).fold(None::<&Value>, |best, r| match best {
+        Some(b) if r["requestedAt"].as_str() <= b["requestedAt"].as_str() => Some(b),
+        _ => Some(r),
+    });
+    matches!(latest, Some(r) if !blob.is_empty() && r["blob"] == blob && r["state"] == "approved")
 }
 
 /// `ls-tree -z` lines "<mode> blob <hash>\t<path>".

@@ -226,6 +226,10 @@ fn the_vault_methods_are_reached_through_the_api_with_the_ui_argument_shapes() {
     assert_eq!(value(a.call("newerOf", &[json!(["Parts/plate.sldprt"])])), json!([]));
     assert_eq!(value(a.call("updateFiles", &[json!(["Parts/plate.sldprt"])])), json!({ "ok": true, "updated": [] }));
     assert_eq!(value(a.call("repairVault", &[])), json!({ "repaired": false }));
+    let h = value(a.call("history", &[json!("Parts/plate.sldprt")]));
+    assert_eq!((h[0]["label"].clone(), h[0]["message"].clone(), h[0]["author"].clone()), (json!("–.1"), json!("First"), json!("Anna Andersson")));
+    assert_eq!(value(a.call("release", &[json!(["Parts/plate.sldprt"]), json!("Out")])), json!({ "released": [{ "path": "Parts/plate.sldprt", "revision": "A" }] }));
+    assert_eq!(error_key(&a.call("release", &[json!(["Parts/plate.sldprt"]), json!("Again")])), "err.alreadyReleased");
 
     // Check out, change, undo (needs `true` to throw the change away).
     let co = value(a.call("checkout", &[json!(["Parts/plate.sldprt"]), Value::Null]));
