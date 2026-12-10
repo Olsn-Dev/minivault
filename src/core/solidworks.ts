@@ -87,7 +87,12 @@ function decodeXml(s: string): string {
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
-/** Reads the reference list from the XML section. `self` = this file's own name, which the list includes. */
+/**
+ * Reads the reference list from the XML section. `self` = this file's own name, which the list
+ * includes. The list names every file the assembly needs, also those inside its sub-assemblies;
+ * each component sits inside the model it is placed in. Only the components placed in this file
+ * itself are counted and listed, so parts of a sub-assembly appear under it and not again here.
+ */
 export function parseReferenceXml(xml: string, self: string): SwReference[] {
   const files = new Map<string, { path: string; kind: SwKind | null }>();
   for (const m of xml.matchAll(/<swFile\b[^>]*>/g)) {
@@ -96,14 +101,29 @@ export function parseReferenceXml(xml: string, self: string): SwReference[] {
     const kind = a.swDocType === 'ASSEMBLY' ? 'assembly' : a.swDocType === 'PART' ? 'part' : a.swDocType === 'DRAWING' ? 'drawing' : kindOf(a.swPath);
     files.set(a.id, { path: a.swPath, kind });
   }
+  const selfLower = self.toLowerCase();
   const modelFile = new Map<string, string>();
-  for (const m of xml.matchAll(/<swModel\b[^>]*>/g)) {
-    const a = attrs(m[0]);
-    if (a.id && a.swFileRef) modelFile.set(a.id, a.swFileRef);
+  const placed = new Map<string, string[]>(); // model id -> the components placed in it
+  for (const m of xml.matchAll(/<swModel\b([^>]*?)(?:\/>|>([\s\S]*?)<\/swModel>)/g)) {
+    const a = attrs(m[1]);
+    if (!a.id || !a.swFileRef) continue;
+    modelFile.set(a.id, a.swFileRef);
+    placed.set(a.id, [...(m[2] ?? '').matchAll(/<swReference\b[^>]*>/g)].map((r) => r[0]));
   }
+  // This file's own model: by its name, or else the only model with components that no
+  // component points to (the file may have been renamed outside SolidWorks).
+  // Drawings keep the whole list: they show the parts of the assemblies in their views too.
+  let root = [...modelFile].find(([, f]) => baseName(files.get(f)?.path ?? '').toLowerCase() === selfLower)?.[0];
+  if (kindOf(self) !== 'assembly') root = undefined;
+  else if (!root || !placed.get(root)?.length) {
+    const used = new Set([...xml.matchAll(/<swReference\b[^>]*>/g)].map((r) => attrs(r[0]).swModelRef));
+    const tops = [...placed].filter(([id, refs]) => refs.length && !used.has(id));
+    root = tops.length === 1 ? tops[0][0] : undefined;
+  }
+  const components = root ? placed.get(root)! : [...xml.matchAll(/<swReference\b[^>]*>/g)].map((r) => r[0]);
   const count = new Map<string, { quantity: number; inBom: number }>();
-  for (const m of xml.matchAll(/<swReference\b[^>]*>/g)) {
-    const a = attrs(m[0]);
+  for (const tag of components) {
+    const a = attrs(tag);
     if (a.swIsVirtualComponent === 'YES') continue;
     const fileId = modelFile.get(a.swModelRef ?? '');
     if (!fileId) continue;
@@ -114,11 +134,11 @@ export function parseReferenceXml(xml: string, self: string): SwReference[] {
     }
     count.set(fileId, c);
   }
-  const selfLower = self.toLowerCase();
   const out: SwReference[] = [];
   const seen = new Set<string>();
   for (const [id, f] of files) {
     const name = baseName(f.path);
+    if (root && !count.has(id)) continue; // inside a sub-assembly
     if (!f.kind || name.toLowerCase() === selfLower || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
     const c = count.get(id);

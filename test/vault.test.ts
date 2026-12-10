@@ -850,6 +850,12 @@ test('a view-only computer downloads no files, but shows the structure from shar
   // Anna's computer shares summaries; once is enough.
   assert.ok((await anna.publishSummaries()) >= 3);
   assert.equal(await anna.publishSummaries(), 0);
+  // A summary written by an older version (it listed the sub-assemblies' parts too) is redone once.
+  const inner = anna as unknown as { g(a: string[]): Promise<{ stdout: string }>; notesApi: { putSummaries(m: Map<string, object>): Promise<void> } };
+  const topBlob = (await inner.g(['rev-parse', ':View/Top.sldasm'])).stdout.trim();
+  await inner.notesApi.putSummaries(new Map([[topBlob, { kind: 'assembly', readable: true, references: [{ name: 'Nut.SLDPRT', storedPath: 'Nut.SLDPRT', kind: 'part', quantity: 4, excludedFromBom: false }] }]]));
+  assert.equal(await anna.publishSummaries(), 1);
+  assert.equal(await anna.publishSummaries(), 0);
 
   await dora.board(); // the app downloads the board regularly
   const st = await dora.structure();

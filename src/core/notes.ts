@@ -189,7 +189,11 @@ export interface FileSummary {
   properties?: Record<string, string>;
   /** Small preview picture, PNG or JPEG as base64. */
   preview?: string;
+  /** 2: an assembly lists only its own components (before, also those of its sub-assemblies). */
+  v?: number;
 }
+
+export const SUMMARY_VERSION = 2;
 
 const BLOB = /^[0-9a-f]{40,64}$/;
 
@@ -705,7 +709,10 @@ export class Notes {
     return out;
   }
 
-  /** Uploads summaries; ones that are already on the server are left as they are. */
+  /**
+   * Uploads summaries. Ones already on the server are left as they are, except assemblies, which
+   * are only sent to replace a summary from an older version (see `SUMMARY_VERSION`).
+   */
   putSummaries(items: Map<string, FileSummary>): Promise<void> {
     const list = [...items].filter(([b]) => BLOB.test(b));
     if (!list.length) return Promise.resolve();
@@ -715,7 +722,7 @@ export class Notes {
     }), async (parent) => {
       if (!parent) return list.length;
       const have = await this.summaryBlobs(false);
-      return list.filter(([b]) => !have.has(b)).length;
+      return list.filter(([b, d]) => !have.has(b) || d.kind === 'assembly').length;
     });
   }
 

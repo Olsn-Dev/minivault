@@ -22,7 +22,7 @@ export interface BridgeResult {
 export const BRIDGE_SCRIPT = String.raw`
 param([Parameter(Mandatory = $true)][string]$Job, [Parameter(Mandatory = $true)][string]$Out)
 $ErrorActionPreference = 'Stop'
-$job = [IO.File]::ReadAllText($Job, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$work = [IO.File]::ReadAllText($Job, [Text.Encoding]::UTF8) | ConvertFrom-Json
 $results = New-Object System.Collections.ArrayList
 
 function Save-Results {
@@ -72,10 +72,10 @@ function Get-DocType([string]$file) {
 $sw = $null
 $started = $false
 try { $sw = [Runtime.InteropServices.Marshal]::GetActiveObject('SldWorks.Application') } catch { $sw = $null }
-if ($job.kind -eq 'writable') {
+if ($work.kind -eq 'writable') {
   # Files just checked out that are open read-only in a running SolidWorks: make them writable
   # there, so they can be saved without closing and opening them again. Never opens anything.
-  foreach ($item in $job.items) {
+  foreach ($item in $work.items) {
     try {
       $doc = $null
       if ($null -ne $sw) { $doc = Call $sw 'GetOpenDocumentByName' ([string]$item.file) }
@@ -98,7 +98,7 @@ if ($null -eq $sw) {
     $started = $true
     Set-Prop $sw 'Visible' $false
   } catch {
-    foreach ($item in $job.items) { [void]$results.Add(@{ file = $item.file; error = 'SolidWorks could not be started: ' + $_.Exception.Message }) }
+    foreach ($item in $work.items) { [void]$results.Add(@{ file = $item.file; error = 'SolidWorks could not be started: ' + $_.Exception.Message }) }
     Save-Results
     exit 0
   }
@@ -119,12 +119,12 @@ function Close-Doc($o) {
   if (-not $o.wasOpen) { try { [void](Call $sw 'CloseDoc' (Call $o.doc 'GetPathName')) } catch { } }
 }
 
-foreach ($item in $job.items) {
+foreach ($item in $work.items) {
   $o = $null
   try {
     $o = Open-Doc $item.file
     $doc = $o.doc
-    if ($job.kind -eq 'properties') {
+    if ($work.kind -eq 'properties') {
       if ($o.wasOpen -and (Call $doc 'GetSaveFlag')) { throw 'The file has unsaved changes in SolidWorks. Save it there first.' }
       if (Call $doc 'IsOpenedReadOnly') { [void](Call $doc 'SetReadOnlyState' $false) }
       $mgr = Prop (Prop $doc 'Extension') 'CustomPropertyManager' ''

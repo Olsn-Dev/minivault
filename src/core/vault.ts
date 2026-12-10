@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto';
 import { kindOf, readSolidWorks, type SwReference } from './solidworks.ts';
 import { buildStructure, type StructureIndex } from './structure.ts';
 import { formatBytes, sizeLevel } from './limits.ts';
-import { Notes, NotesError, reviewState, type FileSummary, type CommentImage, type FileRequest, type Presence, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
+import { Notes, NotesError, reviewState, SUMMARY_VERSION, type FileSummary, type CommentImage, type FileRequest, type Presence, type Board, type BoardSettings, type Change, type ChangeStatus, type Note, type Review } from './notes.ts';
 import { PROP_REVISION, PROP_VERSION, versionLabel } from './labels.ts';
 import { AGENT_ERRORS, AGENT_NAME, copyObjectsToDrive, driveAgentCommand, localObjects, type DriveAgentConfig, type DriveClient, type StorageSetting } from './drive.ts';
 
@@ -178,7 +178,7 @@ interface SwCacheEntry {
   v?: number;
 }
 
-const SW_CACHE_VERSION = 2;
+const SW_CACHE_VERSION = 3; // 3: only the components placed in the assembly itself
 
 export class VaultError extends Error {
   readonly key: MessageKey;
@@ -2180,12 +2180,16 @@ export class Vault {
       if (!local.length) return out;
       // The index, not HEAD: files brought up to date on their own are newer than HEAD.
       const blobs = await this.indexBlobs(local);
+      // Assemblies summarized by older versions also list their sub-assemblies' parts: redo them.
+      const shared = local.filter((p) => kindOf(p) === 'assembly' && have.has(blobs.get(p) ?? '')).map((p) => blobs.get(p)!);
+      const old = new Set<string>();
+      if (shared.length) for (const [b, sum] of await this.notesApi.readSummaries(shared)) if ((sum.v ?? 1) < SUMMARY_VERSION) old.add(b);
       for (const p of local) {
         const blob = blobs.get(p);
-        if (!blob || have.has(blob) || out.has(blob)) continue;
+        if (!blob || (have.has(blob) && !old.has(blob)) || out.has(blob)) continue;
         const e = await this.readSw(p);
         if (!e) continue;
-        const sum: FileSummary = { kind: kindOf(p)!, readable: e.readable, references: e.references };
+        const sum: FileSummary = { kind: kindOf(p)!, readable: e.readable, references: e.references, v: SUMMARY_VERSION };
         if (e.properties && Object.keys(e.properties).length) sum.properties = e.properties;
         if (e.preview) {
           try {
