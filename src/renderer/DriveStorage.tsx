@@ -144,7 +144,7 @@ export function DriveStorageSection({ offline, vaultKey, known }: { offline: boo
       <b>{t('settings.storage')}</b>
       <p className="small">{t(onDrive ? 'settings.storageDrive' : 'settings.storageGitHub')}</p>
       {needsGoogle && (
-        <div className="warnbox small">
+        <div className="notebox small">
           <span className="tag warn">{t('drive.beta')}</span>
           {t('drive.betaWarning')}
         </div>
@@ -206,7 +206,7 @@ export function DriveStorageSection({ offline, vaultKey, known }: { offline: boo
             </div>
           )}
           {confirming && (
-            <div className="warnbox small stack" style={{ gap: 6 }}>
+            <div className="notebox small stack" style={{ gap: 6 }}>
               <b>{t('drive.betaConfirm')}</b>
               <span>{t('drive.switchConfirm')}</span>
               <div className="row">
@@ -240,7 +240,7 @@ export function DriveStorageSection({ offline, vaultKey, known }: { offline: boo
             {!confirmingBack && !busy && <button disabled={offline} onClick={() => setConfirmingBack(true)}>{t('drive.switchBack')}</button>}
           </div>
           {confirmingBack && (
-            <div className="warnbox small stack" style={{ gap: 6 }}>
+            <div className="notebox small stack" style={{ gap: 6 }}>
               <span>{t('drive.switchBackConfirm')}</span>
               <div className="row">
                 <button className="primary" onClick={switchBack}>{t('drive.switchBackNow')}</button>

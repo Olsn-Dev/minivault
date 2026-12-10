@@ -994,6 +994,23 @@ test('pictures in comments, asking for a checked-out file, and who is online', a
   await b.closeRequest((await b.board()).requests[0].id);
   assert.equal((await anna.board()).requests.length, 0);
 
+  // An admin's release request: Anna's MiniVault releases an unchanged file, keeps a changed one.
+  assert.deepEqual((await anna.checkout([A_FILE])).locked, [A_FILE]);
+  let rel = await b.requestFile(A_FILE, '', true);
+  assert.equal(rel.release, true);
+  await fsp.appendFile(file(anna, A_FILE), 'changed');
+  rel = (await anna.board()).requests.find((r) => r.id === rel.id)!;
+  assert.equal(await anna.honorRelease(rel), 'changed');
+  assert.equal(server.locks.get(A_FILE)?.owner.name, 'anna');
+  assert.equal(fs.readFileSync(file(anna, A_FILE)).toString().endsWith('changed'), true, 'nothing is thrown away');
+  await anna.undoCheckout([A_FILE], { discardChanges: true });
+  assert.deepEqual((await anna.checkout([A_FILE])).locked, [A_FILE]);
+  assert.equal(await anna.honorRelease(rel), 'released');
+  assert.equal(server.locks.has(A_FILE), false);
+  assert.equal((await anna.board()).requests.some((r) => r.id === rel.id), false, 'the request is closed');
+  // Not mine (any more): just closed.
+  assert.equal(await anna.honorRelease({ ...rel, id: 'x' }), 'gone');
+
   // Presence: one ref per person, replaced each time.
   await anna.setPresence({ online: true, file: 'Lazy/a.sldprt', checkedOut: 2 });
   await b.setPresence({ online: true });

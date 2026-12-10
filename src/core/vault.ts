@@ -2256,12 +2256,31 @@ export class Vault {
   }
 
   /** Asks the person who has `p` checked out for it. */
-  requestFile(p: string, message = ''): Promise<FileRequest> {
+  requestFile(p: string, message = '', release = false): Promise<FileRequest> {
     return this.onBoard(async () => {
       const lock = (await this.locks()).find((l) => l.path === p);
       if (!lock || lock.owner === this.opts.me) throw new VaultError('err.requestNotLocked');
-      return this.notesApi.requestFile(p, lock.owner, message);
+      return this.notesApi.requestFile(p, lock.owner, message, release);
     });
+  }
+
+  /**
+   * Does what an admin asked in a release request for one of my check-outs: undoes the check-out
+   * if I have not changed the file, and closes the request. A changed file keeps its check-out
+   * (nothing is thrown away); the request stays so I see it. The caller checks that `from` is an admin.
+   */
+  async honorRelease(req: FileRequest): Promise<'released' | 'changed' | 'gone'> {
+    if (!req.release || req.to !== this.opts.me) return 'gone';
+    const lock = (await this.locks()).find((l) => l.path === req.path);
+    if (!lock || lock.owner !== this.opts.me) {
+      await this.closeRequest(req.id);
+      return 'gone';
+    }
+    // Changed, or waiting to finish uploading: keep it.
+    const r = await this.undoCheckout([req.path]).catch(() => ({ ok: false as const, modified: [req.path] }));
+    if (!r.ok) return 'changed';
+    await this.closeRequest(req.id);
+    return 'released';
   }
 
   closeRequest(id: string): Promise<void> {

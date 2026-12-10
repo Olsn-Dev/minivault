@@ -64,6 +64,8 @@ interface BeforeOpen {
   newer: string[];
   /** Files that are not checked out by me. */
   notMine: FileEntry[];
+  /** What the opened assemblies use that I could check out too (none start ticked). */
+  parts: string[];
 }
 
 type Dialog =
@@ -390,6 +392,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       setRequests(r.value.requests);
       requestsRef.current = r.value.requests;
       notifyBoard(r.value.notes, r.value.reviews, r.value.requests, r.value.changes);
+      void honorReleases(r.value.requests);
     } else {
       setNotes((n) => n ?? []);
       setChanges((c) => c ?? []);
@@ -431,6 +434,27 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       }
     }
     localStorage.setItem(boardSeenKey, newest || new Date().toISOString());
+  }
+
+  /** An admin asked my MiniVault to release one of my check-outs: do it if I have not changed the file. */
+  const honored = useRef(new Set<string>());
+  async function honorReleases(list: FileRequest[]) {
+    for (const req of list) {
+      if (!req.release || req.to !== user.login || honored.current.has(req.id)) continue;
+      honored.current.add(req.id);
+      const r = await mv.honorRelease(req.id);
+      if (!r.ok) continue;
+      const file = basename(req.path);
+      const by = name(req.from);
+      if (r.value.result === 'released') {
+        setToast(t('toast.releasedByAdmin', { file, name: by }));
+        notify('MiniVault', t('toast.releasedByAdmin', { file, name: by }), req.path);
+        void refresh(false);
+      } else if (r.value.result === 'changed') {
+        setToast(t('toast.releaseAskedChanged', { file, name: by }));
+        notify('MiniVault', t('toast.releaseAskedChanged', { file, name: by }), req.path);
+      }
+    }
   }
 
   // People who can be given to-dos and reviews: the vault's members, with their names.
@@ -737,6 +761,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     return out;
   }, [shown, groupBy, structure, t, favorites, statusFilter, sort]);
   const mine = files.filter((f) => f.lockState === 'locked-by-me').length;
+  const unchangedMine = files.filter((f) => f.lockState === 'locked-by-me' && f.tracked && !f.modified && !f.pendingUpload).length;
   const myOld = files.filter((f) => f.lockState === 'locked-by-me' && daysSince(f.lock?.lockedAt) >= OLD_CHECKOUT_DAYS);
   const dupNames = useMemo(() => duplicateNames(files), [files]);
   const allIssues = useIssues(files, structure, (l) => status?.names[l] ?? l);
@@ -773,7 +798,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     const st = reviewState(reviews, p, f.blob).state;
     return st === 'approved' ? null : st === 'open' ? t('reason.waitingReview') : t('reason.notApproved');
   };
-  const canForce = online && single?.lockState === 'locked-by-other';
+  // GitHub only lets admins release someone else's check-out.
+  const canForce = online && single?.lockState === 'locked-by-other' && isAdmin === true;
   const canMove = online && sel.length > 0 && sel.every((f) => f.inWorkspace && !f.pendingUpload);
   const canDelete = canMove;
 
@@ -876,8 +902,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         setDialog({ kind: 'checkoutFailed', failed });
       } else {
         // A file that was already open in SolidWorks stays read-only there until it is reloaded.
+        // On Windows MiniVault makes them writable in SolidWorks itself when it can.
         const sw = r.locked.some((p) => /\.(sldprt|sldasm|slddrw)$/i.test(p));
-        setToast(t(sw ? 'toast.checkedOutReload' : 'toast.checkedOut', { count: r.locked.length }));
+        if (r.writableInSolidWorks?.length) setToast(t('toast.checkedOutWritable', { count: r.locked.length, open: r.writableInSolidWorks.length }));
+        else setToast(t(sw && !r.solidWorksTried ? 'toast.checkedOutReload' : 'toast.checkedOut', { count: r.locked.length }));
       }
     });
   }
@@ -894,14 +922,24 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     else void checkout(paths);
   }
 
-  /** Check-in: changed files used in the selected assemblies are offered too. */
+  /**
+   * Check-in: what the selection uses (parts and sub-assemblies, or a drawing's models) and the
+   * drawings of all of these are offered too, when I have them checked out (changed or not: an
+   * unchanged one is simply released) or they are new. Ones checked out by someone else are shown
+   * but cannot be picked.
+   */
   function openCheckin() {
     const paths = sel.map((f) => f.path);
     const below = new Set(structure ? paths.flatMap((p) => descendants(structure, p)) : []);
-    const extra = [...below].filter((p) => {
+    const drawingsOf = (p: string) => structure?.drawings[p] ?? [];
+    const near = new Set<string>([...below, ...paths.flatMap(drawingsOf)]);
+    const far = new Set<string>([...below].flatMap(drawingsOf));
+    const extra = [...new Set([...near, ...far])].filter((p) => {
       const f = byPath.get(p);
-      return f && !paths.includes(p) && ((f.lockState === 'locked-by-me' && f.modified) || (!f.tracked && f.inWorkspace));
-    });
+      if (!f || paths.includes(p)) return false;
+      if (f.lockState === 'locked-by-me' || (!f.tracked && f.inWorkspace)) return true;
+      return f.lockState === 'locked-by-other' && near.has(p);
+    }).sort((a, b) => kindRank(a) - kindRank(b) || basename(a).localeCompare(basename(b)));
     setDialog({ kind: 'checkin', paths, extra });
   }
 
@@ -957,7 +995,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       }
     }
     const notMine = paths.map((p) => byPath.get(p)).filter((f): f is FileEntry => Boolean(f && f.tracked && f.lockable && f.lockState !== 'locked-by-me'));
-    if (newer.length || notMine.length) setBeforeOpen({ paths, newer, notMine });
+    const parts = [...refs].filter((p) => {
+      const f = byPath.get(p);
+      return !paths.includes(p) && f?.tracked && f.lockable && f.inWorkspace && f.lockState === 'available';
+    }).sort((a, b) => basename(a).localeCompare(basename(b)));
+    if (newer.length || notMine.length) setBeforeOpen({ paths, newer, notMine, parts: viewOnly || !online ? [] : parts });
     else await launch(paths);
   }
 
@@ -1145,9 +1187,16 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     });
   }
 
+  async function releaseUnchanged() {
+    await run(t('busy.undoing'), () => mv.releaseUnchanged(), (r) => setToast(t('toast.releasedUnchanged', { count: r.released.length })));
+  }
+
   async function forceUnlock(f: FileEntry) {
     setDialog(null);
-    await run(t('busy.unlocking'), () => mv.forceUnlock(f.path), () => setToast(t('toast.forceUnlocked', { file: basename(f.path) })));
+    await run(t('busy.unlocking'), () => mv.forceUnlock(f.path), (r) =>
+      setToast(r.requested
+        ? t('toast.forceRequested', { file: basename(f.path), owner: name(f.lock!.owner) })
+        : t('toast.forceUnlocked', { file: basename(f.path) })));
   }
 
   async function release(paths: string[], message: string, change?: Change) {
@@ -1378,6 +1427,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
             {t('filter.mine', { count: mine })}
           </button>
         )}
+        {unchangedMine > 0 && !viewOnly && (
+          <button onClick={releaseUnchanged} disabled={!online} title={t('action.releaseUnchangedHint')}>
+            {t('action.releaseUnchanged', { count: unchangedMine })}
+          </button>
+        )}
         <input ref={searchRef} type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}><Icon name="refresh" /></button>
       </div>
@@ -1430,7 +1484,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
               onLink={(a, p, n) => structureOp(() => mv.addLink(a, p, n))}
               onUnlink={(id) => void structureOp(() => mv.removeLink(id))}
               onIgnore={(a, name) => void structureOp(() => mv.ignoreReference(a, name))}
-              onUnignore={(id) => void structureOp(() => mv.unignoreReference(id))} />
+              onUnignore={(id) => void structureOp(() => mv.unignoreReference(id))}
+              onUseSuggestion={(a, name, p, n) => void structureOp(async () => {
+                const r = await mv.addLink(a, p, n);
+                return r.ok ? mv.ignoreReference(a, name) : r;
+              })} />
           </div>
         )}
         {tab === 'todo' && (
@@ -1642,18 +1700,21 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <button disabled={!canUndo} onClick={() => undo(sel.map((f) => f.path), false)}>{t('action.undo')}</button>
           <button disabled={!canSnapshot} onClick={() => setPanel({ kind: 'snapshot', paths: sel.map((f) => f.path) })}>{t('action.snapshot')}</button>
           <button disabled={!canOpen} onClick={() => single && open(single)}>{openLabel()}</button>
+          <span className="bar-sep" aria-hidden />
         </>}
         <button disabled={!single} className={historyFor && sideMode === 'comments' ? 'toggle on' : ''} onClick={() => single && showSide(single.path, 'comments')}>{t('action.comments')}</button>
         <button disabled={!canHistory} className={historyFor && sideMode === 'history' ? 'toggle on' : ''} onClick={() => single && showSide(single.path, 'history')}>{t('action.history')}</button>
-        {!viewOnly && <button disabled={!canRelease} onClick={() => openRelease()}>{t('action.release')}</button>}
         {!viewOnly && <div className="menu-wrap">
-          <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canMove && !canDelete && !canForce}
+          <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canRelease && !canMove && !canDelete && !canForce}
             onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}>{t('action.more')} ▴</button>
           {moreOpen && (
             <div className="menu" role="menu">
+              <button role="menuitem" disabled={!canRelease} onClick={() => { setMoreOpen(false); openRelease(); }}>{t('action.release')}</button>
+              <div className="menu-sep" role="separator" />
               <button role="menuitem" disabled={!canMove} onClick={() => { setMoreOpen(false); openMove(); }}>{t('action.move')}</button>
               <button role="menuitem" disabled={!canDelete} onClick={() => { setMoreOpen(false); setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }); }}>{t('action.delete')}</button>
-              <button role="menuitem" className="danger" disabled={!canForce} onClick={() => { setMoreOpen(false); if (single) setDialog({ kind: 'forceUnlock', file: single }); }}>{t('action.forceUnlock')}</button>
+              {isAdmin && <div className="menu-sep" role="separator" />}
+              {isAdmin && <button role="menuitem" className="danger" disabled={!canForce} onClick={() => { setMoreOpen(false); if (single) setDialog({ kind: 'forceUnlock', file: single }); }}>{t('action.forceUnlock')}</button>}
             </div>
           )}
         </div>}
@@ -1888,6 +1949,7 @@ function Dialogs(props: {
       if (f.lockState === 'locked-by-me') return t('reason.mine');
       if (f.lockState === 'locked-by-other') return t('reason.lockedBy', { owner: props.name(f.lock!.owner) });
     }
+    if (mode === 'checkin' && f.lockState === 'locked-by-other') return t('reason.lockedBy', { owner: props.name(f.lock!.owner) });
     if (mode === 'release') {
       if (f.modified) return t('reason.modified');
       if (f.pendingUpload) return t('reason.pending');
@@ -1927,7 +1989,10 @@ function Dialogs(props: {
                   setPicked(n);
                 }} />
                 <code>{p}</code>
-                {why ? <span className="small">({why})</span> : f?.revision && d.kind === 'release' ? <span className="small muted">({t('dlg.currentRevision', { revision: f.revision })})</span> : null}
+                {why ? <span className="small">({why})</span>
+                  : f?.revision && d.kind === 'release' ? <span className="small muted">({t('dlg.currentRevision', { revision: f.revision })})</span>
+                  : d.kind === 'checkin' && f?.tracked && !f.modified ? <span className="small muted">({t('dlg.unchangedReleased')})</span>
+                  : null}
               </label>
             </li>
           );
@@ -1962,7 +2027,7 @@ function Dialogs(props: {
           {!nothing && <p className="small">{t('checkin.total', { size: bytes(upload) })}</p>}
           {notes.map((n, i) => <p key={i} className={n!.level === 'large' ? 'muted small' : 'warnbox small'}>{n!.text}</p>)}
           {!nothing && props.usage && after / props.quota >= 0.8 && (
-            <p className="warnbox small">{t('checkin.quota', { used: bytes(after), quota: bytes(props.quota) })}</p>
+            <p className="notebox small">{t('checkin.quota', { used: bytes(after), quota: bytes(props.quota) })}</p>
           )}
           {!nothing && <>
             <label className="stack" style={{ gap: 6 }}>
@@ -2009,6 +2074,7 @@ function Dialogs(props: {
             <span>{t('dlg.forceWarningText', { owner })}</span>
           </div>
           <p className="muted small">{t('dlg.forceAdvice', { owner })}</p>
+          <p className="muted small">{t('dlg.forceRequestNote')}</p>
           <label className="row">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
             {t('dlg.forceConfirm')}
@@ -2038,7 +2104,7 @@ function Dialogs(props: {
               );
             })}
           </ul>
-          {blocked.length > 0 && <p className="warnbox small">{t('dlg.releaseNeedsReview')}</p>}
+          {blocked.length > 0 && <p className="notebox small">{t('dlg.releaseNeedsReview')}</p>}
           {picker(t('dlg.releaseAlso'))}
           <label className="stack" style={{ gap: 6 }}>
             <b>{t('dlg.comment')}</b>
@@ -2067,7 +2133,7 @@ function Dialogs(props: {
           footer={<>{cancel}<button className="primary" autoFocus onClick={() => props.onCheckout(withPicked(d.paths))}>{t('action.checkout')}</button></>}>
           <p>{t('dlg.asmCheckoutText')}</p>
           {picker(t('dlg.alsoCheckout'))}
-          {d.released.length > 0 && <p className="warnbox small">{t('dlg.releasedCheckoutText')}</p>}
+          {d.released.length > 0 && <p className="notebox small">{t('dlg.releasedCheckoutText')}</p>}
         </Modal>
       );
     }
@@ -2268,6 +2334,12 @@ function ReportButton({ errors }: { errors: ErrorInfo[] }) {
   return <button title={t('report.errorHint')} onClick={() => void mv.reportIssue('bug', errors)}>{t('report.error')}</button>;
 }
 
+/** Assemblies, then parts, then drawings. */
+function kindRank(p: string): number {
+  const ext = p.toLowerCase().split('.').pop();
+  return ext === 'sldasm' ? 0 : ext === 'sldprt' ? 1 : ext === 'slddrw' ? 2 : 3;
+}
+
 function topLevel(all: string[]): string[] {
   return all.filter((f) => !f.includes('/')).sort();
 }
@@ -2335,13 +2407,15 @@ function BeforeOpenDialog({ info, viewOnly, online, name, onCancel, onOpen }: {
   const [getNewer, setGetNewer] = useState(true);
   const available = info.notMine.filter((f) => f.lockState === 'available' && f.inWorkspace);
   const [lockToo, setLockToo] = useState(false);
+  const [parts, setParts] = useState<Set<string>>(new Set());
+  const [showParts, setShowParts] = useState(false);
   const title = info.paths.length === 1 ? t('open.title', { name: basename(info.paths[0]) }) : t('open.titleMany', { count: info.paths.length });
   const opened = new Set(info.paths);
   return (
     <Modal title={title} onClose={onCancel} wide
       footer={<>
         <button onClick={onCancel}>{t('common.cancel')}</button>
-        <button className="primary" onClick={() => onOpen(getNewer ? info.newer : [], lockToo ? available.map((f) => f.path) : [])}>
+        <button className="primary" onClick={() => onOpen(getNewer ? info.newer : [], [...(lockToo ? available.map((f) => f.path) : []), ...info.parts.filter((p) => parts.has(p))])}>
           {getNewer && info.newer.length ? t('open.getAndOpen', { count: info.newer.length }) : t('open.open')}
         </button>
       </>}>
@@ -2360,7 +2434,7 @@ function BeforeOpenDialog({ info, viewOnly, online, name, onCancel, onOpen }: {
         <p className="muted small">{t('open.newerHint')}</p>
       </>}
       {info.notMine.length > 0 && (
-        <div className="warnbox">
+        <div className="notebox">
           <b>{t(info.notMine.length === 1 ? 'open.notMineTitle' : 'open.notMineTitleMany', { count: info.notMine.length })}</b>
           <ul className="open-list">
             {info.notMine.map((f) => (
@@ -2378,6 +2452,38 @@ function BeforeOpenDialog({ info, viewOnly, online, name, onCancel, onOpen }: {
               <input type="checkbox" checked={lockToo} onChange={(e) => setLockToo(e.target.checked)} />
               {t('open.checkoutToo', { count: available.length })}
             </label>
+          )}
+        </div>
+      )}
+      {info.parts.length > 0 && (
+        <div className="stack picker" style={{ gap: 6 }}>
+          <div className="row">
+            <button className="link" onClick={() => setShowParts(!showParts)} aria-expanded={showParts}>
+              {showParts ? '▾' : '▸'} {t('open.partsToo', { count: info.parts.length })}{parts.size ? ` (${parts.size})` : ''}
+            </button>
+            <span className="grow" />
+            {showParts && info.parts.length > 1 && <>
+              <button className="link small" onClick={() => setParts(new Set(info.parts))}>{t('dlg.selectAll')}</button>
+              <button className="link small" onClick={() => setParts(new Set())}>{t('dlg.selectNone')}</button>
+            </>}
+          </div>
+          {showParts && (
+            <ul className="pick-list">
+              {info.parts.map((p) => (
+                <li key={p}>
+                  <label className="row">
+                    <input type="checkbox" checked={parts.has(p)} onChange={(e) => {
+                      const n = new Set(parts);
+                      if (e.target.checked) n.add(p);
+                      else n.delete(p);
+                      setParts(n);
+                    }} />
+                    <code>{basename(p)}</code>
+                    {dirname(p) && <span className="muted small">{dirname(p)}</span>}
+                  </label>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       )}

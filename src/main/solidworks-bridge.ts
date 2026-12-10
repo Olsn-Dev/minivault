@@ -14,6 +14,8 @@ import path from 'node:path';
 export interface BridgeResult {
   file: string;
   error?: string;
+  /** 'writable': the file was open read-only in SolidWorks and is writable there now. */
+  changed?: boolean;
 }
 
 /** The PowerShell script. Reads a job file, writes a result file (both JSON, UTF-8). */
@@ -40,6 +42,26 @@ function Get-DocType([string]$file) {
 $sw = $null
 $started = $false
 try { $sw = [Runtime.InteropServices.Marshal]::GetActiveObject('SldWorks.Application') } catch { $sw = $null }
+if ($job.kind -eq 'writable') {
+  # Files just checked out that are open read-only in a running SolidWorks: make them writable
+  # there, so they can be saved without closing and opening them again. Never opens anything.
+  foreach ($item in $job.items) {
+    try {
+      $doc = $null
+      if ($null -ne $sw) { $doc = $sw.GetOpenDocumentByName($item.file) }
+      if ($null -ne $doc -and $doc.IsOpenedReadOnly()) {
+        if (-not $doc.SetReadOnlyState($false)) { throw 'SolidWorks kept the file read-only.' }
+        [void]$results.Add(@{ file = $item.file; changed = $true })
+      } else {
+        [void]$results.Add(@{ file = $item.file })
+      }
+    } catch {
+      [void]$results.Add(@{ file = $item.file; error = $_.Exception.Message })
+    }
+  }
+  Save-Results
+  exit 0
+}
 if ($null -eq $sw) {
   try {
     $sw = New-Object -ComObject SldWorks.Application
@@ -122,7 +144,7 @@ export function solidWorksAvailable(): Promise<boolean> {
 }
 
 /** Runs one job through the script. Every item gets a result, also when the script fails as a whole. */
-async function runJob(kind: 'properties' | 'export', items: object[], files: string[]): Promise<BridgeResult[]> {
+async function runJob(kind: 'properties' | 'export' | 'writable', items: object[], files: string[]): Promise<BridgeResult[]> {
   if (!items.length) return [];
   if (!(await solidWorksAvailable())) return files.map((file) => ({ file, error: 'SolidWorks is not installed on this computer.' }));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minivault-sw-'));
@@ -160,10 +182,11 @@ async function runJob(kind: 'properties' | 'export', items: object[], files: str
       const why = stderr.trim().split('\n').slice(-3).join(' ').trim() || 'SolidWorks did not answer.';
       return files.map((file) => ({ file, error: why }));
     }
-    const byFile = new Map(parsed.map((r) => [path.resolve(r.file).toLowerCase(), r.error]));
+    const byFile = new Map(parsed.map((r) => [path.resolve(r.file).toLowerCase(), r]));
     return files.map((file) => {
-      const k = path.resolve(file).toLowerCase();
-      return byFile.has(k) ? { file, error: byFile.get(k) || undefined } : { file, error: 'SolidWorks did not answer.' };
+      const r = byFile.get(path.resolve(file).toLowerCase());
+      if (!r) return { file, error: 'SolidWorks did not answer.' };
+      return { file, ...(r.error ? { error: r.error } : {}), ...(r.changed ? { changed: true } : {}) };
     });
   } catch (e) {
     return files.map((file) => ({ file, error: (e as Error).message }));
@@ -175,6 +198,14 @@ async function runJob(kind: 'properties' | 'export', items: object[], files: str
 /** Writes custom properties into SolidWorks files and saves them in place. */
 export function writeProperties(files: { file: string; properties: Record<string, string> }[]): Promise<BridgeResult[]> {
   return runJob('properties', files, files.map((f) => f.file));
+}
+
+/**
+ * After a check-out: files that are open read-only in a running SolidWorks become writable there.
+ * Does nothing (and starts nothing) when SolidWorks is not running.
+ */
+export function makeWritableInSolidWorks(files: string[]): Promise<BridgeResult[]> {
+  return runJob('writable', files.map((file) => ({ file })), files);
 }
 
 /** Saves copies in another format: drawings as PDF, parts and assemblies as STEP. */

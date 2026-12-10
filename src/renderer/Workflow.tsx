@@ -6,11 +6,12 @@ import type { BoardSettings, Change, ChangeStatus, Note } from '../core/notes.ts
 import { changeTarget } from '../shared/targets.ts';
 import { reviewState, type Review } from '../core/workflow.ts';
 import { description, partNumber, versionLabel } from '../core/labels.ts';
-import type { ErrorInfo, PresenceMode, VersionView } from '../shared/api.ts';
+import type { ConnectionStep, ErrorInfo, PresenceMode, VersionView } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
+import { Icon } from './icons.tsx';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
 
 // ----- Review -----
@@ -489,6 +490,9 @@ export function CompareDialog({ path, a, b, onClose }: { path: string; a: Histor
 
 // ----- Settings -----
 
+type SettingsTab = 'vault' | 'computer' | 'solidworks' | 'help';
+let lastSettingsTab: SettingsTab = 'vault';
+
 export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, onSharing, onClose, onBoard, onViewOnly, vaultKey, storageKnown, onToast }: {
   board: BoardSettings | null;
   /** Notifications and what is shared with the team, chosen at the first start and changed here. */
@@ -508,11 +512,30 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
   const { t } = useI18n();
   const [sw, setSw] = useState<{ installed: boolean; on: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
+  // The last page stays chosen while the app runs.
+  const [tab, setTabState] = useState<SettingsTab>(lastSettingsTab);
+  const setTab = (x: SettingsTab) => { lastSettingsTab = x; setTabState(x); };
   useEffect(() => {
     void mv.appInfo().then((i) => setSw({ installed: i.solidWorks, on: i.writeProperties }));
   }, []);
+  const tabs = [
+    { id: 'vault', icon: 'files', label: t('settings.tab.vault') },
+    { id: 'computer', icon: 'download', label: t('settings.tab.computer') },
+    { id: 'solidworks', icon: 'structure', label: t('settings.tab.solidworks') },
+    { id: 'help', icon: 'check', label: t('settings.tab.help') },
+  ] as const;
   return (
-    <Modal title={t('settings.title')} onClose={onClose} footer={<button className="primary" onClick={onClose}>{t('common.close')}</button>}>
+    <Modal title={t('settings.title')} onClose={onClose} wide footer={<button className="primary" onClick={onClose}>{t('common.close')}</button>}>
+      <div className="settings-tabs" role="tablist" aria-label={t('settings.title')}>
+        {tabs.map((x) => (
+          <button key={x.id} role="tab" aria-selected={tab === x.id} className={tab === x.id ? 'on' : ''} onClick={() => setTab(x.id)}>
+            <Icon name={x.icon} />
+            <span>{x.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="settings-page" role="tabpanel">
+      {tab === 'vault' && <>
       <div className="stack" style={{ gap: 6 }}>
         <b>{t('settings.vault')}</b>
         <label className="row">
@@ -527,7 +550,8 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
       </div>
       <hr />
       <DriveStorageSection offline={offline} vaultKey={vaultKey} known={storageKnown} />
-      <hr />
+      </>}
+      {tab === 'computer' && (
       <div className="stack" style={{ gap: 6 }}>
         <b>{t('settings.thisComputer')}</b>
         <label className="row">
@@ -552,7 +576,8 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
         </label>
         <p className="muted small">{t('settings.presenceHint')}</p>
       </div>
-      <hr />
+      )}
+      {tab === 'solidworks' && (
       <div className="stack" style={{ gap: 6 }}>
         <b>{t('settings.solidworks')}</b>
         {!isWindows && <p className="muted small">{t('settings.swWindowsOnly')}</p>}
@@ -569,9 +594,11 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
         )}
         <p className="muted small">{t('settings.writePropsHint')}</p>
       </div>
-      <hr />
-      <div className="stack" style={{ gap: 6 }}>
-        <b>{t('settings.help')}</b>
+      )}
+      {tab === 'help' && (
+      <div className="stack" style={{ gap: 10 }}>
+        <ConnectionTest />
+        <hr />
         <div className="row">
           <span className="grow muted small">{t('settings.diagnosticsHint')}</span>
           <button onClick={async () => {
@@ -585,6 +612,47 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           <button onClick={() => void mv.reportIssue('idea')}>{t('report.idea')}</button>
         </div>
       </div>
+      )}
+      </div>
     </Modal>
+  );
+}
+
+/** "Test connection": what a check-out needs, step by step, and where it stops. Changes nothing. */
+function ConnectionTest() {
+  const { t, tErr } = useI18n();
+  const [steps, setSteps] = useState<ConnectionStep[] | null>(null);
+  const [running, setRunning] = useState(false);
+  const [failed, setFailed] = useState<ErrorInfo | null>(null);
+  async function go() {
+    setRunning(true);
+    setSteps(null);
+    setFailed(null);
+    const r = await mv.testConnection();
+    setRunning(false);
+    if (r.ok) setSteps(r.value);
+    else setFailed(r.error);
+  }
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="row">
+        <span className="grow muted small">{t('settings.testHint')}</span>
+        <button onClick={() => void go()} disabled={running}>{running ? t('settings.testing') : t('settings.test')}</button>
+      </div>
+      {failed && <div className="warnbox">{tErr(failed)}</div>}
+      {steps && (
+        <ul className="conn-steps">
+          {steps.map((s) => (
+            <li key={s.name} className={s.ok ? 'ok' : 'bad'}>
+              <span className="conn-mark" aria-hidden>{s.ok ? '✓' : '✕'}</span>
+              <span className="grow">{t(`settings.test.${s.name}`)}</span>
+              <span className="muted small">{(s.ms / 1000).toFixed(1)} s</span>
+              {s.error && <div className="conn-error small">{tErr(s.error)}</div>}
+            </li>
+          ))}
+          {steps.every((s) => s.ok) && <li className="muted small">{t('settings.testAllOk')}</li>}
+        </ul>
+      )}
+    </div>
   );
 }

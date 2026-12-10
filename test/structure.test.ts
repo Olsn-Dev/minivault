@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { readSolidWorks, sections } from '../src/core/solidworks.ts';
-import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, groupByAssembly, totals } from '../src/core/structure.ts';
+import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, groupByAssembly, suggestFor, totals } from '../src/core/structure.ts';
 import { PNG, swFile } from './sw-fixture.ts';
 import { description, material, partNumber, versionLabel } from '../src/core/labels.ts';
 import { mentions, reviewState } from '../src/core/workflow.ts';
@@ -194,4 +194,27 @@ test('files added in MiniVault and ignored missing files change the structure, n
   assert.deepEqual(index.usedIn['Bolt.sldprt'], ['Top.sldasm']);
   const bom = billOfMaterials(index, 'Top.sldasm');
   assert.deepEqual(bom.map((r) => [r.name, r.total]), [['Bolt.sldprt', 4], ['Nut.sldprt', 2], ['Spare.sldasm', 1]]);
+});
+
+test('missing references: "did you mean" and old names kept in drawings', () => {
+  const vault = ['Body/Skal .SLDPRT', 'Box/enclosure_gearbox_v3.SLDPRT', 'Box/enclosure_gearbox_v1.SLDPRT', 'Box/bracket-left.SLDPRT', 'Top.SLDASM', 'Top.SLDDRW'];
+  assert.equal(suggestFor('Skal.SLDPRT', 'part', 'Top.SLDASM', vault), 'Body/Skal .SLDPRT');
+  assert.equal(suggestFor('enclosure_gearbox_v2.SLDPRT', 'part', 'Top.SLDASM', vault), 'Box/enclosure_gearbox_v3.SLDPRT');
+  assert.equal(suggestFor('bracket_left.sldprt', 'part', 'Top.SLDASM', vault), 'Box/bracket-left.SLDPRT');
+  assert.equal(suggestFor('braket-left.SLDPRT', 'part', 'Top.SLDASM', vault), 'Box/bracket-left.SLDPRT', 'a small typo');
+  assert.equal(suggestFor('Skal.SLDASM', 'assembly', 'Top.SLDASM', vault), undefined, 'only the same kind');
+  assert.equal(suggestFor('motor.SLDPRT', 'part', 'Top.SLDASM', vault), undefined);
+
+  const ref = (name: string, kind: 'part' | 'assembly') => ({ name, kind, storedPath: `C:\\cad\\${name}`, quantity: 1, excludedFromBom: false });
+  const idx = buildStructure([
+    ...vault.filter((p) => p.endsWith('PRT')).map((path) => ({ path, read: { readable: true, references: [] } })),
+    { path: 'Top.SLDASM', read: { readable: true, references: [ref('Skal .SLDPRT', 'part'), ref('motor.SLDPRT', 'part')] } },
+    { path: 'Top.SLDDRW', read: { readable: true, references: [ref('Top.SLDASM', 'assembly'), ref('Skal.SLDPRT', 'part')] } },
+  ]);
+  const asmMissing = idx.nodes['Top.SLDASM'].children.find((c) => !c.path)!;
+  assert.equal(asmMissing.name, 'motor.SLDPRT');
+  assert.equal(asmMissing.outdated, undefined, 'an assembly reference is really missing');
+  const drw = idx.nodes['Top.SLDDRW'].children.find((c) => !c.path)!;
+  assert.equal(drw.outdated, true, 'the drawing also shows the assembly, so the part name is just old');
+  assert.equal(drw.suggestion, 'Body/Skal .SLDPRT');
 });

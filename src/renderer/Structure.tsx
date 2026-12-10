@@ -101,6 +101,8 @@ interface Props {
   onUnlink(id: string): void;
   onIgnore(assembly: string, name: string): void;
   onUnignore(id: string): void;
+  /** "Did you mean …?": shows `path` in place of the missing `name` in the assembly. */
+  onUseSuggestion(assembly: string, name: string, path: string, quantity: number): void;
   /** Gets the latest version of these files (left out when that is not possible). */
   onGetLatest?(paths: string[]): void;
   /** Starred files: shown first among the top assemblies, with a star. */
@@ -317,8 +319,17 @@ export function StructureTab(props: Props) {
             ? <span className={f.revision && f.version === 0 ? 'rev' : 'rev work'}>{versionLabel(f.revision, f.version)}</span>
             : f?.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>
           <td>
-            {!path && <span className="tag bad">{t('structure.missing')}</span>}
-            {!path && parent && child && (
+            {!path && (child?.outdated
+              ? <span className="tag warn" title={t('structure.outdatedHint')}>{t('structure.outdated')}</span>
+              : <span className="tag bad">{t('structure.missing')}</span>)}
+            {!path && child?.suggestion && (
+              parent && index!.nodes[parent]?.kind === 'assembly'
+                ? <button className="small-btn" title={child.suggestion} onClick={(e) => { e.stopPropagation(); props.onUseSuggestion(parent, child.name, child.suggestion!, child.quantity); }}>
+                    {t('structure.didYouMean', { name: basename(child.suggestion) })}
+                  </button>
+                : <span className="small muted" title={child.suggestion}>{t('structure.probably', { name: basename(child.suggestion) })}</span>
+            )}
+            {!path && parent && child && index!.nodes[parent]?.kind === 'assembly' && (
               <button className="small-btn" title={t('structure.ignoreHint')} onClick={(e) => { e.stopPropagation(); props.onIgnore(parent, child.name); }}>{t('structure.ignore')}</button>
             )}
             {child?.link && <>

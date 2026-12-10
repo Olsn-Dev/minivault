@@ -69,6 +69,14 @@ export interface MyStatus {
 }
 
 /** A link to a file in a vault, opened from outside (minivault://open?vault=owner/repo&file=path). */
+/** One step of "Test connection". */
+export interface ConnectionStep {
+  name: 'signIn' | 'repo' | 'fetch' | 'locks';
+  ok: boolean;
+  ms: number;
+  error?: ErrorInfo;
+}
+
 export interface FileLink {
   owner: string;
   repo: string;
@@ -95,6 +103,10 @@ export interface StatusView extends VaultStatus {
 
 /** Results crossing IPC: errors inside them are flattened to ErrorInfo. */
 export type CheckoutView = Omit<CheckoutResult, 'failed'> & {
+  /** Windows: SolidWorks files that were open read-only in SolidWorks and are writable there now. */
+  writableInSolidWorks?: string[];
+  /** Windows with SolidWorks: whether open files could be made writable (false = reload them by hand). */
+  solidWorksTried?: boolean;
   failed: { path: string; owner?: string; error: ErrorInfo }[];
 };
 export type CheckinView = { status: 'done'; propertyProblems?: PropertyProblem[] } | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
@@ -200,8 +212,18 @@ export interface MiniVaultApi {
   checkout(paths: string[], overwrite?: string[]): Promise<Result<CheckoutView>>;
   checkin(paths: string[], message: string): Promise<Result<CheckinView>>;
   resumeUpload(): Promise<Result<CheckinView>>;
+  /** Runs what a check-out needs, step by step, and says which step fails. Changes nothing. */
+  testConnection(): Promise<Result<ConnectionStep[]>>;
+  /** Undoes the check-out of every file I have checked out but not changed. */
+  releaseUnchanged(): Promise<Result<{ released: string[] }>>;
   undoCheckout(paths: string[], discard: boolean): Promise<Result<{ ok: true; backupDir?: string } | { ok: false; modified: string[] }>>;
-  forceUnlock(path: string): Promise<Result<void>>;
+  /**
+   * Admins only. GitHub refuses MiniVault's force-unlock, so then the owner's MiniVault is asked
+   * to release it instead (`requested`), which it does when the file is unchanged.
+   */
+  forceUnlock(path: string): Promise<Result<{ requested: boolean }>>;
+  /** Carries out an admin's release request for one of my check-outs (see Vault.honorRelease). */
+  honorRelease(id: string): Promise<Result<{ result: 'released' | 'changed' | 'gone' | 'notAdmin'; path?: string; from?: string }>>;
   /** Lets the user pick files to add (nothing is added yet). */
   chooseFiles(): Promise<Result<string[]>>;
   /** Copies these files (full paths on this computer) into the vault folder `destFolder`. */
@@ -312,7 +334,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
-  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'forceUnlock', 'chooseFiles', 'addFiles',
+  'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
