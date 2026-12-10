@@ -15,6 +15,7 @@ pub mod i18n;
 pub mod settings;
 pub mod solidworks;
 pub mod structure;
+pub mod sw_bridge;
 pub mod token_keeper;
 pub mod token_store;
 pub mod vault;

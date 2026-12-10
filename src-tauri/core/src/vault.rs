@@ -14,6 +14,14 @@ mod board;
 mod storage;
 mod sw;
 pub use storage::{drive_error, StorageFor};
+
+/// Writes custom properties into SolidWorks files (the SolidWorks bridge on Windows, a fake in
+/// tests). Gets absolute files and their properties; answers per file.
+pub type PropertyWriter = Arc<dyn Fn(&[(PathBuf, Map<String, Value>)]) -> Vec<crate::sw_bridge::BridgeResult> + Send + Sync>;
+
+/// The SolidWorks custom properties MiniVault writes (labels.ts).
+pub const PROP_REVISION: &str = "Revision";
+pub const PROP_VERSION: &str = "Version";
 pub use board::BoardData;
 pub use crate::structure::kind_of;
 
@@ -246,6 +254,7 @@ pub struct Vault {
     /// Google Drive storage on this computer (the agent's settings), None = GitHub LFS.
     drive: Mutex<Option<Value>>,
     storage_for: Mutex<Option<StorageFor>>,
+    property_writer: Mutex<Option<PropertyWriter>>,
     http: ureq::Agent,
 }
 
@@ -270,6 +279,7 @@ impl Vault {
             summary_fetched_at: Mutex::new(0),
             drive: Mutex::new(None),
             storage_for: Mutex::new(None),
+            property_writer: Mutex::new(None),
             http,
         }
     }
@@ -940,7 +950,7 @@ impl Vault {
                 std::fs::rename(self.dir.join(from), self.dir.join(to))?;
             }
             if committed.is_empty() {
-                return Ok(CheckinResult::Done { commit: None });
+                return Ok(CheckinResult::Done { commit: None, property_problems: vec![] });
             }
 
             let unlock: Vec<String> = committed.iter().filter(|(f, _)| lock_by_path.get(f.as_str()).is_some_and(|l| l.owner == self.opts.me)).map(|(f, _)| f.clone()).collect();
@@ -985,7 +995,7 @@ impl Vault {
                 return Err(e);
             }
             Ok(match self.push_and_unlock()? {
-                CheckinResult::Done { .. } => CheckinResult::Done { commit: Some(self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string()) },
+                CheckinResult::Done { .. } => CheckinResult::Done { commit: Some(self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string()), property_problems: vec![] },
                 pending => pending,
             })
         })
@@ -1025,7 +1035,7 @@ impl Vault {
                 let _ = if abs.is_dir() { std::fs::remove_dir_all(&abs) } else { std::fs::remove_file(&abs) };
             }
             if committed.is_empty() {
-                return Ok((CheckinResult::Done { commit: None }, backup_dir));
+                return Ok((CheckinResult::Done { commit: None, property_problems: vec![] }, backup_dir));
             }
 
             let unlock: Vec<String> = committed.iter().filter(|p| lock_by_path.get(p.as_str()).is_some_and(|l| l.owner == self.opts.me)).cloned().collect();
@@ -1209,8 +1219,10 @@ impl Vault {
 
     /// Releases the next revision of each file. The files must be checked in and uploaded and,
     /// when the vault requires it, approved by someone else in their current version.
-    /// Writing the letter into SolidWorks files first comes with the SolidWorks bridge.
-    pub fn release(&self, paths: &[String], message: &str) -> Res<Vec<(String, String)>> {
+    /// With a property writer, the letter is written into the SolidWorks files first.
+    /// Answers the released (path, letter) and the SolidWorks files whose letter could not be
+    /// written (path, error).
+    pub fn release(&self, paths: &[String], message: &str) -> Res<(Vec<(String, String)>, Vec<(String, String)>)> {
         self.serial(|| {
             self.assert_writable()?;
             self.fetch()?;
@@ -1262,6 +1274,7 @@ impl Vault {
                 let letter = next_revision(&letters);
                 tags.push((p.clone(), letter.clone(), revision_tag(p, &letter), commit));
             }
+            let problems = self.write_revision_props(&mut tags, message)?;
             for (p, letter, tag, commit) in &tags {
                 let body = format!("Revision {letter}: {p}\n\n{}", message.trim());
                 self.g(&["tag", "-a", tag, "-m", &body, commit])?;
@@ -1276,7 +1289,7 @@ impl Vault {
                 }
                 return Err(app_err("err.releaseFailed", json!({ "details": r.stderr.trim() })));
             }
-            Ok(tags.into_iter().map(|(p, l, _, _)| (p, l)).collect())
+            Ok((tags.into_iter().map(|(p, l, _, _)| (p, l)).collect(), problems))
         })
     }
 
@@ -1764,7 +1777,7 @@ impl Vault {
 
     /// Checks in (commits) the files, uploads them and then releases their locks. An upload or
     /// unlock that fails is kept in a journal and finished by resume_pending().
-    /// Writing version and revision into SolidWorks files comes with the SolidWorks bridge.
+    /// With a property writer, version and revision are written into the SolidWorks files first.
     pub fn checkin(&self, paths: &[String], message: &str) -> Res<CheckinResult> {
         self.serial(|| {
             self.assert_writable()?;
@@ -1806,6 +1819,26 @@ impl Vault {
             let abs: Vec<PathBuf> = to_commit.iter().map(|p| self.dir.join(p)).collect();
             check_sizes(&abs, &to_commit)?;
 
+            // Version and revision into the SolidWorks files, before they are added.
+            let mut property_problems = vec![];
+            let sw: Vec<&String> = to_commit.iter().filter(|p| kind_of(p).is_some()).collect();
+            if self.property_writer.lock().unwrap().is_some() && !sw.is_empty() {
+                let revs = self.revisions()?;
+                let counts = self.version_counts(self.upstream_or_head(), &revs)?;
+                let list = sw
+                    .iter()
+                    .map(|p| {
+                        let letters = revs.get(*p).cloned().unwrap_or_default();
+                        let letter = (!letters.is_empty()).then(|| latest_letter(letters.iter().map(|(l, _)| l.as_str())));
+                        let mut props = Map::new();
+                        props.insert(PROP_VERSION.into(), json!(version_label(letter.as_deref(), Some(counts.get(*p).copied().unwrap_or(0) + 1))));
+                        props.insert(PROP_REVISION.into(), json!(letter.unwrap_or_default()));
+                        ((*p).clone(), props)
+                    })
+                    .collect::<Vec<_>>();
+                property_problems = self.write_props(&list);
+            }
+
             // Journal first: if anything is interrupted we know what to unlock later.
             self.write_journal(&to_unlock, &[])?;
 
@@ -1829,10 +1862,113 @@ impl Vault {
                 }
             }
             Ok(match self.push_and_unlock()? {
-                CheckinResult::Done { .. } => CheckinResult::Done { commit },
+                CheckinResult::Done { .. } => CheckinResult::Done { commit, property_problems },
                 pending => pending,
             })
         })
+    }
+
+    pub fn set_property_writer(&self, w: Option<PropertyWriter>) {
+        *self.property_writer.lock().unwrap() = w;
+    }
+
+    /// Runs the property writer; files it does not answer for are reported as problems.
+    fn write_props(&self, list: &[(String, Map<String, Value>)]) -> Vec<(String, String)> {
+        let Some(writer) = self.property_writer.lock().unwrap().clone() else { return vec![] };
+        if list.is_empty() {
+            return vec![];
+        }
+        let files: Vec<(PathBuf, Map<String, Value>)> = list.iter().map(|(p, props)| (self.dir.join(p), props.clone())).collect();
+        let answers = writer(&files);
+        list.iter()
+            .zip(&files)
+            .filter_map(|((p, _), (abs, _))| match answers.iter().find(|r| r.file == *abs) {
+                Some(r) => r.error.clone().map(|e| (p.clone(), e)),
+                None => Some((p.clone(), "no answer".into())),
+            })
+            .collect()
+    }
+
+    /// Writes the new revision letters into the SolidWorks files being released and checks them
+    /// in, so the release points at a version that carries its own letter. Updates `tags` to the
+    /// new commit. Files checked out by someone else stop the release; files not downloaded are
+    /// skipped.
+    fn write_revision_props(&self, tags: &mut [(String, String, String, String)], message: &str) -> Res<Vec<(String, String)>> {
+        if self.property_writer.lock().unwrap().is_none() {
+            return Ok(vec![]);
+        }
+        let sw: Vec<(String, String)> = tags.iter().filter(|t| kind_of(&t.0).is_some() && self.dir.join(&t.0).exists()).map(|t| (t.0.clone(), t.1.clone())).collect();
+        if sw.is_empty() {
+            return Ok(vec![]);
+        }
+        let locks = self.locks()?;
+        let mut locked_now: Vec<String> = Vec::new();
+        for (p, _) in &sw {
+            match locks.iter().find(|l| l.path == *p) {
+                Some(l) if l.owner != self.opts.me => return Err(app_err("err.lockedByOther", json!({ "path": p, "owner": l.owner }))),
+                Some(_) => continue,
+                None => {}
+            }
+            let r = self.lfs_lock(&["lfs", "lock", "--json", p])?;
+            if r.exit_code != 0 {
+                for q in &locked_now {
+                    self.lfs_lock(&["lfs", "unlock", q])?;
+                }
+                return Err(app_err("err.checkoutFailed", json!({ "details": r.stderr.trim() })));
+            }
+            locked_now.push(p.clone());
+        }
+        self.enforce_read_only(None)?;
+        let list: Vec<(String, Map<String, Value>)> = sw
+            .iter()
+            .map(|(p, letter)| {
+                let mut props = Map::new();
+                props.insert(PROP_REVISION.into(), json!(letter));
+                props.insert(PROP_VERSION.into(), json!(letter));
+                (p.clone(), props)
+            })
+            .collect();
+        let problems = self.write_props(&list);
+        let (modified, _) = self.dirty_files()?;
+        let changed: Vec<String> = sw.iter().filter(|(p, _)| modified.contains(p)).map(|(p, _)| p.clone()).collect();
+        if changed.is_empty() {
+            for q in &locked_now {
+                self.lfs_lock(&["lfs", "unlock", q])?;
+            }
+            self.enforce_read_only(None)?;
+            return Ok(problems);
+        }
+        self.write_journal(&locked_now, &[])?;
+        let run = || -> Res<()> {
+            let mut add = vec!["add", "--"];
+            add.extend(changed.iter().map(String::as_str));
+            self.g(&add)?;
+            let mut letters: Vec<&str> = Vec::new();
+            for (p, l) in &sw {
+                if changed.contains(p) && !letters.contains(&l.as_str()) {
+                    letters.push(l);
+                }
+            }
+            let msg = format!("Release {}: {}", letters.join(", "), message.trim());
+            let mut ci = vec!["commit", "-m", &msg, "--"];
+            ci.extend(changed.iter().map(String::as_str));
+            self.g(&ci)?;
+            Ok(())
+        };
+        if let Err(e) = run() {
+            self.write_journal(&[], &[])?;
+            return Err(e);
+        }
+        if let CheckinResult::Pending { error, .. } = self.push_and_unlock()? {
+            return Err(error);
+        }
+        let head = self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string();
+        for t in tags.iter_mut() {
+            if changed.contains(&t.0) {
+                t.3 = head.clone();
+            }
+        }
+        Ok(problems)
     }
 
     /// Resumes an interrupted check-in (upload and unlock).
@@ -1953,7 +2089,7 @@ impl Vault {
             }
         }
         let _ = self.enforce_read_only(None);
-        Ok(CheckinResult::Done { commit: None })
+        Ok(CheckinResult::Done { commit: None, property_problems: vec![] })
     }
 
     // ----- Undo check-out -----
@@ -2414,19 +2550,27 @@ impl CheckoutResult {
 /// What checkin() and resume_pending() did.
 #[derive(Clone, Debug)]
 pub enum CheckinResult {
-    Done { commit: Option<String> },
+    /// `property_problems`: SolidWorks files whose version could not be written (path, error).
+    Done { commit: Option<String>, property_problems: Vec<(String, String)> },
     /// Checked in here but not finished: uploading (`uploaded` false) or unlocking failed.
     Pending { uploaded: bool, error: Error },
 }
 
 impl CheckinResult {
-    /// The view the UI gets (checkinView in 1.x; no SolidWorks property problems yet).
+    /// The view the UI gets (checkinView in 1.x).
     pub fn to_json(&self) -> Value {
         match self {
+            Self::Done { property_problems, .. } if !property_problems.is_empty() => {
+                json!({ "status": "done", "propertyProblems": problems_json(property_problems) })
+            }
             Self::Done { .. } => json!({ "status": "done" }),
             Self::Pending { uploaded, error } => json!({ "status": "pending", "uploaded": uploaded, "error": error.info() }),
         }
     }
+}
+
+pub fn problems_json(list: &[(String, String)]) -> Value {
+    json!(list.iter().map(|(p, e)| json!({ "path": p, "error": e })).collect::<Vec<_>>())
 }
 
 /// An error kept for "pending": MiniVault's own errors stay, anything else is an upload error.

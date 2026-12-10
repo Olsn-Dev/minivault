@@ -135,7 +135,7 @@ fn releasing_refuses_as_1x_and_what_v2_releases_1x_sees() {
     }
 
     // v2 releases B of the changed part; 1.x sees the same revisions and history.
-    let r = released(p.rs.release(&strs(&[PART]), "To the supplier").unwrap());
+    let r = released(p.rs.release(&strs(&[PART]), "To the supplier").unwrap().0);
     assert_eq!(r, json!([{ "path": PART, "revision": "B" }]));
     assert_eq!(p.ts("release", json!([[PART], "again"])), json!({ "error": "err.alreadyReleased" }));
     p.same_status("after the release");
@@ -157,7 +157,7 @@ fn a_vault_that_requires_review_releases_only_approved_versions() {
     assert_eq!(err(p.rs.release(&strs(&[NOTES]), "x")), json!({ "error": "err.notApproved" }), "rejected");
     let review = p.anna("requestReview", json!([NOTES, "Fixed"]));
     p.ts("decideReview", json!([review["id"], true, "Good"]));
-    assert_eq!(released(p.rs.release(&strs(&[NOTES]), "Approved").unwrap()), json!([{ "path": NOTES, "revision": "A" }]));
+    assert_eq!(released(p.rs.release(&strs(&[NOTES]), "Approved").unwrap().0), json!([{ "path": NOTES, "revision": "A" }]));
     // A newer version needs a new approval.
     p.gh.cmd(json!({ "cmd": "vault-edit", "file": NOTES, "size": 60, "seed": 4 }));
     p.rs.get_latest(&[]).unwrap();

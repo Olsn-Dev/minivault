@@ -138,7 +138,7 @@ fn moving_refuses_as_1x_and_revisions_follow_the_file() {
     std::fs::remove_file(p.rs_dir().join("loose.txt")).unwrap();
     p.rs.checkout(&strs(&[PART]), &[]).unwrap();
     let r = p.rs.move_files(&strs(&[PART]), "Archive/2026").unwrap();
-    assert!(matches!(r, CheckinResult::Done { commit: Some(_) }), "{r:?}");
+    assert!(matches!(r, CheckinResult::Done { commit: Some(_), .. }), "{r:?}");
     assert!(p.rs.read_journal().is_none());
 
     p.ts("getLatest", json!([{}]));

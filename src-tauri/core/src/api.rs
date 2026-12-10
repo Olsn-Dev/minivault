@@ -127,6 +127,17 @@ pub trait Host: Send + Sync {
     fn set_theme(&self, theme: &str);
 }
 
+/// SolidWorks' answers that are errors are logged, so they can be found later (in "Copy
+/// diagnostics" once that is ported).
+fn remember_solidworks(what: &str, results: Vec<crate::sw_bridge::BridgeResult>) -> Vec<crate::sw_bridge::BridgeResult> {
+    for r in &results {
+        if let Some(e) = &r.error {
+            eprintln!("SolidWorks ({what}) {}: {e}", r.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        }
+    }
+    results
+}
+
 /// A host that does nothing, for tests and automation.
 pub struct NoHost;
 impl Host for NoHost {
@@ -261,6 +272,9 @@ impl App {
             "setWriteProperties" => {
                 let on = arg(0) == Value::Bool(true);
                 self.update_settings(|s| s.write_properties = on);
+                if let Some((v, _)) = self.vault.lock().unwrap().as_ref() {
+                    v.set_property_writer(self.property_writer());
+                }
                 unit
             }
             "setSharing" => {
@@ -344,7 +358,19 @@ impl App {
             "updateFiles" => self.wrap(|| Ok(self.require_vault()?.update_files(&strings(&arg(0)))?.to_json())),
             "repairVault" => self.wrap(|| Ok(self.require_vault()?.repair()?.to_json())),
             // Making checked-out files writable in an open SolidWorks comes with the SolidWorks bridge.
-            "checkout" => self.wrap(|| Ok(self.require_vault()?.checkout(&strings(&arg(0)), &strings(&arg(1)))?.to_json())),
+            "checkout" => self.wrap(|| {
+                let v = self.require_vault()?;
+                let r = v.checkout(&strings(&arg(0)), &strings(&arg(1)))?;
+                let mut view = r.to_json();
+                // Files already open in SolidWorks are read-only there: make them writable at once.
+                let sw: Vec<&String> = r.locked.iter().filter(|p| crate::vault::kind_of(p).is_some()).collect();
+                if !sw.is_empty() && crate::sw_bridge::available() {
+                    let results = remember_solidworks("make writable", crate::sw_bridge::make_writable(&sw.iter().map(|p| v.dir.join(p)).collect::<Vec<_>>()));
+                    view["solidWorksTried"] = json!(results.iter().all(|x| x.error.is_none()));
+                    view["writableInSolidWorks"] = json!(sw.iter().zip(&results).filter(|(_, x)| x.changed).map(|(p, _)| p.as_str()).collect::<Vec<_>>());
+                }
+                Ok(view)
+            }),
             "checkin" => self.wrap(|| {
                 let r = self.require_vault()?.checkin(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json();
                 self.share_summaries_soon(5_000);
@@ -590,11 +616,14 @@ impl App {
                 self.my_status()
             }
             "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
-            // Writing SolidWorks properties at release comes with the SolidWorks bridge (phase 4).
             "release" => self.wrap(|| {
-                let r = self.require_vault()?.release(&strings(&arg(0)), &str_arg(&arg(1)))?;
+                let (r, problems) = self.require_vault()?.release(&strings(&arg(0)), &str_arg(&arg(1)))?;
                 self.share_summaries_soon(5_000);
-                Ok(json!({ "released": r.iter().map(|(p, l)| json!({ "path": p, "revision": l })).collect::<Vec<_>>() }))
+                let mut out = json!({ "released": r.iter().map(|(p, l)| json!({ "path": p, "revision": l })).collect::<Vec<_>>() });
+                if !problems.is_empty() {
+                    out["propertyProblems"] = crate::vault::problems_json(&problems);
+                }
+                Ok(out)
             }),
             _ => json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": format!("{method} is not in v2 yet") } } }),
         }
@@ -817,6 +846,7 @@ impl App {
             self.restore_google();
             Vault::clone_with_storage(&remote, &dir, opts, if selective { Some(&[]) } else { None }, view_only, Some(self.storage_for()))?
         };
+        v.set_property_writer(self.property_writer());
         let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
         *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
         self.remember_vault(&r);
@@ -844,6 +874,7 @@ impl App {
             let v = Vault::open(&PathBuf::from(dir), self.vault_options(&owner, &repo)?)?;
             self.restore_google();
             v.set_storage_for(Some(self.storage_for()));
+            v.set_property_writer(self.property_writer());
             if let Err(e) = v.follow_storage(None) {
                 eprintln!("following the vault storage failed: {e}");
             }
@@ -1013,6 +1044,16 @@ impl App {
             Err(e) if e.code == crate::github::GitHubErrorCode::NotFound => Err(Error::App { key: "err.userNotFound".into(), params: json!({ "login": name }).as_object().cloned().unwrap_or_default() }),
             Err(e) => Err(e.into()),
         }
+    }
+
+    // ----- SolidWorks -----
+
+    /// The property writer for vaults, when the user turned it on and SolidWorks can be used.
+    fn property_writer(&self) -> Option<crate::vault::PropertyWriter> {
+        if !cfg!(windows) || !self.settings.lock().unwrap().write_properties {
+            return None;
+        }
+        Some(Arc::new(|files| remember_solidworks("write properties", crate::sw_bridge::write_properties(files))))
     }
 
     // ----- Google Drive storage -----

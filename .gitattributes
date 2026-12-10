@@ -1,0 +1,2 @@
+# Compared word for word with 1.x's script; keep LF on Windows checkouts too.
+src-tauri/core/src/sw_bridge.ps1 text eol=lf

@@ -14,6 +14,7 @@
 //   {"cmd":"vault-status","dir":"...","user":"bertil"}   1.x's Vault.status() of a folder
 //   {"cmd":"vault-call","dir":"...","user":"bertil","method":"getLatest","args":[{}]}   any Vault method;
 //     answers {"ok":true,"value":...} or {"ok":true,"error":"<message key>"} for a VaultError
+//     with "props":true the vault writes SolidWorks properties with fakePropertyWriter
 //   {"cmd":"lfs-fail","uploads":true,"unlock":false,"refuseForce":false}   make the fake LFS server fail
 //     uploads or unlocks, or refuse forced unlocks as GitHub does for the App's token (#5)
 //   {"cmd":"vault-edit","file":"Docs/notes.txt","size":120,"seed":5}   anna checks in a new version
@@ -147,6 +148,23 @@ async function driveVault(dir: string) {
   return { bare, folderId: driveFolder, lfsUrl: `${lfs.url}drive.git/info/lfs`, authPrefix: lfs.url };
 }
 
+/**
+ * A stand-in for the SolidWorks bridge (vault-call with "props": true): appends the properties
+ * to the file, and fails for files with "unsaved" in the name. v2's tests use the same one.
+ */
+async function fakePropertyWriter(files: { file: string; properties: Record<string, string> }[]) {
+  const out: { file: string; error?: string }[] = [];
+  for (const f of files) {
+    if (path.basename(f.file).includes('unsaved')) {
+      out.push({ file: f.file, error: 'The file has unsaved changes in SolidWorks.' });
+      continue;
+    }
+    await fsp.appendFile(f.file, `\n#props ${JSON.stringify(f.properties)}`);
+    out.push({ file: f.file });
+  }
+  return out;
+}
+
 const rl = readline.createInterface({ input: process.stdin });
 /** A test SolidWorks file from a command: `preview` true = a small PNG, a string = base64 of one. */
 function swTestFile(self: string, c: { type?: FixtureRef['type']; refs?: FixtureRef[]; preview?: boolean | string; props?: FixtureProps }): Buffer {
@@ -168,7 +186,7 @@ async function handle(line: string) {
       return console.log(JSON.stringify({ ok: true }));
     }
     if (c.cmd === 'vault-call') {
-      const v = await Vault.open(c.dir, c.drive ? driveOpts(c.user) : vaultOpts(c.user));
+      const v = await Vault.open(c.dir, { ...(c.drive ? driveOpts(c.user) : vaultOpts(c.user)), ...(c.props ? { writeProperties: fakePropertyWriter } : {}) });
       try {
         const value = await (v as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[c.method](...(c.args ?? []));
         return console.log(JSON.stringify({ ok: true, value: value === undefined ? null : JSON.parse(JSON.stringify(value)) }));
