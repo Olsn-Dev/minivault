@@ -30,6 +30,36 @@ function Save-Results {
   [IO.File]::WriteAllText($Out, $json, (New-Object Text.UTF8Encoding $false))
 }
 
+# SolidWorks is called through IDispatch by name (InvokeMember), not through PowerShell's COM
+# adapter: the adapter needs SolidWorks' type library, and on some computers looking it up fails
+# with TYPE_E_ELEMENTNOTFOUND (0x8002802B) for every call.
+$Invoke = [Reflection.BindingFlags]::InvokeMethod
+$Get = [Reflection.BindingFlags]::GetProperty
+$Set = [Reflection.BindingFlags]::SetProperty
+function Call($o, [string]$name) {
+  [object[]]$a = $args
+  if ($a.Count -eq 0) { $a = $null }
+  return [System.__ComObject].InvokeMember($name, $Invoke, $null, $o, $a)
+}
+function Prop($o, [string]$name) {
+  [object[]]$a = $args
+  if ($a.Count -eq 0) { $a = $null }
+  return [System.__ComObject].InvokeMember($name, $Get, $null, $o, $a)
+}
+function Set-Prop($o, [string]$name, $value) {
+  [void][System.__ComObject].InvokeMember($name, $Set, $null, $o, [object[]]@($value))
+}
+# A call whose last two arguments are returned by reference (errors and warnings).
+function Call-Ref($o, [string]$name, [object[]]$a) {
+  $mod = New-Object Reflection.ParameterModifier $a.Count
+  $mod[$a.Count - 2] = $true
+  $mod[$a.Count - 1] = $true
+  $r = [System.__ComObject].InvokeMember($name, $Invoke, $null, $o, $a, [Reflection.ParameterModifier[]]@($mod), $null, $null)
+  return @{ value = $r; errors = $a[$a.Count - 2]; warnings = $a[$a.Count - 1] }
+}
+# "Nothing" for an object argument.
+$NoObject = New-Object Runtime.InteropServices.DispatchWrapper -ArgumentList @($null)
+
 function Get-DocType([string]$file) {
   switch -regex ($file.ToLowerInvariant()) {
     '\.sldprt$' { return 1 }
@@ -48,9 +78,9 @@ if ($job.kind -eq 'writable') {
   foreach ($item in $job.items) {
     try {
       $doc = $null
-      if ($null -ne $sw) { $doc = $sw.GetOpenDocumentByName($item.file) }
-      if ($null -ne $doc -and $doc.IsOpenedReadOnly()) {
-        if (-not $doc.SetReadOnlyState($false)) { throw 'SolidWorks kept the file read-only.' }
+      if ($null -ne $sw) { $doc = Call $sw 'GetOpenDocumentByName' ([string]$item.file) }
+      if ($null -ne $doc -and (Call $doc 'IsOpenedReadOnly')) {
+        if (-not (Call $doc 'SetReadOnlyState' $false)) { throw 'SolidWorks kept the file read-only.' }
         [void]$results.Add(@{ file = $item.file; changed = $true })
       } else {
         [void]$results.Add(@{ file = $item.file })
@@ -66,7 +96,7 @@ if ($null -eq $sw) {
   try {
     $sw = New-Object -ComObject SldWorks.Application
     $started = $true
-    $sw.Visible = $false
+    Set-Prop $sw 'Visible' $false
   } catch {
     foreach ($item in $job.items) { [void]$results.Add(@{ file = $item.file; error = 'SolidWorks could not be started: ' + $_.Exception.Message }) }
     Save-Results
@@ -75,19 +105,18 @@ if ($null -eq $sw) {
 }
 
 function Open-Doc([string]$file) {
-  $doc = $sw.GetOpenDocumentByName($file)
+  $doc = Call $sw 'GetOpenDocumentByName' $file
   $wasOpen = $null -ne $doc
   if (-not $wasOpen) {
-    [int]$e = 0
-    [int]$w = 0
-    $doc = $sw.OpenDoc6($file, (Get-DocType $file), 1, '', [ref]$e, [ref]$w)
-    if ($null -eq $doc) { throw "SolidWorks could not open the file (error $e)." }
+    $r = Call-Ref $sw 'OpenDoc6' @($file, (Get-DocType $file), 1, '', 0, 0)
+    $doc = $r.value
+    if ($null -eq $doc) { throw "SolidWorks could not open the file (error $($r.errors))." }
   }
   return @{ doc = $doc; wasOpen = $wasOpen }
 }
 
 function Close-Doc($o) {
-  if (-not $o.wasOpen) { try { $sw.CloseDoc($o.doc.GetPathName()) } catch { } }
+  if (-not $o.wasOpen) { try { [void](Call $sw 'CloseDoc' (Call $o.doc 'GetPathName')) } catch { } }
 }
 
 foreach ($item in $job.items) {
@@ -96,26 +125,24 @@ foreach ($item in $job.items) {
     $o = Open-Doc $item.file
     $doc = $o.doc
     if ($job.kind -eq 'properties') {
-      if ($o.wasOpen -and $doc.GetSaveFlag()) { throw 'The file has unsaved changes in SolidWorks. Save it there first.' }
-      if ($doc.IsOpenedReadOnly()) { [void]$doc.SetReadOnlyState($false) }
-      $mgr = $doc.Extension.CustomPropertyManager('')
+      if ($o.wasOpen -and (Call $doc 'GetSaveFlag')) { throw 'The file has unsaved changes in SolidWorks. Save it there first.' }
+      if (Call $doc 'IsOpenedReadOnly') { [void](Call $doc 'SetReadOnlyState' $false) }
+      $mgr = Prop (Prop $doc 'Extension') 'CustomPropertyManager' ''
       foreach ($p in $item.properties.PSObject.Properties) {
         # 30 = text, 2 = replace the value if the property exists
-        [void]$mgr.Add3([string]$p.Name, 30, [string]$p.Value, 2)
+        [void](Call $mgr 'Add3' ([string]$p.Name) 30 ([string]$p.Value) 2)
       }
-      [int]$e = 0
-      [int]$w = 0
-      if (-not $doc.Save3(1, [ref]$e, [ref]$w)) { throw "SolidWorks could not save the file (error $e)." }
+      $r = Call-Ref $doc 'Save3' @(1, 0, 0)
+      if (-not $r.value) { throw "SolidWorks could not save the file (error $($r.errors))." }
     } else {
-      $data = $null
+      $data = $NoObject
       if ((Get-DocType $item.file) -eq 3 -and $item.target.ToLowerInvariant().EndsWith('.pdf')) {
         # Every sheet of the drawing, not only the active one.
-        $data = $sw.GetExportFileData(1)
-        if ($null -ne $data) { [void]$data.SetSheets(1, $null) }
+        $pdf = Call $sw 'GetExportFileData' 1
+        if ($null -ne $pdf) { [void](Call $pdf 'SetSheets' 1 $null); $data = $pdf }
       }
-      [int]$e = 0
-      [int]$w = 0
-      if (-not $doc.Extension.SaveAs([string]$item.target, 0, 1, $data, [ref]$e, [ref]$w)) { throw "SolidWorks could not save $($item.target) (error $e)." }
+      $r = Call-Ref (Prop $doc 'Extension') 'SaveAs' @([string]$item.target, 0, 1, $data, 0, 0)
+      if (-not $r.value) { throw "SolidWorks could not save $($item.target) (error $($r.errors))." }
     }
     [void]$results.Add(@{ file = $item.file })
   } catch {
@@ -125,7 +152,7 @@ foreach ($item in $job.items) {
   }
 }
 
-if ($started) { try { $sw.ExitApp() } catch { } }
+if ($started) { try { [void](Call $sw 'ExitApp') } catch { } }
 Save-Results
 `;
 
