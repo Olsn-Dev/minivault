@@ -54,6 +54,24 @@
   window.__mvMenu = (command) => listeners.menu.forEach((cb) => cb(command));
   window.__mvLink = () => listeners.link.forEach((cb) => cb());
 
+  // System notifications (VaultView's notify): WKWebView has no Notification, and WebView2's
+  // asks per web page. This one goes to the shell, and stays in place even when a plugin's own
+  // script tries to replace it (its commands are not allowed here).
+  class MiniVaultNotification {
+    constructor(title, options = {}) {
+      this.onclick = null;
+      invoke('v2_notify', { title: String(title), body: String(options.body ?? '') }).catch(() => {});
+    }
+    close() {}
+    static get permission() {
+      return 'granted';
+    }
+    static requestPermission() {
+      return Promise.resolve('granted');
+    }
+  }
+  Object.defineProperty(window, 'Notification', { value: MiniVaultNotification, writable: false, configurable: false });
+
   window.minivault = Object.fromEntries(
     METHODS.map((m) => [m, (...args) => (ported.has(m) ? invoke('mv', { method: m, args }) : stub(m))]),
   );

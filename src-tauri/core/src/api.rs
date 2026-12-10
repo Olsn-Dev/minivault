@@ -1712,6 +1712,14 @@ impl App {
         self.summaries_running.store(false, Ordering::SeqCst);
     }
 
+    /// Checks whether the computer is idle (10 minutes) or locked; the shell calls this every
+    /// 30 seconds (checkAway in main.ts).
+    pub fn check_away(&self) {
+        const IDLE_AWAY_SECONDS: f64 = 600.0;
+        let idle = crate::idle::idle_seconds().is_some_and(|s| s >= IDLE_AWAY_SECONDS);
+        self.set_auto_away(idle || crate::idle::screen_locked());
+    }
+
     /// Away because the computer is locked, asleep or idle (the shell knows); tells the team on a change.
     pub fn set_auto_away(&self, on: bool) {
         let changed = {

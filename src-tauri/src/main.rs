@@ -206,6 +206,17 @@ async fn mv(app: tauri::State<'_, Arc<App>>, method: String, args: Vec<Value>) -
     .map_err(|e| e.to_string())
 }
 
+/// A system notification from the UI's `new Notification(title, { body })` (bridge.js). The
+/// first one makes macOS ask whether MiniVault may show notifications; the user answers that.
+/// Clicking one does not open the file yet: that needs the installed app (phase 7).
+#[tauri::command]
+fn v2_notify(app: tauri::AppHandle, title: String, body: String) {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        eprintln!("could not show a notification: {e}");
+    }
+}
+
 #[tauri::command]
 fn v2_log(line: String) {
     println!("[v2] {line}");
@@ -289,13 +300,20 @@ fn main() {
     }
 
     // Tell the team this person is online every 2 minutes (startPresence in main.ts), and share
-    // file summaries a little after opening, check-in and release (shareSummariesSoon). Being away
-    // when the computer is idle or locked comes with the app shell (phase 5).
+    // file summaries a little after opening, check-in and release (shareSummariesSoon).
     {
         let core = core.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(5));
             core.tick();
+        });
+    }
+    // Away when the computer is idle or locked (checkAway in main.ts, every 30 seconds).
+    {
+        let core = core.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(30));
+            core.check_away();
         });
     }
 
@@ -312,9 +330,10 @@ fn main() {
     let ported = serde_json::to_string(PORTED).unwrap_or_else(|_| "[]".into());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .manage(core.clone())
-        .invoke_handler(tauri::generate_handler![mv, v2_log])
+        .invoke_handler(tauri::generate_handler![mv, v2_log, v2_notify])
         .setup(move |app| {
             // Same size as the Electron window (main.ts).
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
