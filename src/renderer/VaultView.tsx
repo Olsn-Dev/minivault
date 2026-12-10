@@ -164,6 +164,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     localStorage.setItem(favKey, JSON.stringify([...next]));
   };
   const [oldHidden, setOldHidden] = useState(false);
+  const [newHidden, setNewHidden] = useState(false);
   const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'comments' | 'changes' | 'activity' | 'check'>('files');
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -777,6 +778,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const shownFiles = shown.filter((f) => !isKeep(f.path));
   const fileCount = files.filter((f) => !isKeep(f.path)).length;
   const newer = files.filter((f) => f.newerOnServer).length;
+  /** Files added on this computer that were never checked in: nobody else has them yet. */
+  const newFiles = files.filter((f) => !f.tracked && f.inWorkspace && !isKeep(f.path)).map((f) => f.path);
   const online = !offline;
   /** This computer only views the vault: no files are downloaded, nothing can be changed. */
   const viewOnly = status?.viewOnly === true;
@@ -1178,6 +1181,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     });
   }
 
+  async function repair() {
+    await run(t('busy.repairing'), () => mv.repairVault(), (r) => {
+      if (r.backupDir) setBackupDir(r.backupDir);
+      setToast(t(r.repaired ? 'toast.repaired' : 'toast.repairedNothing'));
+    });
+  }
+
   async function undo(paths: string[], discard: boolean) {
     setDialog(null);
     await run(t('busy.undoing'), () => mv.undoCheckout(paths, discard), (r) => {
@@ -1443,11 +1453,27 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <button onClick={() => refresh(true)}>{t('common.retry')}</button>
         </div>
       )}
+      {status?.interrupted && (
+        <div className="banner warn">
+          <b>{t('vault.interruptedTitle')}</b>
+          <span className="grow">{t('vault.interruptedText')}</span>
+          <button onClick={repair}>{t('vault.repair')}</button>
+        </div>
+      )}
       {status?.pending && (
         <div className="banner warn">
           <b>{t('vault.pendingTitle')}</b>
           <span className="grow">{t('vault.pendingText', { count: status.pending.unlock.length })}</span>
           <button onClick={resume} disabled={!online}>{t('vault.pendingRetry')}</button>
+        </div>
+      )}
+      {newFiles.length > 0 && !newHidden && !viewOnly && (
+        <div className="banner warn">
+          <b>{t('vault.newFilesTitle')}</b>
+          <span className="grow">{t('vault.newFilesText', { count: newFiles.length })}</span>
+          <button onClick={() => { setStatusFilter('new'); setTab('files'); }}>{t('checkout.oldShow')}</button>
+          <button onClick={() => setDialog({ kind: 'checkin', paths: newFiles, extra: [] })} disabled={!online}>{t('action.checkin')}…</button>
+          <button className="link" onClick={() => setNewHidden(true)}>{t('common.dismiss')}</button>
         </div>
       )}
       {usage && usageRatio >= 0.8 && !storageHidden && (
@@ -1632,7 +1658,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                           ? <span className={f.revision && f.version === 0 ? 'rev' : 'rev work'} title={t('col.versionHint')}>{versionLabel(f.revision, f.version)}</span>
                           : f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>}
                         {columns.shown('info') && <td>
-                          {!f.tracked && <span className="tag info">{t('tag.new')}</span>}
+                          {!f.tracked && <span className="tag warn">{t('tag.new')}</span>}
                           {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
                           {f.newerOnServer && <span className="tag info">{t('tag.newer')}</span>}
                           {dupNames.has(basename(f.path).toLowerCase()) && (
@@ -1797,6 +1823,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
 function StatePill({ file, online, name, ownerOnline }: { file: FileEntry; online: boolean; name(login: string): string; ownerOnline?: boolean }) {
   const { t } = useI18n();
+  // Never checked in: only this computer has it, so nobody can check it out or lock it yet.
+  if (!file.tracked && file.lockState !== 'locked-by-other') return <span className="pill local">● {t('state.onlyHere')}</span>;
   if (!file.lockable) return <span className="muted small">{t('state.notLockable')}</span>;
   if (!online) return <span className="pill unknown">{t('state.unknown')}</span>;
   if (file.lockState === 'locked-by-me') return <span className="pill mine">● {t('state.lockedByMe')}</span>;

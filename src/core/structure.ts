@@ -11,6 +11,19 @@ export function kindOf(name: string): SwKind | null {
   return ext === 'sldasm' ? 'assembly' : ext === 'sldprt' ? 'part' : ext === 'slddrw' ? 'drawing' : null;
 }
 
+/** Other CAD formats SolidWorks can place in an assembly as they are, without converting them (3D Interconnect). */
+const FOREIGN_MODEL = /\.(step|stp|x_t|x_b|igs|iges|sat|sab|jt|ipt|iam|catpart|catproduct|3dxml|par|psm|prt|asm)$/i;
+
+/**
+ * The placed file a 3D Interconnect reference means. SolidWorks stores a STEP file (or another
+ * CAD format) placed in an assembly as "<file name>.SLDPRT" in a temporary folder; the file
+ * itself is what is in the vault. null for an ordinary SolidWorks reference.
+ */
+export function interconnectSource(name: string): string | null {
+  const m = /^(.+)\.(sldprt|sldasm)$/i.exec(name);
+  return m && FOREIGN_MODEL.test(m[1]) ? m[1] : null;
+}
+
 export interface StructureInput {
   path: string;
   /** undefined = not downloaded to this computer, so it could not be read. */
@@ -138,7 +151,7 @@ export function suggestFor(name: string, kind: SwKind, from: string, candidates:
 export function buildStructure(files: StructureInput[], extras: StructureExtras = {}): StructureIndex {
   const byName = new Map<string, string[]>();
   for (const f of files) {
-    if (!kindOf(f.path)) continue;
+    if (!kindOf(f.path) && !FOREIGN_MODEL.test(f.path)) continue;
     const k = nameOf(f.path).toLowerCase();
     byName.set(k, [...(byName.get(k) ?? []), f.path]);
   }
@@ -153,7 +166,10 @@ export function buildStructure(files: StructureInput[], extras: StructureExtras 
     const refs = kind === 'part' ? [] : (f.read?.references ?? []);
     let children: StructureChild[] = refs
       .filter((r) => r.kind !== 'drawing')
-      .map((r) => ({ ...resolve(r.name, f.path, byName), name: r.name, kind: r.kind, quantity: r.quantity, excludedFromBom: r.excludedFromBom }));
+      .map((r) => {
+        const name = interconnectSource(r.name) ?? r.name;
+        return { ...resolve(name, f.path, byName), name, kind: r.kind, quantity: r.quantity, excludedFromBom: r.excludedFromBom };
+      });
     const ignored: { id: string; name: string }[] = [];
     if (kind === 'assembly') {
       // Missing files the team chose to ignore.

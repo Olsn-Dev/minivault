@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseReferenceXml, readSolidWorks, sections } from '../src/core/solidworks.ts';
-import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, groupByAssembly, suggestFor, totals } from '../src/core/structure.ts';
+import { ancestors, billOfMaterials, buildStructure, descendants, drawingHomes, groupByAssembly, interconnectSource, suggestFor, totals } from '../src/core/structure.ts';
 import { PNG, swFile } from './sw-fixture.ts';
 import { description, material, partNumber, versionLabel } from '../src/core/labels.ts';
 import { mentions, reviewState } from '../src/core/workflow.ts';
@@ -235,4 +235,26 @@ test('an assembly lists only its own components, not those inside its sub-assemb
   assert.deepEqual(parseReferenceXml(xml, 'Top v2.SLDASM').map((r) => `${r.name} ${r.quantity}`), top);
   // A drawing keeps the whole list.
   assert.equal(parseReferenceXml(xml, 'Top.SLDDRW').length, 5);
+});
+
+test('a STEP file placed in an assembly (3D Interconnect) is matched to the STEP file in the vault', () => {
+  assert.equal(interconnectSource('SPDT slide switch SS12D00.step.SLDPRT'), 'SPDT slide switch SS12D00.step');
+  assert.equal(interconnectSource('board.X_T.sldprt'), 'board.X_T');
+  assert.equal(interconnectSource('Skal.SLDPRT'), null);
+  assert.equal(interconnectSource('v1.2.SLDPRT'), null);
+  const index = buildStructure([
+    { path: 'Assembly grund.SLDASM', read: { readable: true, references: [
+      // As SolidWorks stores it: a converted copy in a temporary folder.
+      { name: 'SPDT slide switch SS12D00.step.SLDPRT', storedPath: 'C:\\Users\\a\\AppData\\Local\\Temp\\swx23504\\IC~~\\SPDT slide switch SS12D00.step.SLDPRT', kind: 'part', quantity: 2, excludedFromBom: false },
+      { name: 'Gone.stp.SLDPRT', storedPath: 'C:\\Temp\\IC~~\\Gone.stp.SLDPRT', kind: 'part', quantity: 1, excludedFromBom: false },
+    ] } },
+    { path: 'SPDT slide switch SS12D00.step' },
+  ]);
+  const kids = index.nodes['Assembly grund.SLDASM'].children;
+  assert.deepEqual(kids.map((c) => [c.name, c.path, c.quantity]), [
+    ['SPDT slide switch SS12D00.step', 'SPDT slide switch SS12D00.step', 2],
+    ['Gone.stp', null, 1],
+  ]);
+  assert.deepEqual(index.usedIn['SPDT slide switch SS12D00.step'], ['Assembly grund.SLDASM']);
+  assert.deepEqual(descendants(index, 'Assembly grund.SLDASM'), ['SPDT slide switch SS12D00.step']);
 });

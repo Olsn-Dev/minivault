@@ -1061,3 +1061,70 @@ test('issues of the vault check can be hidden for everyone with a reason, and sh
   await anna.undismissIssue(hidden[0].id);
   assert.equal((await b.board()).dismissed.length, 0);
 });
+
+/** Runs Git in a vault as it is, outside MiniVault (to bring it into states MiniVault leaves behind when interrupted). */
+const raw = (v: Vault, args: string[]) => git(args, v.dir, opts('cecilia')).then((r) => r.stdout.trim());
+
+test('a rebase stopped while HEAD is still on the branch is repaired without losing later check-ins or set-aside changes (#8)', async () => {
+  const c = await Vault.clone(bare, path.join(root, 'cecilia-8a'), opts('cecilia'));
+  const p = await addAndCheckIn(c, 'Rebase8', 'wip.sldprt', randomBytes(20_000));
+  assert.deepEqual((await c.checkout([p])).locked, [p]);
+  const wip = randomBytes(20_100);
+  await fsp.writeFile(file(c, p), wip);
+  // What Windows left behind in #8: Git set the changed file aside (autostash) and wrote its
+  // rebase folder, then could not replace the file open in SolidWorks and stopped. HEAD stayed
+  // on the branch, and a check-in was made on top afterwards.
+  const stash = await raw(c, ['stash', 'create']);
+  assert.ok(stash);
+  const dir = path.join(c.dir, '.git', 'rebase-merge');
+  await fsp.mkdir(dir);
+  const head = await raw(c, ['rev-parse', 'HEAD']);
+  for (const [name, value] of [['head-name', 'refs/heads/main'], ['onto', head], ['orig-head', head], ['autostash', stash]]) {
+    await fsp.writeFile(path.join(dir, name), `${value}\n`);
+  }
+  await fsp.writeFile(file(c, 'Rebase8/later.txt'), 'made after the stop');
+  await raw(c, ['add', 'Rebase8/later.txt']);
+  await raw(c, ['commit', '-q', '-m', 'Later check-in']);
+  const later = await raw(c, ['rev-parse', 'HEAD']);
+
+  assert.equal((await c.status()).interrupted, true);
+  const r = await c.repair();
+  assert.equal(r.repaired, true);
+  assert.equal(await raw(c, ['rev-parse', 'HEAD']), later, 'the later check-in is kept');
+  assert.equal(await raw(c, ['symbolic-ref', 'HEAD']), 'refs/heads/main');
+  assert.equal((await c.status()).interrupted, false);
+  // The working file is left as it was, and the set-aside version is in a backup with its real content.
+  assert.deepEqual(await read(c, p), wip);
+  assert.ok(r.backupDir);
+  assert.deepEqual(await fsp.readFile(path.join(r.backupDir, p)), wip);
+  assert.equal(await raw(c, ['diff', '--cached', '--name-only']), '', 'the index is back as it was');
+  assert.match(await raw(c, ['stash', 'list']), /autostash/);
+  // Nothing more to repair; uploading and getting latest work again.
+  assert.equal((await c.repair()).repaired, false);
+  assert.equal((await c.resumePending()).status, 'done');
+  assert.equal((await c.getLatest()).ok, true);
+});
+
+test('a rebase stopped half-way on a detached HEAD is undone, also automatically before get latest', async () => {
+  const c = await Vault.clone(bare, path.join(root, 'cecilia-8b'), opts('cecilia'));
+  const p = await addAndCheckIn(c, 'Rebase8', 'both.sldprt', randomBytes(20_000));
+  const d = await Vault.clone(bare, path.join(root, 'anna-8b'), opts('anna'));
+  // Anna uploads a new version; Cecilia has a different one committed here (outside MiniVault),
+  // so replaying hers stops on a conflict with HEAD detached.
+  assert.deepEqual((await d.checkout([p])).locked, [p]);
+  await fsp.writeFile(file(d, p), randomBytes(20_200));
+  assert.equal((await d.checkin([p], 'Anna')).status, 'done');
+  await edit(c, p, randomBytes(20_300));
+  await raw(c, ['commit', '-q', '-am', 'Cecilia']);
+  const mine = await raw(c, ['rev-parse', 'HEAD']);
+  await c.fetch();
+  await git(['rebase', 'origin/main'], c.dir, opts('cecilia'), { allowFail: true });
+  assert.notEqual((await git(['symbolic-ref', '-q', 'HEAD'], c.dir, {}, { allowFail: true })).exitCode, 0, 'HEAD is detached');
+  assert.equal((await c.status()).interrupted, true);
+
+  // Get latest repairs first, then tries again: the same conflict, now reported and cleaned up.
+  await rejectsWith(c.getLatest(), 'err.cannotCombine');
+  assert.equal((await c.status()).interrupted, false);
+  assert.equal(await raw(c, ['rev-parse', 'HEAD']), mine);
+  assert.equal(await raw(c, ['symbolic-ref', 'HEAD']), 'refs/heads/main');
+});
