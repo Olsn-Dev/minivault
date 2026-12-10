@@ -1816,7 +1816,8 @@ export class Vault {
       await fsp.mkdir(path.dirname(pp), { recursive: true });
       await fsp.writeFile(pp, info.preview);
     }
-    if (hit && hit.preview) await fsp.rm(this.previewPath(p, hit.key), { force: true });
+    // The old picture, unless it is the one just written (same file, read again by a newer version).
+    if (hit && hit.preview && hit.key !== key) await fsp.rm(this.previewPath(p, hit.key), { force: true });
     const entry: SwCacheEntry = { key, readable: info.readable, references: info.references, preview: Boolean(info.preview), properties: info.properties, v: SW_CACHE_VERSION };
     this.swCache[p] = entry;
     return entry;
@@ -1901,7 +1902,15 @@ export class Vault {
     try {
       return await fsp.readFile(this.previewPath(p, e.key));
     } catch {
-      return null;
+      // The picture is gone (1.2.5 removed the ones it had just written): read the file again.
+      if (this.swCache) delete this.swCache[p];
+      const again = await this.readSw(p);
+      if (!again?.preview) return null;
+      try {
+        return await fsp.readFile(this.previewPath(p, again.key));
+      } catch {
+        return null;
+      }
     }
   }
 

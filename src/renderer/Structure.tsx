@@ -5,7 +5,8 @@
 // Order under an assembly: its drawings, then sub-assemblies, then parts. A drawing is shown
 // once, under the highest model it shows (a drawing of an assembly also shows its parts; those
 // only get a small DRW tag). Only the top level is open at first; what you open is remembered.
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { FileEntry } from '../core/vault.ts';
 import type { StructureIndex, StructureChild } from '../core/structure.ts';
 import { billOfMaterials, descendants, drawingHomes } from '../core/structure.ts';
@@ -50,11 +51,38 @@ export function Thumb({ file, onShow }: { file: FileEntry | undefined; onShow?(p
       live = false;
     };
   }, [file?.path, file?.modified, file?.newerOnServer, can]);
+  // Resting the pointer on the picture shows it larger beside it, after a short pause so that
+  // moving across the list does not flash pictures.
+  const [peek, setPeek] = useState<{ url: string; x: number; y: number; below: boolean } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   if (!url) return <span className="thumb none" aria-hidden="true" />;
+  const enter = (e: React.MouseEvent<HTMLImageElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => {
+      const big = (await loadPreview(file!.path, PEEK)) ?? url;
+      const below = r.top < PEEK * 0.75 + 16; // near the top: show it under the picture instead
+      const x = Math.min(r.right + 10, window.innerWidth - PEEK - 12);
+      const y = below ? r.bottom + 8 : Math.max(8, Math.min(r.top + r.height / 2 - (PEEK * 0.75) / 2, window.innerHeight - PEEK * 0.75 - 8));
+      setPeek({ url: big, x: below ? Math.min(r.left, window.innerWidth - PEEK - 12) : x, y, below });
+    }, 350);
+  };
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    setPeek(null);
+  };
   return (
-    <img className="thumb" src={url} alt="" onClick={(e) => { e.stopPropagation(); onShow?.(file!.path); }} />
+    <>
+      <img className="thumb" src={url} alt="" onMouseEnter={enter} onMouseLeave={leave}
+        onClick={(e) => { e.stopPropagation(); leave(); onShow?.(file!.path); }} />
+      {peek && createPortal(<img className="thumb-peek" src={peek.url} alt="" style={{ left: peek.x, top: peek.y }} />, document.body)}
+    </>
   );
 }
+
+/** Width of the larger picture shown when the pointer rests on a small one. */
+const PEEK = 280;
 
 /** The large preview shown in a dialog. */
 export function BigPreview({ path }: { path: string }) {

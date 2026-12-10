@@ -532,6 +532,20 @@ test('structure from SolidWorks files, previews, drawings out of date and the ac
   assert.equal(s.nodes[P.replace('Parts/', 'Parts/Rear/')]?.state ?? 'unreadable', 'unreadable', 'random bytes are not a SolidWorks file');
   assert.deepEqual(await anna.preview('Str/Pin.sldprt'), PNG);
   assert.equal(await anna.preview('Str/Top.sldasm'), null);
+  // A newer version reads the unchanged file again and must keep its picture (1.2.5 removed it).
+  const cacheFile = path.join(anna.dir, '.git', 'minivault', 'solidworks.json');
+  const older = (v: number) => {
+    const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')) as Record<string, { v?: number }>;
+    for (const e of Object.values(c)) e.v = v;
+    fs.writeFileSync(cacheFile, JSON.stringify(c));
+  };
+  await anna.structure(); // writes the cache
+  older(1);
+  assert.deepEqual(await (await Vault.open(anna.dir, opts('anna'))).preview('Str/Pin.sldprt'), PNG);
+  // Pictures already lost that way come back.
+  await anna.structure();
+  fs.rmSync(path.join(anna.dir, '.git', 'minivault', 'previews'), { recursive: true, force: true });
+  assert.deepEqual(await (await Vault.open(anna.dir, opts('anna'))).preview('Str/Pin.sldprt'), PNG);
 
   // Cecilia has not downloaded the folder: she still sees the files, marked as not read.
   const cecilia = await Vault.clone(bare, path.join(root, 'cecilia-str'), opts('cecilia'), ['Parts']);
