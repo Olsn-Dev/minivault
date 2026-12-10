@@ -8,10 +8,18 @@
 //   {"cmd":"approve","userCode":"ABCD-1001","login":"anna"}   {"cmd":"deny","userCode":"..."}
 //   {"cmd":"set","slowDownOnce":true}   {"cmd":"set","rulesetsNeedPlan":true}
 //   {"cmd":"hide","repo":"anna/x"}   {"cmd":"uninstall","account":"team"}   {"cmd":"reset"}
+//   {"cmd":"vault-fixture","root":"..."}   a vault made by 1.x as anna (see vaultFixture below)
+//   {"cmd":"vault-clone","dir":"...","user":"bertil","folders":["Drawings"],"viewOnly":false}
+//   {"cmd":"vault-more","root":"..."}   anna checks in a change and a new file
+//   {"cmd":"vault-status","dir":"...","user":"bertil"}   1.x's Vault.status() of a folder
 // Users: anna (1), bertil (2); organization: team. Stops when stdin closes.
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import readline from 'node:readline';
-import { startFakeGitHub } from './fake-github.ts';
+import { git } from '../src/core/git.ts';
+import { Vault } from '../src/core/vault.ts';
+import { startFakeGitHub, tokenFor } from './fake-github.ts';
+import { startLfsServer } from './lfs-server.ts';
 
 const folder = process.argv[2];
 if (!folder) throw new Error('usage: node test/serve-fakes.ts <folder>');
@@ -23,13 +31,84 @@ const gh = await startFakeGitHub({
   ],
   orgs: ['team'],
 });
-console.log(JSON.stringify({ github: gh.url }));
+const lfs = await startLfsServer({ [tokenFor('anna')]: 'anna', [tokenFor('bertil')]: 'bertil' });
+console.log(JSON.stringify({ github: gh.url, lfs: lfs.url }));
+
+// ----- Vaults made and read by 1.x, to compare v2 with -----
+let root = '';
+const vaultOpts = (user: string) => ({
+  me: user,
+  auth: { token: tokenFor(user), urlPrefix: lfs.url },
+  identity: { name: user, email: `${user}@example.com` },
+  globalConfigPath: path.join(root, `${user}.gitconfig`),
+  lfsUrl: `${lfs.url}vault.git/info/lfs`,
+  retryDelayMs: 20,
+});
+const bytes = (n: number, seed: number) => Buffer.from(Array.from({ length: n }, (_, i) => (i * 31 + seed) % 251));
+
+/**
+ * anna makes a vault with non-ASCII names, checks it in, releases revisions, checks in a newer
+ * version of a released file, checks out another one (her lock) and leaves an untracked file.
+ */
+async function vaultFixture(dir: string) {
+  root = dir;
+  for (const u of ['anna', 'bertil']) await fsp.writeFile(path.join(root, `${u}.gitconfig`), '');
+  const bare = path.join(root, 'vault.git');
+  await git(['init', '--bare', '-b', 'main', bare], root, {});
+  const anna = await Vault.clone(bare, path.join(root, 'anna'), vaultOpts('anna'));
+  const src = path.join(root, 'src');
+  await fsp.mkdir(src, { recursive: true });
+  const files: [string, string, number][] = [
+    ['rear bracket ÅÄÖ.sldprt', 'Parts', 3000],
+    ['shaft.SLDPRT', 'Parts', 2000],
+    ['rear bracket ÅÄÖ.slddrw', 'Drawings', 1500],
+    ['notes.txt', 'Docs', 100],
+  ];
+  const added: string[] = [];
+  for (const [name, folder, size] of files) {
+    await fsp.writeFile(path.join(src, name), bytes(size, size));
+    added.push(...(await anna.addFiles([path.join(src, name)], folder)));
+  }
+  await anna.checkin(added, 'First version');
+  await anna.release(['Parts/rear bracket ÅÄÖ.sldprt', 'Drawings/rear bracket ÅÄÖ.slddrw'], 'To manufacturing');
+  await anna.checkout(['Parts/rear bracket ÅÄÖ.sldprt']);
+  await fsp.writeFile(path.join(anna.dir, 'Parts/rear bracket ÅÄÖ.sldprt'), bytes(3100, 7));
+  await anna.checkin(['Parts/rear bracket ÅÄÖ.sldprt'], 'Reinforcement');
+  await anna.checkout(['Parts/shaft.SLDPRT']);
+  await fsp.writeFile(path.join(anna.dir, 'Parts/shaft.SLDPRT'), bytes(2100, 9));
+  await fsp.writeFile(path.join(anna.dir, 'loose file.txt'), 'not checked in');
+  return { bare, lfsUrl: `${lfs.url}vault.git/info/lfs`, authPrefix: lfs.url };
+}
+
+/** anna checks in a change of a released drawing and a new file; others see them as newer. */
+async function vaultMore() {
+  const anna = await Vault.open(path.join(root, 'anna'), vaultOpts('anna'));
+  await anna.checkout(['Drawings/rear bracket ÅÄÖ.slddrw']);
+  await fsp.writeFile(path.join(anna.dir, 'Drawings/rear bracket ÅÄÖ.slddrw'), bytes(1600, 3));
+  const src = path.join(root, 'src', 'cover.sldprt');
+  await fsp.writeFile(src, bytes(800, 1));
+  const added = await anna.addFiles([src], 'Parts');
+  await anna.checkin(['Drawings/rear bracket ÅÄÖ.slddrw', ...added], 'Thicker cover');
+  return {};
+}
 
 const rl = readline.createInterface({ input: process.stdin });
-rl.on('line', (line) => {
+rl.on('line', (line) => void handle(line));
+async function handle(line: string) {
   if (!line.trim()) return;
   try {
     const c = JSON.parse(line);
+    if (c.cmd === 'vault-fixture') return console.log(JSON.stringify({ ok: true, ...(await vaultFixture(c.root)) }));
+    if (c.cmd === 'vault-more') return console.log(JSON.stringify({ ok: true, ...(await vaultMore()) }));
+    if (c.cmd === 'vault-clone') {
+      await Vault.clone(path.join(root, 'vault.git'), c.dir, vaultOpts(c.user), c.folders ?? undefined, c.viewOnly === true);
+      return console.log(JSON.stringify({ ok: true }));
+    }
+    if (c.cmd === 'vault-status') {
+      const v = await Vault.open(c.dir, vaultOpts(c.user));
+      const status = JSON.parse(JSON.stringify(await v.status()));
+      return console.log(JSON.stringify({ ok: true, status }));
+    }
     if (c.cmd === 'approve') gh.approve(c.userCode, c.login);
     else if (c.cmd === 'deny') gh.deny(c.userCode);
     else if (c.cmd === 'set') {
@@ -43,7 +122,7 @@ rl.on('line', (line) => {
     } else throw new Error(`unknown command ${c.cmd}`);
     console.log(JSON.stringify({ ok: true }));
   } catch (e) {
-    console.log(JSON.stringify({ ok: false, error: String(e) }));
+    console.log(JSON.stringify({ ok: false, error: String((e as Error)?.stack ?? e) }));
   }
-});
-rl.on('close', () => void gh.close().then(() => process.exit(0)));
+}
+rl.on('close', () => void Promise.all([gh.close(), lfs.close()]).then(() => process.exit(0)));

@@ -47,6 +47,8 @@ impl Drop for TempDir {
 
 pub struct FakeGitHub {
     pub url: String,
+    /// The fake Git LFS server (locks, uploads), e.g. http://127.0.0.1:1234/
+    pub lfs: String,
     pub dir: TempDir,
     child: Child,
     stdin: ChildStdin,
@@ -70,18 +72,20 @@ impl FakeGitHub {
         stdout.read_line(&mut line).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("fake GitHub did not start: {line:?}"));
         let url = v["github"].as_str().unwrap().to_string();
+        let lfs = v["lfs"].as_str().unwrap().to_string();
         // Never the real GitHub.
-        assert!(url.starts_with("http://127.0.0.1:"), "fake GitHub URL {url}");
-        FakeGitHub { url, dir, child, stdin, stdout }
+        assert!(url.starts_with("http://127.0.0.1:") && lfs.starts_with("http://127.0.0.1:"), "fake URLs {url} {lfs}");
+        FakeGitHub { url, lfs, dir, child, stdin, stdout }
     }
 
-    pub fn cmd(&mut self, c: Value) {
+    pub fn cmd(&mut self, c: Value) -> Value {
         writeln!(self.stdin, "{c}").unwrap();
         self.stdin.flush().unwrap();
         let mut line = String::new();
         self.stdout.read_line(&mut line).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["ok"], json!(true), "fake GitHub command {c} failed: {line}");
+        v
     }
 
     pub fn approve(&mut self, user_code: &str, login: &str) {
@@ -94,6 +98,8 @@ impl FakeGitHub {
             "MINIVAULT_CLIENT_ID" => Some("fake-client-id".into()),
             "MINIVAULT_GITHUB_WEB" | "MINIVAULT_GITHUB_API" => Some(self.url.clone()),
             "MINIVAULT_GIT_REMOTE" => Some(self.dir.path().join("repos/{owner}/{repo}.git").to_string_lossy().into_owned()),
+            "MINIVAULT_LFS_URL" => Some(format!("{}{{owner}}/{{repo}}.git/info/lfs", self.lfs)),
+            "MINIVAULT_AUTH_PREFIX" => Some(self.lfs.clone()),
             _ => None,
         }
     }

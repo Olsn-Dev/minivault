@@ -164,3 +164,38 @@ fn settings_methods_write_settings_json() {
     assert_eq!((info["language"].clone(), info["presence"].clone()), (json!("sv"), json!("online")));
     assert_eq!(a.call("knownVaults", &[]), json!([]));
 }
+
+#[test]
+fn a_new_vault_is_set_up_opened_again_and_its_status_read() {
+    let mut gh = FakeGitHub::start();
+    let ud = TempDir::new("mv2-ud");
+    let parent = TempDir::new("mv2-parent");
+    let a = app(&gh, &ud);
+    assert_eq!(error_key(&a.call("status", &[])), "err.noVaultOpen");
+    sign_in(&mut gh, &a, "anna", true);
+    value(a.call("createRepo", &[Value::Null, json!("cad")]));
+    assert_eq!(a.call("folderWarning", &[json!(parent.path().join("cad"))]), Value::Null);
+    let r = value(a.call("setupVault", &[json!("anna"), json!("cad"), json!(parent.path()), json!(false), json!(false)]));
+    let dir = parent.path().join("cad");
+    assert_eq!(r, json!({ "dir": dir, "owner": "anna", "repo": "cad" }));
+    assert!(dir.join(".gitattributes").exists());
+    let s = value(a.call("status", &[json!(true)]));
+    assert_eq!((s["files"].clone(), s["names"].clone(), s["viewOnly"].clone()), (json!([]), json!({}), json!(false)));
+    assert!(s["checkedAt"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(a.call("knownVaults", &[]), json!([r]));
+    assert_eq!(a.call("folderWarning", &[json!(dir)]), Value::Null, "an earlier clone may be reopened");
+    assert_eq!(a.call("folderWarning", &[json!("/Users/x/Library/Mobile Documents/cad")]), json!("cloud"));
+
+    a.call("closeVault", &[]);
+    assert_eq!(error_key(&a.call("status", &[])), "err.noVaultOpen");
+    drop(a);
+    let a = app(&gh, &ud);
+    value(a.call("currentUser", &[]));
+    assert_eq!(value(a.call("openVault", &[json!(dir)])), r);
+    value(a.call("status", &[json!(false)]));
+    let settings: Value = serde_json::from_str(&std::fs::read_to_string(ud.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["lastVault"], json!(dir));
+    a.call("forgetVault", &[json!(dir)]);
+    assert_eq!(a.call("knownVaults", &[]), json!([]));
+    assert_eq!(error_key(&a.call("openVault", &[json!(dir)])), "err.notAVault");
+}

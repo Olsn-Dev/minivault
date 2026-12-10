@@ -36,9 +36,9 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 
 | Phase | Steps | Status |
 |---|---|---|
-| 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done on Mac; the Windows CI run comes with the first push |
-| 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done on Mac (24 tests); Windows not yet run |
-| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | |
+| 0. Groundwork | `v2` branch, project layout, dev identity and settings folder, CI on the branch, Rust tests against the fake servers | Done |
+| 1. Foundation | Git (`git.ts`), settings and stored files (`settings`, `config`, `token-store`, `google-store` formats), sign-in and token renewal (`github.ts`, `token-keeper.ts`), the rest of the GitHub client (repositories, team, rulesets) | Done (Mac, Windows x64 and ARM64) |
+| 2. The vault (`vault.ts`) | Open, clone, close; status and file list; get latest and Repair; check out and lock; check in; revisions and history; small helpers | Open, clone, close and status done |
 | 3. Working together | Board, comments, presence, own status (`notes.ts`); assemblies and STEP (`structure.ts`) | |
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | |
@@ -52,7 +52,8 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
   - 1.x's own typecheck and tests still pass on this branch.
   - The app signs in through the Rust core against the fake GitHub and lists repositories.
   - The window follows the light/dark setting.
-- **Not yet checked on Windows:** dugite's Windows Git layout, hiding the console window of `git.exe`, the locale lookup, opening URLs and the clipboard. The `v2` workflow runs the core tests there once the branch is pushed.
+- **Checked on Windows (CI):** the core tests on x64 and ARM64, so dugite's Windows Git layout works.
+- **Not yet checked on Windows:** hiding the console window of `git.exe`, the locale lookup, opening URLs and the clipboard (they need the app running there).
 
 - **Ported API methods:** `appInfo`, `setLanguage`, `setTheme`, `setTutorialSeen`, `setWriteProperties`, `setSharing` (settings part), `currentUser`, `startSignIn`, `waitSignIn`, `cancelSignIn`, `openSignInPage`, `openInstallPage`, `signOut`, `listRepos`, `listOrgs`, `createRepo`, `knownVaults`.
 - **On purpose different from 1.x:**
@@ -63,3 +64,9 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
   - Finding the Google client secret (phase 4).
   - `setMyStatus` (phase 3).
   - The menu refresh after `setLanguage` (phase 5).
+
+## Phase 2 notes
+
+- **Ported so far:** `folderWarning`, `setupVault`, `openVault`, `closeVault`, `forgetVault`, `status`. They cover cloning (full, chosen folders, view only), opening, configuring, the lock list and the whole file list.
+- **Checked against 1.x:** `core/tests/vault.rs` has 1.x's own `Vault` build a vault through `test/serve-fakes.ts`. That vault has non-ASCII names, locks, revisions, newer versions, local changes and new files. The test then compares v2's status with 1.x's, file by file and field by field, for the owner, a full clone, a partial clone and a view-only clone. The order of the list is compared too.
+- **Left for later phases:** following Google Drive storage (phase 4); sharing summaries and presence (phase 3).

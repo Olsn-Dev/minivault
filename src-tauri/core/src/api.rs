@@ -9,6 +9,8 @@ use crate::github::{is_valid_repo_name, DeviceCode, GitHubClient, GitHubError, G
 use crate::settings::{self, Settings};
 use crate::token_keeper::{Freshness, TokenKeeper};
 use crate::token_store::{self, StoredSession};
+use crate::vault::{Vault, VaultOptions};
+use std::collections::HashMap;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +36,12 @@ pub const PORTED: &[&str] = &[
     "listOrgs",
     "createRepo",
     "knownVaults",
+    "folderWarning",
+    "setupVault",
+    "openVault",
+    "closeVault",
+    "forgetVault",
+    "status",
 ];
 
 /// What the core asks of the window side.
@@ -70,10 +78,14 @@ pub struct App {
     /// "Remember me": keep the tokens on disk, so a renewed token must be saved too.
     remember: AtomicBool,
     /// Shared with every vault (Fas 2), so Git and Git LFS use a renewed token at once.
-    git_token: Mutex<String>,
+    git_token: Arc<Mutex<String>>,
     user: Mutex<Option<GitHubUser>>,
     pending: Mutex<Option<Pending>>,
     host: Box<dyn Host>,
+    /// The open vault and where it is ({ dir, owner, repo }).
+    vault: Mutex<Option<(Arc<Vault>, Value)>>,
+    /// GitHub login -> display name, for lock owners.
+    display_names: Mutex<HashMap<String, String>>,
 }
 
 type Res<T> = Result<T, Error>;
@@ -92,7 +104,9 @@ impl App {
             github,
             settings: Mutex::new(settings),
             remember: AtomicBool::new(true),
-            git_token: Mutex::new(String::new()),
+            git_token: Arc::new(Mutex::new(String::new())),
+            vault: Mutex::new(None),
+            display_names: Mutex::new(HashMap::new()),
             user: Mutex::new(None),
             pending: Mutex::new(None),
             platform: if cfg!(windows) { "win32" } else { "darwin" },
@@ -169,6 +183,7 @@ impl App {
             }
             "signOut" => {
                 self.forget_sign_in();
+                *self.vault.lock().unwrap() = None;
                 unit
             }
             "listRepos" => self.wrap(|| Ok(json!(self.github.list_repos(&self.require_token()?)?))),
@@ -191,6 +206,24 @@ impl App {
                         .collect(),
                 )
             }
+            "folderWarning" => folder_warning(arg(0).as_str().unwrap_or_default()),
+            "setupVault" => self.wrap(|| {
+                let (owner, repo, parent) = (str_arg(&arg(0)), str_arg(&arg(1)), str_arg(&arg(2)));
+                self.setup_vault(&owner, &repo, &parent, arg(3) == Value::Bool(true), arg(4) == Value::Bool(true))
+            }),
+            "openVault" => self.wrap(|| self.open_vault(&str_arg(&arg(0)))),
+            "closeVault" => {
+                // Leaving presence comes with phase 3.
+                *self.vault.lock().unwrap() = None;
+                self.update_settings(|s| s.last_vault = None);
+                unit
+            }
+            "forgetVault" => {
+                let dir = str_arg(&arg(0));
+                self.update_settings(|s| s.vaults.retain(|v| v.get("dir").and_then(Value::as_str) != Some(dir.as_str())));
+                unit
+            }
+            "status" => self.wrap(|| self.status(arg(0) != Value::Bool(false))),
             _ => json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": format!("{method} is not in v2 yet") } } }),
         }
     }
@@ -344,6 +377,140 @@ impl App {
         token_store::save_session(&self.user_data, &got, remember)?;
         *self.pending.lock().unwrap() = None;
         Ok(json!(u))
+    }
+}
+
+impl App {
+    /// The open vault's options for the signed-in user (vaultOptions() in main.ts).
+    fn vault_options(&self, owner: &str, repo: &str) -> Res<VaultOptions> {
+        let user = self.user.lock().unwrap().clone();
+        let (Some(user), Some(_)) = (user, self.keeper.tokens()) else { return Err(Error::app("err.notSignedIn")) };
+        Ok(VaultOptions {
+            me: user.login.clone(),
+            token: self.git_token.clone(),
+            auth_prefix: self.endpoints.auth_prefix.clone(),
+            identity: Some(crate::git::GitIdentity {
+                name: user.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| user.login.clone()),
+                email: crate::github::noreply_email(user.id, &user.login),
+            }),
+            global_config_path: Some(self.global_git_config()?),
+            lfs_url: self.endpoints.lfs_template.as_ref().map(|t| config::fill(t, owner, repo)),
+            retry_delay: Duration::from_millis(500),
+        })
+    }
+
+    /// The app's own (empty) global gitconfig, so a user's ~/.gitconfig cannot interfere.
+    fn global_git_config(&self) -> Res<PathBuf> {
+        let p = self.user_data.join("gitconfig");
+        if !p.exists() {
+            std::fs::create_dir_all(&self.user_data)?;
+            std::fs::write(&p, "")?;
+        }
+        Ok(p)
+    }
+
+    fn remember_vault(&self, r: &Value) {
+        let dir = r.get("dir").and_then(Value::as_str).unwrap_or_default().to_string();
+        self.update_settings(|s| {
+            s.vaults.retain(|v| v.get("dir").and_then(Value::as_str) != Some(dir.as_str()));
+            s.vaults.insert(0, r.clone());
+            s.last_vault = Some(dir.clone());
+        });
+    }
+
+    fn setup_vault(&self, owner: &str, repo: &str, parent: &str, selective: bool, view_only: bool) -> Res<Value> {
+        let dir = PathBuf::from(parent).join(repo);
+        let opts = self.vault_options(owner, repo)?;
+        let remote = config::fill(&self.endpoints.remote_template, owner, repo);
+        let v = if dir.join(".git").exists() {
+            // Already cloned here before: just open it again.
+            Vault::open(&dir, opts)?
+        } else {
+            Vault::clone_vault(&remote, &dir, opts, if selective { Some(&[]) } else { None }, view_only)?
+        };
+        let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
+        *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
+        self.remember_vault(&r);
+        // Sharing file summaries and presence come with phase 3.
+        Ok(r)
+    }
+
+    fn open_vault(&self, dir: &str) -> Res<Value> {
+        let r = self
+            .settings
+            .lock()
+            .unwrap()
+            .vaults
+            .iter()
+            .find(|v| v.get("dir").and_then(Value::as_str) == Some(dir))
+            .cloned()
+            .ok_or_else(|| Error::App { key: "err.notAVault".into(), params: json!({ "dir": dir }).as_object().cloned().unwrap_or_default() })?;
+        // Already open (e.g. the window was reloaded): keep it. Opening it again would rewrite the
+        // Git settings while the earlier window's last refresh may still be running.
+        let already = self.vault.lock().unwrap().as_ref().map_or(false, |(v, _)| v.dir == PathBuf::from(dir));
+        if !already {
+            let owner = r.get("owner").and_then(Value::as_str).unwrap_or_default().to_string();
+            let repo = r.get("repo").and_then(Value::as_str).unwrap_or_default().to_string();
+            let v = Vault::open(&PathBuf::from(dir), self.vault_options(&owner, &repo)?)?;
+            // Restoring Google and following the vault's storage come with phase 4.
+            *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
+        } else if let Some(open) = self.vault.lock().unwrap().as_mut() {
+            open.1 = r.clone();
+        }
+        self.remember_vault(&r);
+        Ok(r)
+    }
+
+    fn require_vault(&self) -> Res<Arc<Vault>> {
+        self.vault.lock().unwrap().as_ref().map(|(v, _)| v.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))
+    }
+
+    fn status(&self, fetch: bool) -> Res<Value> {
+        let v = self.require_vault()?;
+        let s = v.status(true, fetch)?;
+        let mut owners: Vec<String> = s.files.iter().filter_map(|f| f.lock.as_ref().map(|l| l.owner.clone())).collect();
+        owners.sort();
+        owners.dedup();
+        let missing: Vec<String> = {
+            let names = self.display_names.lock().unwrap();
+            owners.iter().filter(|o| !names.contains_key(*o)).cloned().collect()
+        };
+        if !missing.is_empty() {
+            let token = self.require_token()?;
+            for o in missing {
+                let name = self.github.get_display_name(&token, &o);
+                self.display_names.lock().unwrap().insert(o, name);
+            }
+        }
+        let names = self.display_names.lock().unwrap();
+        let mut out = crate::vault::status_json(&s);
+        out.insert("names".into(), Value::Object(owners.iter().map(|o| (o.clone(), json!(names.get(o).unwrap_or(o)))).collect()));
+        out.insert("checkedAt".into(), json!(crate::iso_now()));
+        Ok(Value::Object(out))
+    }
+}
+
+fn str_arg(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+/// Folders synced by a cloud service, where Git and Git LFS go wrong.
+fn folder_warning(dir: &str) -> Value {
+    static CLOUD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let cloud = CLOUD.get_or_init(|| regex::Regex::new(r"(?i)onedrive|dropbox|google ?drive|icloud|mobile documents|box sync|/box/").unwrap());
+    if cloud.is_match(dir) {
+        return json!("cloud");
+    }
+    let p = PathBuf::from(dir);
+    // An earlier clone of the same vault may be reopened.
+    if p.join(".git").exists() {
+        return Value::Null;
+    }
+    // A folder that does not exist yet is fine.
+    if std::fs::read_dir(&p).map_or(false, |mut d| d.next().is_some()) {
+        json!("notEmpty")
+    } else {
+        Value::Null
     }
 }
 
