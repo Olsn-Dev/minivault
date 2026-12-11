@@ -170,3 +170,18 @@ Known limits:
 
 Left for the release itself (needs the user's yes): a release workflow for v2 tags (today's `release.yml` builds 1.x with Electron), then a GitHub **pre-release** `v2.0.0-beta.1` with the packed files.
 
+
+## Wanted in v2 (from the user, 2026-12-11, not started)
+
+UI changes need screenshots and the user's approval before they are pushed.
+
+1. **Reconnecting reuses the folder (must):** choosing a folder that already is a clone of the same repo opens it as it is, instead of cloning a new copy inside it (seen in 1.x). A target inside another vault is refused, and the dialog shows the final path before connecting.
+2. **To-dos for several people:** a to-do can be assigned to more than one person.
+3. **Files referenced from outside the vault:** when a SolidWorks file being checked in references parts outside the vault, MiniVault warns and makes it easy to bring those files in.
+4. **PDF preview.**
+5. **A nicer Structure tab:** for example a mind-map-like view of assemblies and their parts.
+6. **Resizing the window:** the layout handles every window size better.
+7. **Remember the window:** size and position are kept between starts.
+8. **Copy and move several files:** select several files and copy or move them in one go.
+9. **Better folder handling:** smoother folder work overall, and new folders downloaded automatically when they are under a size limit.
+10. **"Checked out by me" and its buttons:** clearer, with colours for each status.
