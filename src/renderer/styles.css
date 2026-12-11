@@ -998,3 +998,9 @@ button.figure.ov-tile:hover:not(:disabled) { transform: translateY(-1px); box-sh
 .ov-chip.request { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
 .ov-chip.mention { background: color-mix(in srgb, #a855f7 16%, transparent); color: #a855f7; }
 .ov-updated { margin: 0; text-align: right; }
+
+/* ----- v2: the structure table fits without sideways scrolling ----- */
+.content > .table-wrap { container-type: inline-size; }
+@container (max-width: 960px) {
+  .tree-table th.desc, .tree-table td.desc { display: none; }
+}

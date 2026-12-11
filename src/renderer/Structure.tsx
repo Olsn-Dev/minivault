@@ -424,7 +424,7 @@ export function StructureTab(props: Props) {
               <th className="check" />
               <th>{t('col.name')}</th>
               <th>{t('col.part')}</th>
-              <th>{t('col.description')}</th>
+              <th className="desc">{t('col.description')}</th>
               <th className="num">{t('col.qty')}</th>
               <th>{t('col.status')}</th>
               <th title={t('col.versionHint')}>{t('col.version')}</th>
