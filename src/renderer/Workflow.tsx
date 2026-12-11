@@ -12,7 +12,7 @@ import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
-import { GlassPicker } from './Prefs.tsx';
+import { DensityPicker, GlassPicker } from './Prefs.tsx';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
 
 // ----- Review -----
@@ -580,6 +580,10 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
         <b>{t('glass.title')}</b>
         <GlassPicker />
         <p className="muted small">{t('glass.hint')}</p>
+        <hr />
+        <b>{t('density.title')}</b>
+        <DensityPicker />
+        <p className="muted small">{t('density.hint')}</p>
       </div>
       )}
       {tab === 'solidworks' && (

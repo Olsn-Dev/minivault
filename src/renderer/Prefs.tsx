@@ -77,6 +77,32 @@ export function GlassPicker() {
   );
 }
 
+const DENSITY_KEY = 'mv.density';
+export type Density = 'comfortable' | 'compact';
+export const loadDensity = (): Density => (localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable');
+export function applyDensity(d: Density): void {
+  if (d === 'compact') document.documentElement.dataset.density = 'compact';
+  else delete document.documentElement.dataset.density;
+}
+
+/** Roomy or compact lists, chosen in Settings (this computer only). */
+export function DensityPicker() {
+  const { t } = useI18n();
+  const [d, setD] = useState(loadDensity);
+  const change = (next: Density) => {
+    setD(next);
+    applyDensity(next);
+    localStorage.setItem(DENSITY_KEY, next);
+  };
+  return (
+    <div className="seg fit" role="radiogroup" aria-label={t('density.title')}>
+      {(['comfortable', 'compact'] as const).map((k) => (
+        <button key={k} role="radio" aria-checked={d === k} className={d === k ? 'on' : ''} onClick={() => change(k)}>{t(`density.${k}`)}</button>
+      ))}
+    </div>
+  );
+}
+
 const THEME_ICON: Record<Theme, string> = { light: '☀', dark: '☾', system: '◐' };
 
 export function ThemePicker() {

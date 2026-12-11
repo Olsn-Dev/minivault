@@ -1000,7 +1000,61 @@ button.figure.ov-tile:hover:not(:disabled) { transform: translateY(-1px); box-sh
 .ov-updated { margin: 0; text-align: right; }
 
 /* ----- v2: the structure table fits without sideways scrolling ----- */
-.content > .table-wrap { container-type: inline-size; }
-@container (max-width: 960px) {
-  .tree-table th.desc, .tree-table td.desc { display: none; }
+@media (max-width: 1260px) {
+  .app:has(> .sidebar:not(.narrow)) .tree-table .desc { display: none; }
 }
+@media (max-width: 1100px) {
+  .tree-table .desc { display: none; }
+}
+
+/* ----- v2, step 3: the action bar shows only when something is selected ----- */
+.actionbar { transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 180ms ease; }
+.actionbar.idle { transform: translateY(14px) scale(0.98); opacity: 0; visibility: hidden; pointer-events: none; transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 180ms ease, visibility 0s linear 220ms; }
+.main.no-selection .table-wrap,
+.main.no-selection .side .body { padding-bottom: 12px; scroll-padding-bottom: 12px; }
+.actionbar .clear-sel { width: 24px; height: 24px; font-size: 11px; margin-left: 4px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .actionbar { transition: none; } }
+
+/* Figures are buttons: they filter the file list. */
+button.figure.link-figure { cursor: pointer; text-align: left; font-weight: 400; }
+button.figure.link-figure:disabled { cursor: default; opacity: 1; }
+button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
+
+/* What the file list is filtered by, with a way back to everything. */
+.filter-chip {
+  display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 6px 0 12px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+  color: var(--text); font-weight: 500; background: color-mix(in srgb, var(--brand) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--brand) 40%, transparent);
+}
+.filter-chip button.link { height: 22px; padding: 0 8px; font-size: 12px; border-radius: 999px; background: var(--surface); }
+
+/* Compact lists. */
+:root[data-density="compact"] td { padding-top: 3px; padding-bottom: 3px; }
+:root[data-density="compact"] th { padding-top: 7px; padding-bottom: 7px; }
+:root[data-density="compact"] .thumb { width: 28px; height: 20px; }
+:root[data-density="compact"] .tree-table .tree-name { min-height: 26px; }
+:root[data-density="compact"] .ov-row { padding-top: 4px; padding-bottom: 4px; }
+
+/* Command palette. */
+.palette-overlay { align-items: flex-start; padding-top: 12vh; }
+.palette {
+  width: min(620px, calc(100vw - 48px)); max-height: 60vh; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: var(--radius-lg); border: 1px solid var(--glass-line, var(--line));
+  background: color-mix(in srgb, var(--surface) 90%, transparent); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--glass-edge, transparent);
+}
+.palette > input[type="search"] {
+  flex: none; height: 52px; min-height: 52px; width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 0 18px; font-size: 15px; box-shadow: none;
+}
+.palette > input[type="search"]:focus { outline: none; box-shadow: none; }
+.palette-list { list-style: none; margin: 0; padding: 6px; overflow: auto; flex: 1; }
+.palette-group { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
+.palette-item { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; min-width: 0; }
+.palette-item.on { background: color-mix(in srgb, var(--brand) 18%, transparent); color: var(--text); }
+.palette-item .grow { flex: 1; min-width: 0; }
+.palette-hint { max-width: 45%; }
+.palette-empty { padding: 14px 10px; }
+.palette-foot { padding: 8px 14px; border-top: 1px solid var(--line); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .palette { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+.seg.fit { align-self: flex-start; width: max-content; }

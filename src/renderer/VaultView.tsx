@@ -15,6 +15,7 @@ import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
 import { Overview } from './Overview.tsx';
+import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
 import { CheckTab, MyStatusButton, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDialog, daysSince, duplicateNames, isOnline, useIssues } from './Team.tsx';
 import { partNumber } from '../core/labels.ts';
 import type { BoardSettings, Change, DismissedIssue, FileRequest, Note, Presence } from '../core/notes.ts';
@@ -727,6 +728,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       // Group by folder, so a subfolder never splits its parent's files in two.
       .sort((a, b) => dirname(a.path).localeCompare(dirname(b.path)) || compareFiles(a, b, sort, structure) || a.path.localeCompare(b.path));
   }, [files, filter, myOnly, structure, statusFilter, favorites, sort, unreadFiles]);
+  /** Back to the whole file list: no search text, no status filter, not only mine. */
+  function resetFilters() {
+    setFilter('');
+    setStatusFilter('all');
+    setMyOnly(false);
+    setTab('files');
+  }
+  const filtersOn = tab === 'files' && (filter.trim() !== '' || statusFilter !== 'all' || myOnly);
   // Group the file list by folder (as on disk) or by assembly (virtual folders: nothing moves).
   const [groupBy, setGroupByState] = useState<'folder' | 'assembly'>(() => (localStorage.getItem('minivault.groupBy') === 'assembly' ? 'assembly' : 'folder'));
   const setGroupBy = (g: 'folder' | 'assembly') => {
@@ -843,7 +852,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   latest.current = { showFile, showSide, openTarget };
 
   // ----- Menu bar (macOS) -----
-  const { openGuide } = usePrefs();
+  const { openGuide, setTheme } = usePrefs();
   const searchRef = useRef<HTMLInputElement>(null);
   const menuHandler = useRef<(c: MenuCommand) => void>(() => {});
   menuHandler.current = (c) => {
@@ -864,6 +873,48 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     if (a?.enabled) a.run();
   };
   useEffect(() => onMenu((c) => menuHandler.current(c)), []);
+
+  // ----- Command palette (Cmd+K / Ctrl+K) -----
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const paletteCommands = (): PaletteCommand[] => {
+    const go = t('palette.goTo');
+    const act = t('palette.actions');
+    const onSel = t('palette.selection');
+    const selHint = single ? basename(single.path) : t('vault.selected', { count: sel.length });
+    const list: PaletteCommand[] = (['overview', 'files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const)
+      .map((k) => ({ id: `tab:${k}`, label: t(`tab.${k}`), group: go, run: () => setTab(k) }));
+    if (sel.length) {
+      for (const a of fileActions) if (a.enabled && (!viewOnly || a.group > 1)) list.push({ id: `sel:${a.id}`, label: a.label, group: onSel, hint: selHint, run: a.run });
+    }
+    const actions: [string, string, () => void, boolean?][] = [
+      ['getLatest', t('action.getLatest'), () => void getLatest(), !viewOnly && online],
+      ['addFiles', t('action.addFiles'), () => setDialog({ kind: 'add' }), !viewOnly],
+      ['newFolder', t('action.newFolder'), () => setDialog({ kind: 'newFolder' }), !viewOnly && online],
+      ['export', t('action.export'), () => setDialog({ kind: 'export', paths: [], bomRoot: null })],
+      ['resetFilters', t('filter.reset'), resetFilters, filtersOn],
+      ['settings', t('action.settings'), () => setPanel({ kind: 'settings' })],
+      ['team', t('action.team'), () => setPanel({ kind: 'team' })],
+      ['guide', t('palette.guide'), openGuide],
+      ['sidebar', t(narrowSide ? 'sidebar.expand' : 'sidebar.collapse'), toggleSide],
+      ['light', t('palette.themeLight'), () => setTheme('light')],
+      ['dark', t('palette.themeDark'), () => setTheme('dark')],
+      ['system', t('palette.themeSystem'), () => setTheme('system')],
+      ['checkUpdate', t('update.check'), update.checkNow],
+      ['switchVault', t('common.switchVault'), onClose],
+    ];
+    for (const [id, label, run, ok] of actions) if (ok !== false) list.push({ id, label, group: act, run });
+    return list;
+  };
   const menuKey = JSON.stringify({
     ...Object.fromEntries(fileActions.map((a) => [a.id, a.enabled])),
     addFiles: !viewOnly, newFolder: !viewOnly && online, getLatest: !viewOnly && online,
@@ -1383,7 +1434,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         </div>
       </aside>
 
-      <div className={tab === 'overview' ? 'main on-overview' : 'main'}>
+      <div className={`main${tab === 'overview' ? ' on-overview' : ''}${sel.length ? '' : ' no-selection'}`}>
       <header className="page-head">
         <div className="page-title">
           <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
@@ -1391,20 +1442,20 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <span className="muted small page-path" title={vault.dir}>{vault.owner}/{vault.repo}</span>
         </div>
         {tab !== 'overview' && <div className="figures">
-          <div className="figure">
+          <button className="figure link-figure" onClick={resetFilters} title={t('figure.showAll')}>
             <span className="fig-icon tone-blue" aria-hidden="true"><Icon name="files" size={18} /></span>
             <div className="fig-text"><b>{fileCount}</b><span>{t('figure.files')}</span></div>
-          </div>
-          <div className="figure">
+          </button>
+          <button className="figure link-figure" disabled={mine === 0} onClick={() => { resetFilters(); setMyOnly(true); }} title={t('figure.showMine')}>
             <span className={`fig-icon${mine > 0 ? ' tone-yellow' : ''}`} aria-hidden="true"><Icon name="lock" size={18} /></span>
             <div className="fig-text"><b className={mine > 0 ? 'accent' : ''}>{mine}</b><span>{t('figure.mine')}</span></div>
-          </div>
-          <div className="figure">
+          </button>
+          <button className="figure link-figure" disabled={newer === 0} onClick={() => { resetFilters(); setStatusFilter('newer'); }} title={t('figure.showNewer')}>
             <span className={`fig-icon${newer > 0 ? ' tone-orange live' : ' tone-green'}`} aria-hidden="true">
               <Icon name={newer > 0 ? 'download' : 'check'} size={18} />
             </span>
             <div className="fig-text"><b className={newer > 0 ? 'warn' : ''}>{newer}</b><span>{t('figure.newer')}</span></div>
-          </div>
+          </button>
           {usage && (
             <button className="figure link-figure" onClick={() => setPanel({ kind: 'storage' })}>
               <StorageRing ratio={usageRatio} />
@@ -1443,6 +1494,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <button onClick={releaseUnchanged} disabled={!online} title={t('action.releaseUnchangedHint')}>
             {t('action.releaseUnchanged', { count: unchangedMine })}
           </button>
+        )}
+        {filtersOn && (
+          <span className="filter-chip" role="status">
+            {t('filter.shown', { shown: shown.filter((f) => !isKeep(f.path)).length, total: fileCount })}
+            <button className="link" onClick={resetFilters}>{t('filter.reset')}</button>
+          </span>
         )}
         <input ref={searchRef} type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}><Icon name="refresh" /></button>
@@ -1731,8 +1788,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         )}
       </div>
 
-      <div className="actionbar" ref={actionBarRef}>
+      <div className={sel.length ? 'actionbar' : 'actionbar idle'} ref={actionBarRef} aria-hidden={sel.length === 0}>
         <span className="muted">{sel.length ? t('vault.selected', { count: sel.length }) : t('vault.selectHint')}</span>
+        {sel.length > 0 && (
+          <button className="icon-btn clear-sel" onClick={() => setSelected(new Set())} title={t('vault.clearSelection')} aria-label={t('vault.clearSelection')}>✕</button>
+        )}
         <div className="spacer" />
         {!viewOnly && <>
           <button className="primary" disabled={!canCheckout} onClick={() => startCheckout(sel)}>{t('action.checkout')}</button>
@@ -1767,6 +1827,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       </div>
       </div>
 
+      {paletteOpen && (
+        <CommandPalette commands={paletteCommands()} files={files.filter((f) => !isKeep(f.path)).map((f) => f.path)}
+          onFile={(p) => showFile(p)} onClose={() => setPaletteOpen(false)} />
+      )}
       {ctxMenu && sel.length > 0 && (
         <ContextMenu x={ctxMenu.x} y={ctxMenu.y} title={single ? basename(single.path) : t('vault.selected', { count: sel.length })}
           items={fileActions.filter((a) => !viewOnly || a.enabled)} onPick={(a) => { setCtxMenu(null); a.run(); }} />
