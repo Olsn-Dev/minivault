@@ -13,6 +13,7 @@ import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
 import { DensityPicker, GlassPicker } from './Prefs.tsx';
+import { isBeta } from './beta.ts';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
 
 // ----- Review -----
@@ -556,14 +557,14 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
       <div className="stack" style={{ gap: 6 }}>
         <b>{t('settings.thisComputer')}</b>
         <label className="row">
-          <input type="checkbox" disabled={saving || offline} checked={viewOnly} onChange={async (e) => {
+          <input type="checkbox" disabled={saving || offline || isBeta()} checked={viewOnly} onChange={async (e) => {
             setSaving(true);
             await onViewOnly(e.target.checked);
             setSaving(false);
           }} />
           {t('settings.viewOnly')}
         </label>
-        <p className="muted small">{t(viewOnly ? 'settings.viewOnlyOffHint' : 'settings.viewOnlyHint')}</p>
+        <p className="muted small">{t(isBeta() ? 'beta.viewOnlyLocked' : viewOnly ? 'settings.viewOnlyOffHint' : 'settings.viewOnlyHint')}</p>
         <label className="row">
           <input type="checkbox" checked={Boolean(sharing?.notifications)} onChange={(e) => void onSharing({ notifications: e.target.checked })} />
           {t('settings.notifications')}

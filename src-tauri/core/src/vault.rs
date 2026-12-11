@@ -2422,6 +2422,12 @@ impl Vault {
 
     // ----- View only switch -----
 
+    /// Marks a vault the Beta build cloned (see crate::paths::is_beta_clone).
+    pub fn mark_beta_clone(&self) -> Res<()> {
+        self.g(&["config", "--local", "minivault.betaClone", "true"])?;
+        Ok(())
+    }
+
     /// Turns view-only on (removes the files from this computer; refused while there are local
     /// changes, uploads waiting or files checked out by me) or off (downloads everything again).
     pub fn set_view_only(&self, on: bool) -> Res<()> {

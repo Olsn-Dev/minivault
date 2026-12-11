@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MiniVault Beta",
+  "version": "2.0.0-beta.1",
+  "identifier": "se.minivault.beta"
+}

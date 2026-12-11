@@ -21,6 +21,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The methods answered here; the bridge sends only these to Rust.
+/// The only methods the Beta build answers (crate::read_only): reading, signing in, the
+/// window's own settings, and exporting lists to files on this computer. Everything else is
+/// refused with err.betaReadOnly, so nothing in the vault or on GitHub can change.
+pub const READ_ONLY_METHODS: &[&str] = &[
+    "appInfo", "setLanguage", "setTheme", "setTutorialSeen", "setSharing", "myStatus", "diagnostics", "focusWindow",
+    "takeLink", "copyLink", "currentUser", "startSignIn", "waitSignIn", "cancelSignIn", "openSignInPage",
+    "openInstallPage", "signOut", "listRepos", "listOrgs", "knownVaults", "chooseFolder", "folderWarning",
+    "setupVault", "openVault", "closeVault", "forgetVault", "status", "getLatest", "setMenuState", "newerOf",
+    "history", "versionInfo", "exportRevisions", "exportList", "exportBom", "structure", "preview", "activity",
+    "storage", "snapshots", "notes", "presence", "board", "googleStatus", "cancelGoogleSignIn", "driveProgress", "names", "team",
+    "folders", "openFile", "showInFolder", "openBackup", "updateProgress", "openUpdatePage",
+];
+
 pub const PORTED: &[&str] = &[
     "appInfo",
     "setLanguage",
@@ -366,6 +379,15 @@ impl App {
     pub fn call(&self, method: &str, args: &[Value]) -> Value {
         let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
         let unit = Value::Null;
+        if crate::read_only() {
+            // No updates in the Beta: an update for 1.x must never be installed over it.
+            if method == "checkUpdate" {
+                return json!({ "ok": true, "value": null });
+            }
+            if !READ_ONLY_METHODS.contains(&method) {
+                return json!({ "ok": false, "error": { "key": "err.betaReadOnly", "params": {} } });
+            }
+        }
         match method {
             "appInfo" => self.app_info(),
             "setLanguage" => {
@@ -852,6 +874,8 @@ impl App {
             "language": s.language,
             "theme": s.theme,
             "tutorialSeen": s.tutorial_seen,
+            // The Beta build: view only, changes nothing (the UI says so and hides what writes).
+            "betaReadOnly": crate::read_only(),
             // SolidWorks comes with Fas 4.
             "solidWorks": false,
             "writeProperties": s.write_properties,
@@ -1030,7 +1054,17 @@ impl App {
     }
 
     fn setup_vault(&self, owner: &str, repo: &str, parent: &str, selective: bool, view_only: bool) -> Res<Value> {
-        let dir = PathBuf::from(parent).join(repo);
+        // The Beta clones into a folder of its own, always view only, and opens only its own clones.
+        let beta = crate::read_only();
+        let (parent, selective, view_only) = if beta {
+            (crate::paths::beta_vaults_dir().to_string_lossy().into_owned(), false, true)
+        } else {
+            (parent.to_string(), selective, view_only)
+        };
+        let dir = PathBuf::from(&parent).join(repo);
+        if beta && dir.exists() && !crate::paths::is_beta_clone(&dir) {
+            return Err(Error::App { key: "err.betaNotOwnClone".into(), params: json!({ "dir": dir.to_string_lossy() }).as_object().cloned().unwrap_or_default() });
+        }
         let opts = self.vault_options(owner, repo)?;
         let remote = config::fill(&self.endpoints.remote_template, owner, repo);
         let v = if dir.join(".git").exists() {
@@ -1044,7 +1078,11 @@ impl App {
             v
         } else {
             self.restore_google();
-            Vault::clone_with_storage(&remote, &dir, opts, if selective { Some(&[]) } else { None }, view_only, Some(self.storage_for()))?
+            let v = Vault::clone_with_storage(&remote, &dir, opts, if selective { Some(&[]) } else { None }, view_only, Some(self.storage_for()))?;
+            if beta {
+                v.mark_beta_clone()?;
+            }
+            v
         };
         v.set_property_writer(self.property_writer());
         let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
@@ -1068,6 +1106,9 @@ impl App {
         // Already open (e.g. the window was reloaded): keep it. Opening it again would rewrite the
         // Git settings while the earlier window's last refresh may still be running.
         let already = self.vault.lock().unwrap().as_ref().map_or(false, |(v, _)| v.dir == PathBuf::from(dir));
+        if crate::read_only() && !crate::paths::is_beta_clone(&PathBuf::from(dir)) {
+            return Err(Error::App { key: "err.betaNotOwnClone".into(), params: json!({ "dir": dir }).as_object().cloned().unwrap_or_default() });
+        }
         if !already {
             let owner = r.get("owner").and_then(Value::as_str).unwrap_or_default().to_string();
             let repo = r.get("repo").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1619,6 +1660,9 @@ impl App {
     /// The push runs without holding the presence lock, so a slow network never holds up the
     /// status or own-status calls.
     pub fn share_presence(&self) {
+        if crate::read_only() {
+            return;
+        }
         let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
         let (mode, away) = {
             let s = self.settings.lock().unwrap();
@@ -1691,6 +1735,9 @@ impl App {
     /// Up to 200 per round; keeps going while there are more. Errors are only logged: it is
     /// tried again after the next check-in or the next time the vault is opened.
     pub fn share_summaries(&self) {
+        if crate::read_only() {
+            return;
+        }
         let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
         if self.summaries_running.swap(true, Ordering::SeqCst) {
             return;
@@ -1733,6 +1780,9 @@ impl App {
 
     /// When MiniVault closes or the vault is left: say so (one quick try).
     pub fn leave_presence(&self) {
+        if crate::read_only() {
+            return;
+        }
         let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
         let was = {
             let mut p = self.presence.lock().unwrap();

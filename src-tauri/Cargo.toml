@@ -13,6 +13,10 @@ version = "2.0.0-dev.1"
 edition = "2021"
 publish = false
 
+[features]
+# MiniVault Beta (tauri.beta.conf.json): view only, writes nothing to GitHub.
+beta = ["minivault-core/beta"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

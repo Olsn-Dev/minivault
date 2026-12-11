@@ -16,6 +16,7 @@ import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions,
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
 import { Overview } from './Overview.tsx';
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
+import { isBeta } from './beta.ts';
 import { CheckTab, MyStatusButton, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDialog, daysSince, duplicateNames, isOnline, useIssues } from './Team.tsx';
 import { partNumber } from '../core/labels.ts';
 import type { BoardSettings, Change, DismissedIssue, FileRequest, Note, Presence } from '../core/notes.ts';
@@ -1505,6 +1506,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}><Icon name="refresh" /></button>
       </div>
 
+      {isBeta() && (
+        <div className="banner info beta-banner" role="note">
+          <span className="beta-tag">{t('beta.tag')}</span>
+          <span className="grow">{t('beta.banner')}</span>
+        </div>
+      )}
       {offline && (
         <div className="banner danger">
           <b>{t('vault.offlineTitle')}</b>

@@ -4,6 +4,10 @@ version = "2.0.0-dev.1"
 edition = "2021"
 publish = false
 
+[features]
+# MiniVault Beta: view only, and nothing at all is written to GitHub (see lib.rs, read_only).
+beta = []
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] } # keys in the order 1.x writes them

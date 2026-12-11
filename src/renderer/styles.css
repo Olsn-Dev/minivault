@@ -1058,3 +1058,7 @@ button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
   .palette { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 .seg.fit { align-self: flex-start; width: max-content; }
+
+/* MiniVault Beta: always says it only views. */
+.beta-banner { align-items: center; }
+.beta-tag { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 999px; background: var(--brand); color: #1b1300; flex: none; }

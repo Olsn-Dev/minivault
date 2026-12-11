@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 /// The folder name of development builds, next to 1.x's "MiniVault".
-pub const DEV_DIR_NAME: &str = "MiniVault v2 dev";
+pub const DEV_DIR_NAME: &str = if crate::BETA { "MiniVault Beta" } else { "MiniVault v2 dev" };
 /// 1.x's folder name, never used by a development build.
 pub const REAL_DIR_NAME: &str = "MiniVault";
 
@@ -30,6 +30,34 @@ pub fn user_data_dir(override_dir: Option<&str>, app_data: &Path) -> Result<Path
         return Err(format!("{} is the folder of the installed MiniVault; a v2 development build does not use it", real.display()));
     }
     Ok(dir)
+}
+
+/// Where the Beta build clones vaults: a folder of its own in the home folder, never the
+/// folder 1.x works in.
+/// MINIVAULT_BETA_VAULTS moves it (tests); a folder that is not a Beta clone is refused anyway.
+pub fn beta_vaults_dir() -> PathBuf {
+    match std::env::var_os("MINIVAULT_BETA_VAULTS").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("MiniVault Beta"),
+    }
+}
+
+/// A vault folder the Beta build cloned itself: its Git settings carry `minivault.betaClone`.
+/// Read from the file, so a folder that is not one is never touched (not even by `git config`).
+pub fn is_beta_clone(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join(".git").join("config")) else { return false };
+    let mut in_section = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_section = line.eq_ignore_ascii_case("[minivault]");
+        } else if in_section {
+            let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+            if compact == "betaclone=true" {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Electron's appData: ~/Library/Application Support on macOS, %APPDATA% on Windows.

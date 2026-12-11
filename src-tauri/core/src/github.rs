@@ -531,6 +531,9 @@ impl GitHubClient {
 
     /// A REST call. Ok(None) for an empty answer (204).
     fn api(&self, token: &str, method: &str, path: &str, body: Option<Value>) -> Result<Option<Value>, GitHubError> {
+        if crate::read_only() && method != "GET" {
+            return Err(GitHubError::new(GitHubErrorCode::Forbidden, "MiniVault Beta only views vaults: it changes nothing on GitHub."));
+        }
         let url = format!("{}{}", self.endpoints.api_url, path);
         let auth = format!("Bearer {token}");
         let net = |e: ureq::Error| GitHubError::new(GitHubErrorCode::Network, e.to_string());

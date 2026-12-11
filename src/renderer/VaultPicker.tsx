@@ -4,6 +4,7 @@ import type { ErrorInfo, VaultRef } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Brand, Busy } from './ui.tsx';
+import { isBeta } from './beta.ts';
 
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
@@ -17,10 +18,11 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
   const [selected, setSelected] = useState<GitHubRepo | null>(null);
   const [newOwner, setNewOwner] = useState<string>(''); // '' = me
   const [newName, setNewName] = useState('');
-  const [parent, setParent] = useState<string | null>(null);
+  // The Beta clones into a folder of its own (the core decides where), so no folder is chosen.
+  const [parent, setParent] = useState<string | null>(isBeta() ? '~/MiniVault Beta' : null);
   const [warning, setWarning] = useState<'cloud' | 'notEmpty' | null>(null);
   const [selective, setSelective] = useState(false);
-  const [viewOnly, setViewOnly] = useState(false);
+  const [viewOnly, setViewOnly] = useState(isBeta());
   const [protect, setProtect] = useState(true);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -122,7 +124,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
         <section className="stack">
           <div className="tabs" role="tablist">
             <button role="tab" className={tab === 'connect' ? 'active' : ''} onClick={() => setTab('connect')}>{t('picker.connectTab')}</button>
-            <button role="tab" className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{t('picker.createTab')}</button>
+            {!isBeta() && <button role="tab" className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{t('picker.createTab')}</button>}
           </div>
 
           {tab === 'connect' && (
@@ -177,7 +179,12 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
             </div>
           )}
 
-          <div className="stack">
+          {isBeta() ? (
+            <div className="stack">
+              <h3>{t('picker.whereTitle')}</h3>
+              <div className="infobox">{t('beta.pickerNote', { dir: target ?? '~/MiniVault Beta' })}</div>
+            </div>
+          ) : <div className="stack">
             <h3>{t('picker.whereTitle')}</h3>
             <div className="row">
               <button onClick={chooseFolder}>{t('picker.chooseFolder')}</button>
@@ -193,7 +200,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
               <input type="checkbox" checked={viewOnly} onChange={(e) => setViewOnly(e.target.checked)} />
               {t('picker.viewOnly')}
             </label>
-          </div>
+          </div>}
 
           {error && <div className="warnbox">{tErr(error)}</div>}
 

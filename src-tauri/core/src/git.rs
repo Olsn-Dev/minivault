@@ -219,9 +219,23 @@ fn dugite_env(cmd: &mut Command, dir: &Path, env: &[(String, String)]) {
     }
 }
 
+/// Git commands that change something on the server: pushes (commits, notes, LFS objects) and
+/// LFS locks. Refused in the Beta build.
+pub fn writes_to_server(args: &[&str]) -> bool {
+    args.iter().any(|a| *a == "push") || (args.contains(&"lfs") && args.iter().any(|a| matches!(*a, "lock" | "unlock")))
+}
+
 /// `git(args, cwd, ctx, opts)` in git.ts: runs the bundled Git and fails with a [`GitError`] on a
 /// non-zero exit code, unless `allow_fail`. A Git that cannot be started fails with exit code -1.
 pub fn git(args: &[&str], cwd: &Path, ctx: &GitContext, opts: &RunOptions) -> Result<RunResult, GitError> {
+    if crate::read_only() && writes_to_server(args) {
+        return Err(GitError {
+            args: args.iter().map(|a| a.to_string()).collect(),
+            exit_code: -1,
+            stdout: String::new(),
+            stderr: "MiniVault Beta only views vaults: it never pushes, locks or unlocks.".into(),
+        });
+    }
     let dir = git_dir();
     let env = build_env(ctx, &opts.env);
     let mut cmd = Command::new(git_binary_in(&dir));

@@ -46,6 +46,8 @@ export interface AppInfo {
   notifications?: boolean;
   /** What this person shares with the team; undefined until chosen at the first start. */
   presence?: PresenceMode;
+  /** MiniVault Beta (v2): view only, the core refuses every change. */
+  betaReadOnly?: boolean;
 }
 
 /** What a person shares with the team: nothing, only that they are online, or also what they work on. */

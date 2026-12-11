@@ -28,6 +28,28 @@ mod files;
 pub mod paths;
 pub mod picture;
 
+/// The MiniVault Beta build (cargo feature `beta`): it only views vaults. Every way of writing to
+/// GitHub is refused at the bottom (git push and LFS locks in git.rs, every REST call but GET in
+/// github.rs), the API answers only reading methods (api.rs, READ_ONLY_METHODS), presence and
+/// file summaries are not shared, and it opens only vaults it cloned itself (view only, marked
+/// with `minivault.betaClone`), never the folder 1.x works in.
+pub const BETA: bool = cfg!(feature = "beta");
+
+thread_local! {
+    static READ_ONLY_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True in the Beta build: nothing may be written to GitHub.
+pub fn read_only() -> bool {
+    BETA || READ_ONLY_IN_TEST.with(|c| c.get())
+}
+
+/// Tests: act as the Beta build on this thread.
+#[doc(hidden)]
+pub fn set_read_only_for_this_thread(on: bool) {
+    READ_ONLY_IN_TEST.with(|c| c.set(on));
+}
+
 /// Milliseconds since 1970, like `Date.now()`.
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
