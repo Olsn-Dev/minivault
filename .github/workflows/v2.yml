@@ -6,7 +6,7 @@ name: v2 tests
 on:
   push:
     branches: [v2]
-    paths: ['src-tauri/**', 'test/**', 'src/**', '.github/workflows/v2.yml']
+    paths: ['src-tauri/**', 'test/**', 'src/**', 'build/installer/**', 'scripts/**', 'package.json', 'package-lock.json', '.github/workflows/v2.yml']
 
 permissions:
   contents: read
@@ -49,3 +49,189 @@ jobs:
       - name: Core tests
         working-directory: src-tauri
         run: cargo test -p minivault-core --locked
+
+  # The real MiniVault (tauri.release.conf.json, feature real-id) built and checked on a clean
+  # runner: the identity of 1.x, the files 1.2.8's updater installs, and on Windows the installer
+  # over an installed 1.2.8. Only here, never on a person's computer, because this build uses the
+  # installed MiniVault's id and settings folder. Nothing is uploaded or released: the files stay on
+  # the runner and are thrown away with it.
+  real-build:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: windows-latest
+            arch: x64
+            rustup: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            arch: arm64
+            rustup: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm ci
+        working-directory: src-tauri
+      - name: Rust toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            $init = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+            Invoke-WebRequest "https://static.rust-lang.org/rustup/dist/${{ matrix.rustup }}/rustup-init.exe" -OutFile $init
+            & $init -y --profile minimal --default-toolchain stable
+            if ($LASTEXITCODE) { throw "rustup-init failed: $LASTEXITCODE" }
+            "$env:USERPROFILE\.cargo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          } else {
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          }
+      - name: Interface and bundled Git
+        run: |
+          npm run build
+          node scripts/prune-git.mjs
+          cd src-tauri && npm run web
+      - name: One MiniVault at a time (shell tests)
+        working-directory: src-tauri
+        run: cargo test -p minivault --bins --locked
+      - name: Build the real MiniVault (macOS)
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: |
+          npx tauri build --config tauri.release.conf.json --features real-id --bundles app
+          node scripts/place-git.mjs
+      - name: Build the real MiniVault (Windows)
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        run: npx tauri build --config tauri.release.conf.json --features real-id --no-bundle
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; if ($LASTEXITCODE) { throw "could not install Inno Setup" } }
+      - name: Release files with the names 1.2.8 looks for
+        run: node src-tauri/scripts/package.mjs --out release --arch ${{ matrix.arch }}
+      - name: The app is MiniVault (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app=src-tauri/target/release/bundle/macos/MiniVault.app
+          plist=$app/Contents/Info.plist
+          for k in CFBundleIdentifier CFBundleExecutable CFBundleName CFBundleShortVersionString; do echo "$k: $(plutil -extract $k raw $plist)"; done
+          test "$(plutil -extract CFBundleIdentifier raw $plist)" = se.minivault.app
+          test "$(plutil -extract CFBundleExecutable raw $plist)" = MiniVault
+          test "$(plutil -extract CFBundleShortVersionString raw $plist)" = "$(node -p "require('./src-tauri/tauri.release.conf.json').version")"
+          plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw $plist | grep -qx minivault
+          codesign --verify --deep --strict $app
+          lipo -archs $app/Contents/MacOS/MiniVault | grep -qx arm64
+          ls -la release
+      - name: "1.2.8's updater installs it (macOS)"
+        if: runner.os == 'macOS'
+        run: node src-tauri/scripts/update-chain-mac.ts src-tauri/target/release/bundle/macos/MiniVault.app
+      - name: Starts, and a second start hands its link over (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app=src-tauri/target/release/bundle/macos/MiniVault.app/Contents/MacOS/MiniVault
+          export MINIVAULT_USER_DATA="$RUNNER_TEMP/ud-v2"
+          "$app" > "$RUNNER_TEMP/first.log" 2>&1 &
+          first=$!
+          for i in $(seq 60); do [ -f "$MINIVAULT_USER_DATA/instance.json" ] && break; sleep 1; done
+          cat "$RUNNER_TEMP/first.log"
+          test -f "$MINIVAULT_USER_DATA/instance.json" || { echo "::error::MiniVault did not start"; exit 1; }
+          "$app" "minivault://open?owner=x&repo=y&path=a.sldprt" & second=$!
+          for i in $(seq 20); do kill -0 $second 2>/dev/null || break; sleep 1; done
+          if kill -0 $second 2>/dev/null; then kill $second; echo "::error::the second start kept running"; exit 1; fi
+          wait $second
+          kill -0 $first
+          kill $first; wait $first || true
+      - name: "Installer test: 1.2.8 installed, then v2 over it (Windows)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          . build/installer/ci-test.ps1
+          try {
+            # MiniVault 1.2.8 as people have it, from its public release (read only), checked
+            # against the release's SHA256SUMS.
+            $old = "$env:RUNNER_TEMP\MiniVault-1.2.8-win-${{ matrix.arch }}-setup.exe"
+            $base = "https://github.com/Olsn-Dev/minivault/releases/download/v1.2.8"
+            Invoke-WebRequest "$base/MiniVault-1.2.8-win-${{ matrix.arch }}-setup.exe" -OutFile $old
+            $sums = (Invoke-WebRequest "$base/SHA256SUMS").Content
+            $want = ($sums -split "`n" | Where-Object { $_ -match "MiniVault-1.2.8-win-${{ matrix.arch }}-setup.exe" }) -split '\s+' | Select-Object -First 1
+            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne $want) { throw "1.2.8's installer does not match its SHA256SUMS" }
+            $code = Invoke-Bounded $old @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir", "/LOG=$logs\install-1.2.8.log") 300 "$logs\install-1.2.8.log"
+            if ($code -ne 0) { Show-Diagnostics; throw "1.2.8's installer failed: $code" }
+            Write-Host "1.2.8 installed:"; Get-ChildItem $dir | ForEach-Object { Write-Host "  $($_.Name)" }
+
+            # v2's installer (same AppId) over it, as 1.2.8's in-app update runs it.
+            $code = Invoke-Bounded $setup.FullName @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$logs\install-v2.log") 300 "$logs\install-v2.log"
+            if ($code -ne 0) { Show-Diagnostics; throw "v2's installer failed: $code" }
+            $left = Get-ChildItem $dir | ForEach-Object { $_.Name } | Where-Object { $_ -notin @("MiniVault.exe", "git", "unins000.exe", "unins000.dat") }
+            Write-Host "after v2:"; Get-ChildItem $dir | ForEach-Object { Write-Host "  $($_.Name)" }
+            if ($left) { throw "files of 1.x left in the app folder: $($left -join ', ')" }
+            if (-not (Test-Path "$dir\git\cmd\git.exe")) { throw "git is missing" }
+            $key = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" | Where-Object { $_.PSChildName -like "*6B0B6F61-2D7C-4E52-9C31-5E0A8B7D4F19*" }
+            $shown = (Get-ItemProperty $key.PSPath).DisplayVersion
+            Write-Host "Apps list: MiniVault $shown"
+            $version = (Get-Content src-tauri\tauri.release.conf.json -Raw | ConvertFrom-Json).version
+            if ($shown -ne $version) { throw "the apps list shows $shown, not $version" }
+            # PE header machine type: 0x8664 = x64, 0xAA64 = ARM64.
+            $want = if ("${{ matrix.arch }}" -eq "arm64") { 0xAA64 } else { 0x8664 }
+            foreach ($f in @("$dir\MiniVault.exe", "$dir\git\cmd\git.exe")) {
+              $b = [IO.File]::ReadAllBytes($f); $pe = [BitConverter]::ToInt32($b, 0x3C); $m = [BitConverter]::ToUInt16($b, $pe + 4)
+              if ($m -ne $want) { throw ("{0} is built for 0x{1:X4}" -f $f, $m) }
+            }
+          } finally {
+            Stop-TestProcesses
+          }
+      - name: "Installer test: starts, links, one at a time (Windows)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          . build/installer/ci-test.ps1
+          try {
+            $env:MINIVAULT_USER_DATA = "$env:RUNNER_TEMP\ud-v2"
+            $first = Start-Process "$dir\MiniVault.exe" -PassThru
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not (Test-Path "$env:MINIVAULT_USER_DATA\instance.json") -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+            if (-not (Test-Path "$env:MINIVAULT_USER_DATA\instance.json")) { Show-Diagnostics; throw "MiniVault did not start" }
+            $command = (Get-ItemProperty "HKCU:\Software\Classes\minivault\shell\open\command").'(default)'
+            Write-Host "minivault:// opens: $command"
+            if ($command -notlike "*$dir\MiniVault.exe*") { throw "minivault:// links are not registered to the installed app" }
+            $code = Invoke-Bounded "$dir\MiniVault.exe" @("minivault://open?owner=x&repo=y&path=a.sldprt") 30
+            if ($code -ne 0) { throw "the second start failed: $code" }
+            if ($first.HasExited) { throw "the first MiniVault quit" }
+            $count = @(Get-Process MiniVault -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$dir\MiniVault.exe" }).Count
+            if ($count -ne 1) { throw "$count copies of MiniVault are running" }
+            Stop-MiniVault
+          } finally {
+            Stop-TestProcesses
+          }
+      - name: "Installer test: uninstall (Windows)"
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          . build/installer/ci-test.ps1
+          try {
+            Stop-MiniVault
+            $code = Invoke-Bounded "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$logs\uninstall.log") 180 "$logs\uninstall.log"
+            if ($code -ne 0) { Show-Diagnostics; throw "Uninstaller failed: $code" }
+            if (Test-Path "$dir\MiniVault.exe") { throw "MiniVault.exe is still there" }
+          } finally {
+            Stop-TestProcesses
+          }
+      - name: "Installer test: logs (Windows)"
+        if: runner.os == 'Windows' && failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:RUNNER_TEMP\installer-logs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName }

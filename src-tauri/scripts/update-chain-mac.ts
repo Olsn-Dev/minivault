@@ -6,9 +6,10 @@
 //   - 1.2.8's install script swaps a stand-in for the installed 1.x app for it, and the
 //     signature, the links inside and the bundled git survive
 //
-// Nothing is launched: the install script's launch command is a recorder, and the apps used have
-// ids of their own (never se.minivault.app), so macOS cannot mix them up with the installed
-// MiniVault. Usage, with any built v2 .app (a development or Beta build):
+// Nothing is launched: the install script's launch command is a recorder. On a Mac with MiniVault
+// installed, only apps with ids of their own are used (never se.minivault.app), so macOS cannot
+// mix them up; the real build is checked the same way on GitHub's runners (.github/workflows/v2.yml).
+// Usage, with any built v2 .app (a development or Beta build):
 //   node src-tauri/scripts/update-chain-mac.ts "<path>/MiniVault Beta.app"
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,7 +24,11 @@ const source = process.argv[2];
 if (!source || !existsSync(path.join(source, 'Contents/MacOS'))) throw new Error('give a built v2 .app');
 const plistOf = (app: string, key: string) =>
   execFileSync('plutil', ['-extract', key, 'raw', path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' }).trim();
-if (plistOf(source, 'CFBundleIdentifier') === 'se.minivault.app') throw new Error('use a development or Beta build here, never one with the real id');
+// The real id only on a CI runner (no installed MiniVault, no sign-in): on a person's Mac macOS
+// could mix it up with the installed MiniVault.
+if (plistOf(source, 'CFBundleIdentifier') === 'se.minivault.app' && process.env.GITHUB_ACTIONS !== 'true') {
+  throw new Error('use a development or Beta build here, never one with the real id');
+}
 
 const VERSION = '2.0.0-beta.1';
 const tmp = mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), 'mv-update-chain-'));
