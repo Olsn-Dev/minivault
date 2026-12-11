@@ -85,6 +85,8 @@ pub struct UpdatePlan {
     pub newer: Vec<ReleaseInfo>,
     pub asset: Option<ReleaseAsset>,
     pub checksums: Option<ReleaseAsset>,
+    /// Going back from a beta to the newest normal release (beta versions turned off).
+    pub back: bool,
 }
 
 // ---------- Versions ----------
@@ -222,15 +224,23 @@ pub fn check_for_update(o: &CheckOptions) -> URes<Option<UpdatePlan>> {
         })
         .collect();
     releases.sort_by(|a, b| compare_versions(&b.version, &a.version).cmp(&0));
+    let has_file = |r: &ReleaseInfo| r.assets.iter().any(|a| Some(&a.name) == asset_name(&r.version, o.platform, o.arch, o.installer).as_ref());
+    // The way back: a beta (v2) whose person turned beta versions off is offered the newest normal
+    // release (1.x) that has a file for this system, until a normal release newer than the beta exists.
+    let back = (!o.beta && !pre_release(o.current).is_empty() && !releases.iter().any(|r| compare_versions(&r.version, o.current) > 0))
+        .then(|| releases.iter().find(|r| has_file(r) && compare_versions(&r.version, o.current) < 0).cloned())
+        .flatten();
     let mut newer: Vec<ReleaseInfo> = releases.into_iter().filter(|r| compare_versions(&r.version, o.current) > 0).collect();
     // A beta may be built for some systems only: then offer the newest release that has a file for
     // this one, so nobody is stuck on a beta they cannot install while a newer normal release exists.
     if o.beta {
-        let has = |r: &ReleaseInfo| r.assets.iter().any(|a| Some(&a.name) == asset_name(&r.version, o.platform, o.arch, o.installer).as_ref());
-        newer = match newer.iter().position(has) {
+        newer = match newer.iter().position(has_file) {
             Some(first) => newer.split_off(first),
             None => newer.into_iter().filter(|r| pre_release(&r.version).is_empty()).collect(),
         };
+    }
+    if let Some(r) = &back {
+        newer = vec![r.clone()];
     }
     let Some(latest) = newer.first().cloned() else { return Ok(None) };
     let name = asset_name(&latest.version, o.platform, o.arch, o.installer);
@@ -240,6 +250,7 @@ pub fn check_for_update(o: &CheckOptions) -> URes<Option<UpdatePlan>> {
         checksums: latest.assets.iter().find(|a| a.name == "SHA256SUMS").cloned(),
         latest,
         newer,
+        back: back.is_some(),
     }))
 }
 

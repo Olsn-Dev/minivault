@@ -143,6 +143,8 @@ export interface UpdateView {
   pageUrl: string;
   /** Download size in bytes. */
   size: number;
+  /** v2: going back from a beta to the newest normal release, because beta versions were turned off. */
+  back?: boolean;
   /** Every release newer than the running one, newest first, with its notes. */
   releases: { version: string; date: string; notes: NoteBlock[] }[];
   /** False when this installation cannot update itself; `blocked` says why. */

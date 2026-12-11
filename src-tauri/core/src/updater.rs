@@ -97,6 +97,7 @@ impl Updater {
             "size": p.asset.as_ref().map_or(0, |a| a.size),
             "releases": releases,
             "canInstall": blocked.is_none(),
+            "back": p.back,
         });
         if let Some(b) = blocked {
             v["blocked"] = json!(b);
@@ -167,7 +168,8 @@ impl Updater {
                 let exe_name = exe().file_name().map(|n| n.to_owned()).unwrap_or_default();
                 let new_dir = find_dir_with(&staging, Path::new(&exe_name)).ok_or_else(|| unpack(format!("{} not found in the update", exe_name.to_string_lossy())))?;
                 let names = |d: &Path| std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default();
-                let extra = update::foreign_entries(&names(dir), &names(&new_dir));
+                // v2's own git folder goes with the old app folder (going back to 1.x has none there).
+                let extra: Vec<String> = update::foreign_entries(&names(dir), &names(&new_dir)).into_iter().filter(|n| !n.eq_ignore_ascii_case("git")).collect();
                 if !extra.is_empty() {
                     let _ = std::fs::remove_dir_all(&staging);
                     return Err(update_err(UpdateErrorCode::Folder, extra.iter().take(5).cloned().collect::<Vec<_>>().join(", ")).into());

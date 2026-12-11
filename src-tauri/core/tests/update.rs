@@ -116,7 +116,7 @@ fn a_newer_release_is_found_downloaded_and_verified() {
     assert_eq!(plan.newer.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["1.3.0", "1.2.9"], "no drafts or pre-releases, newest first");
     assert_eq!(plan.asset.as_ref().unwrap().name, "MiniVault-1.3.0-mac-arm64.zip");
     assert!(update::check_for_update(&o("1.3.0", None)).unwrap().is_none());
-    assert!(update::check_for_update(&o("2.0.0-dev.1", None)).unwrap().is_none(), "v2 sees no 1.x release as newer");
+    assert!(update::check_for_update(&o("2.0.0", None)).unwrap().is_none(), "v2 sees no 1.x release as newer");
     // With beta versions chosen (1.2.8's setting): the pre-release too, newest first.
     let b = |current| CheckOptions { api_base: &url2, current, platform: "darwin", arch: "arm64", installer: false, beta: true, token: None };
     let plan_b = update::check_for_update(&b("1.2.5")).unwrap().unwrap();
@@ -126,6 +126,18 @@ fn a_newer_release_is_found_downloaded_and_verified() {
     let w = CheckOptions { api_base: &url2, current: "1.2.5", platform: "win32", arch: "x64", installer: false, beta: true, token: None };
     let plan_w = update::check_for_update(&w).unwrap().unwrap();
     assert_eq!(plan_w.latest.version, "1.3.0", "no beta or release has a Windows file: only normal releases are offered");
+    assert!(!plan_b.back && !plan_w.back);
+
+    // The way back: a v2 beta with beta versions turned off is offered the newest normal release
+    // that has a file for this system (1.3.0), never a draft or another beta.
+    let v2 = |current, beta, platform| CheckOptions { api_base: &url2, current, platform, arch: "arm64", installer: false, beta, token: None };
+    let back = update::check_for_update(&v2("2.0.0-beta.1", false, "darwin")).unwrap().expect("a way back");
+    assert!(back.back);
+    assert_eq!((back.latest.version.as_str(), back.newer.len()), ("1.3.0", 1));
+    assert_eq!(back.asset.as_ref().unwrap().name, "MiniVault-1.3.0-mac-arm64.zip");
+    assert!(update::check_for_update(&v2("2.0.0-beta.1", true, "darwin")).unwrap().is_none(), "with beta versions on, the beta stays");
+    assert!(update::check_for_update(&v2("2.0.0", false, "darwin")).unwrap().is_none(), "a normal release never goes back");
+    assert!(update::check_for_update(&v2("2.0.0-beta.1", false, "linux")).unwrap().is_none(), "no file for this system: no way back offered");
 
     let dir = TempDir::new("mv2-update");
     let sums = update::parse_checksums(&update::fetch_text(&plan.checksums.unwrap().url).unwrap());

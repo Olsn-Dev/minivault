@@ -103,7 +103,7 @@ export function UpdateProvider({ version, children }: { version: string; childre
       <div className="shell">
         {showBar && (
           <div className="update-bar" role="status">
-            <b>{t('update.bannerText', { version: update.version })}</b>
+            <b>{t(update.back ? 'update.backBanner' : 'update.bannerText', { version: update.version })}</b>
             <span className="spacer" />
             <button className="primary" onClick={() => setOpen(true)}>{t('update.whatsNew')}</button>
             <button onClick={() => setDismissed(update.version)}>{t('update.later')}</button>
@@ -143,21 +143,21 @@ function UpdateDialog({ update, onClose }: { update: UpdateView; onClose(): void
 
   return (
     <Modal
-      title={t('update.title', { version: update.version })}
+      title={t(update.back ? 'update.backTitle' : 'update.title', { version: update.version })}
       wide
       onClose={working ? undefined : onClose}
       footer={
         <>
           <button onClick={onClose} disabled={working}>{t('common.cancel')}</button>
           {update.canInstall ? (
-            <button className="primary" onClick={install} disabled={working}>{t('update.install')}</button>
+            <button className="primary" onClick={install} disabled={working}>{t(update.back ? 'update.backInstall' : 'update.install')}</button>
           ) : (
             <button className="primary" onClick={() => mv.openUpdatePage(update.pageUrl)}>{t('update.openPage')}</button>
           )}
         </>
       }
     >
-      <p className="muted">{t('update.youHave', { current: update.current })}</p>
+      <p className="muted">{t(update.back ? 'update.backYouHave' : 'update.youHave', { current: update.current, version: update.version })}</p>
       <div className="notes">
         {update.releases.map((r) => (
           <section key={r.version}>
