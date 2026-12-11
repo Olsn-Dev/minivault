@@ -39,6 +39,8 @@ pub const PORTED: &[&str] = &[
     "setLanguage",
     "setTheme",
     "setTutorialSeen",
+    "setBetaUpdates",
+    "keepLocalData",
     "setWriteProperties",
     "setSharing",
     "currentUser",
@@ -404,6 +406,19 @@ impl App {
                 }
                 unit
             }
+            "setBetaUpdates" => {
+                let on = arg(0) == Value::Bool(true);
+                self.update_settings(|s| s.beta_updates = on);
+                unit
+            }
+            // 1.2.8 keeps a copy of the window's saved choices for the next major version; v2 does
+            // the same, so going back to 1.x and forward again keeps them.
+            "keepLocalData" => {
+                if let Err(e) = crate::local_data::keep(&self.user_data, &arg(0), &self.version) {
+                    eprintln!("could not keep the local data: {e}");
+                }
+                unit
+            }
             "setTutorialSeen" => {
                 self.update_settings(|s| s.tutorial_seen = true);
                 unit
@@ -657,7 +672,8 @@ impl App {
             // ----- Updates -----
             "checkUpdate" => self.wrap(|| {
                 let token = self.keeper.tokens().map(|t| t.token);
-                self.updater.check(&self.version, token.as_deref())
+                let beta = self.settings.lock().unwrap().beta_updates;
+                self.updater.check(&self.version, token.as_deref(), beta)
             }),
             "installUpdate" => self.wrap(|| {
                 if self.updater.install()? {
@@ -879,6 +895,7 @@ impl App {
             // SolidWorks comes with Fas 4.
             "solidWorks": false,
             "writeProperties": s.write_properties,
+            "betaUpdates": s.beta_updates,
         });
         if let Some(n) = s.notifications {
             v["notifications"] = n.into();

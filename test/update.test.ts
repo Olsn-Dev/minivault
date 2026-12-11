@@ -108,6 +108,44 @@ test('finds newer releases, newest first, ignoring drafts and pre-releases', asy
   assert.equal(await checkForUpdate({ apiBase: `${base}/repo`, current: '0.2.0', platform: 'darwin', arch: 'arm64' }), null);
 });
 
+test('pre-releases sort before their release, and parts compare as numbers', () => {
+  assert.ok(compareVersions('2.0.0-beta.1', '1.2.8') > 0);
+  assert.ok(compareVersions('2.0.0-beta.2', '2.0.0-beta.1') > 0);
+  assert.ok(compareVersions('2.0.0-beta.10', '2.0.0-beta.2') > 0);
+  assert.ok(compareVersions('2.0.0', '2.0.0-beta.2') > 0);
+  assert.ok(compareVersions('2.0.0-beta.1', '2.0.0') < 0);
+  assert.ok(compareVersions('2.0.0-rc.1', '2.0.0-beta.9') > 0);
+  assert.ok(compareVersions('2.0.0-beta', '2.0.0-beta.1') < 0);
+  assert.equal(compareVersions('v2.0.0-beta.1', '2.0.0-beta.1'), 0);
+});
+
+test('beta versions are offered only to those who chose them, and only with a file for this system', async () => {
+  const list = (items: object[]) => (async () => new Response(JSON.stringify(items), { status: 200 })) as unknown as typeof fetch;
+  const macOnly = (v: string) => release(`v${v}`, {
+    prerelease: true,
+    assets: [
+      { name: `MiniVault-${v}-mac-arm64.zip`, browser_download_url: `${base}/dl/${v}/mac-arm64.zip`, size: 1 },
+      { name: 'SHA256SUMS', browser_download_url: `${base}/dl/${v}/SHA256SUMS`, size: 1 },
+    ],
+  });
+  const releases = [release('v1.2.8'), release('v1.2.9'), release('v2.0.0-beta.1', { prerelease: true }), macOnly('2.0.0-beta.2')];
+  const opts = { apiBase: `${base}/repo`, current: '1.2.8', fetchImpl: list(releases) };
+
+  // Without the choice: the newest normal release.
+  assert.equal((await checkForUpdate({ ...opts, platform: 'darwin', arch: 'arm64' }))?.latest.version, '1.2.9');
+  // With it: the newest beta.
+  const mac = await checkForUpdate({ ...opts, platform: 'darwin', arch: 'arm64', beta: true });
+  assert.equal(mac?.latest.version, '2.0.0-beta.2');
+  assert.equal(mac?.asset?.name, 'MiniVault-2.0.0-beta.2-mac-arm64.zip');
+  // beta.2 has no Windows file: Windows gets beta.1, which has one.
+  const win = await checkForUpdate({ ...opts, platform: 'win32', arch: 'arm64', beta: true });
+  assert.equal(win?.latest.version, '2.0.0-beta.1');
+  assert.equal(win?.asset?.name, 'MiniVault-2.0.0-beta.1-win-arm64.zip');
+  // The final release comes after every beta of it.
+  const final = await checkForUpdate({ ...opts, current: '2.0.0-beta.2', platform: 'darwin', arch: 'arm64', beta: true, fetchImpl: list([...releases, release('v2.0.0')]) });
+  assert.equal(final?.latest.version, '2.0.0');
+});
+
 test('a copy installed with the Windows installer is updated with the next installer', async () => {
   const plan = await checkForUpdate({ apiBase: `${base}/repo`, current: '0.1.0', platform: 'win32', arch: 'x64', installer: true });
   assert.equal(plan?.asset?.name, 'MiniVault-0.2.0-win-x64-setup.exe');

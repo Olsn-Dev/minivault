@@ -96,12 +96,38 @@ pub fn parse_version(v: &str) -> Option<[u64; 3]> {
     Some([c[1].parse().ok()?, c[2].parse().ok()?, c[3].parse().ok()?])
 }
 
-/// >0 if a is newer than b, <0 if older, 0 if equal or unparseable.
+/// The pre-release part of a version ("2.0.0-beta.1" gives ["beta", "1"]), empty for a normal release.
+pub fn pre_release(v: &str) -> Vec<String> {
+    static P: OnceLock<Regex> = OnceLock::new();
+    P.get_or_init(|| Regex::new(r"^v?\d+\.\d+\.\d+-([0-9A-Za-z.-]+)").unwrap())
+        .captures(v.trim())
+        .map(|c| c[1].split('.').map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// >0 if a is newer than b, <0 if older, 0 if equal or unparseable. Follows semver like 1.2.8:
+/// 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0, and parts of a pre-release compare as numbers when both are.
 pub fn compare_versions(a: &str, b: &str) -> i64 {
-    match (parse_version(a), parse_version(b)) {
-        (Some(x), Some(y)) => (0..3).find(|&i| x[i] != y[i]).map_or(0, |i| x[i] as i64 - y[i] as i64),
-        _ => 0,
+    let (Some(x), Some(y)) = (parse_version(a), parse_version(b)) else { return 0 };
+    if let Some(i) = (0..3).find(|&i| x[i] != y[i]) {
+        return x[i] as i64 - y[i] as i64;
     }
+    let (pa, pb) = (pre_release(a), pre_release(b));
+    if pa.is_empty() || pb.is_empty() {
+        return pb.len() as i64 - pa.len() as i64;
+    }
+    for (sa, sb) in pa.iter().zip(&pb) {
+        let (na, nb) = (sa.parse::<u64>().ok().filter(|_| sa.chars().all(|c| c.is_ascii_digit())), sb.parse::<u64>().ok().filter(|_| sb.chars().all(|c| c.is_ascii_digit())));
+        match (na, nb) {
+            (Some(p), Some(q)) if p != q => return if p > q { 1 } else { -1 },
+            (Some(_), Some(_)) => {}
+            (Some(_), None) => return -1,
+            (None, Some(_)) => return 1,
+            (None, None) if sa != sb => return if sa < sb { -1 } else { 1 },
+            _ => {}
+        }
+    }
+    pa.len() as i64 - pb.len() as i64
 }
 
 /// This system as Node names it: ("win32" | "darwin" | other, "x64" | "arm64" | other).
@@ -149,6 +175,8 @@ pub struct CheckOptions<'a> {
     pub arch: &'a str,
     /// This copy was installed with the Windows installer, so update it with the next one.
     pub installer: bool,
+    /// Also offer pre-releases (beta versions); off unless the person chose it in Settings.
+    pub beta: bool,
     pub token: Option<&'a str>,
 }
 
@@ -175,7 +203,7 @@ pub fn check_for_update(o: &CheckOptions) -> URes<Option<UpdatePlan>> {
     let list: Vec<Value> = serde_json::from_str(&text).map_err(|e| update_err(UpdateErrorCode::Http, e.to_string()))?;
     let mut releases: Vec<ReleaseInfo> = list
         .iter()
-        .filter(|r| r["draft"] != json!(true) && r["prerelease"] != json!(true) && r["tag_name"].as_str().and_then(parse_version).is_some())
+        .filter(|r| r["draft"] != json!(true) && (r["prerelease"] != json!(true) || o.beta) && r["tag_name"].as_str().and_then(parse_version).is_some())
         .map(|r| {
             let tag = r["tag_name"].as_str().unwrap_or("").to_string();
             ReleaseInfo {
@@ -194,7 +222,16 @@ pub fn check_for_update(o: &CheckOptions) -> URes<Option<UpdatePlan>> {
         })
         .collect();
     releases.sort_by(|a, b| compare_versions(&b.version, &a.version).cmp(&0));
-    let newer: Vec<ReleaseInfo> = releases.into_iter().filter(|r| compare_versions(&r.version, o.current) > 0).collect();
+    let mut newer: Vec<ReleaseInfo> = releases.into_iter().filter(|r| compare_versions(&r.version, o.current) > 0).collect();
+    // A beta may be built for some systems only: then offer the newest release that has a file for
+    // this one, so nobody is stuck on a beta they cannot install while a newer normal release exists.
+    if o.beta {
+        let has = |r: &ReleaseInfo| r.assets.iter().any(|a| Some(&a.name) == asset_name(&r.version, o.platform, o.arch, o.installer).as_ref());
+        newer = match newer.iter().position(has) {
+            Some(first) => newer.split_off(first),
+            None => newer.into_iter().filter(|r| pre_release(&r.version).is_empty()).collect(),
+        };
+    }
     let Some(latest) = newer.first().cloned() else { return Ok(None) };
     let name = asset_name(&latest.version, o.platform, o.arch, o.installer);
     Ok(Some(UpdatePlan {

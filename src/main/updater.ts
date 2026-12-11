@@ -87,7 +87,7 @@ async function toView(p: UpdatePlan): Promise<UpdateView> {
   };
 }
 
-export async function checkUpdate(token: string | null): Promise<UpdateView | null> {
+export async function checkUpdate(token: string | null, beta = false): Promise<UpdateView | null> {
   plan = await checkForUpdate({
     apiBase: UPDATE_API,
     current: app.getVersion(),
@@ -95,6 +95,7 @@ export async function checkUpdate(token: string | null): Promise<UpdateView | nu
     arch: process.arch,
     installer: process.platform === 'win32' && installedWithSetup(path.dirname(process.execPath)),
     token,
+    beta,
   });
   return plan ? toView(plan) : null;
 }

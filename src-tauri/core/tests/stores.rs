@@ -21,7 +21,7 @@ fn js_stringify(v: &Value, indent: u32) -> String {
 #[test]
 fn settings_written_by_1x_are_read_and_written_back_the_same_way() {
     let dir = TempDir::new("mv2-settings");
-    // A file as 1.x writes it, with a key a later 1.x might add.
+    // A file as 1.2.8 writes it, with a key a later 1.x might add.
     let stored = json!({
         "language": "sv",
         "vaults": [{ "dir": "/tmp/a", "owner": "anna", "repo": "cad" }, { "owner": "no-dir" }, { "dir": "/tmp/b", "owner": "team", "repo": "car" }],
@@ -32,6 +32,7 @@ fn settings_written_by_1x_are_read_and_written_back_the_same_way() {
         "notifications": true,
         "presence": "activity",
         "away": false,
+        "betaUpdates": true,
         "futureSetting": { "x": 1 },
     });
     std::fs::write(settings::file(dir.path()), js_stringify(&stored, 2)).unwrap();
@@ -41,6 +42,7 @@ fn settings_written_by_1x_are_read_and_written_back_the_same_way() {
     assert_eq!(s.theme, "dark");
     assert_eq!(s.presence.as_deref(), Some("activity"));
     assert_eq!(s.presence_before, None);
+    assert!(s.beta_updates);
 
     settings::save(dir.path(), &s).unwrap();
     let written = std::fs::read_to_string(settings::file(dir.path())).unwrap();
@@ -49,7 +51,7 @@ fn settings_written_by_1x_are_read_and_written_back_the_same_way() {
     // 1.x puts the keys in this order; the unknown key is kept, at the end.
     let ordered = json!({
         "language": "sv", "vaults": expected["vaults"], "lastVault": "/tmp/a", "theme": "dark", "tutorialSeen": true,
-        "writeProperties": false, "notifications": true, "presence": "activity", "away": false, "futureSetting": { "x": 1 },
+        "writeProperties": false, "notifications": true, "presence": "activity", "away": false, "betaUpdates": true, "futureSetting": { "x": 1 },
     });
     assert_eq!(written, js_stringify(&ordered, 2));
     assert!(!dir.path().join("settings.json.tmp").exists());
@@ -70,10 +72,10 @@ fn settings_defaults_and_bad_values_as_in_1x() {
 
     std::fs::write(settings::file(dir.path()), "not json").unwrap();
     assert_eq!(settings::load(dir.path(), || None).theme, "system");
-    // Unset choices are left out of the file, as `undefined` is in 1.x.
+    // Unset choices are left out of the file, as `undefined` is in 1.x; betaUpdates is always written (1.2.8).
     settings::save(dir.path(), &settings::load(dir.path(), || None)).unwrap();
     let v: Value = serde_json::from_str(&std::fs::read_to_string(settings::file(dir.path())).unwrap()).unwrap();
-    assert_eq!(v, json!({ "language": "en", "vaults": [], "theme": "system", "tutorialSeen": false, "writeProperties": false, "away": false }));
+    assert_eq!(v, json!({ "language": "en", "vaults": [], "theme": "system", "tutorialSeen": false, "writeProperties": false, "away": false, "betaUpdates": false }));
 }
 
 fn tokens() -> TokenSet {

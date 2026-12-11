@@ -1,8 +1,8 @@
 //! Installing an update: where the app is, whether it can be replaced, and the download, unpack
 //! and hand-over to the install script. Ported from src/main/updater.ts.
 //!
-//! Until v2 is released (phase 7) it never installs: every build counts as a development build
-//! (`update.blockedDev`) unless MINIVAULT_UPDATE_ALLOW_DEV=1 is set for a test.
+//! Only the real MiniVault (feature real-id) installs updates: development builds count as
+//! development builds (`update.blockedDev`) unless MINIVAULT_UPDATE_ALLOW_DEV=1 is set for a test.
 
 use crate::update::{self, update_err, UpdateErrorCode, UpdatePlan};
 use crate::error::Error;
@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// False until v2 ships as MiniVault (phase 7): no install over anything.
-pub const RELEASED: bool = false;
+/// The real MiniVault (feature real-id): it may replace itself. Development builds never do.
+pub const RELEASED: bool = crate::REAL_ID;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -104,10 +104,10 @@ impl Updater {
         v
     }
 
-    pub fn check(&self, current: &str, token: Option<&str>) -> Result<Value, Error> {
+    pub fn check(&self, current: &str, token: Option<&str>, beta: bool) -> Result<Value, Error> {
         let (platform, arch) = update::this_system();
         let installer = platform == "win32" && installed_with_setup(exe().parent().unwrap_or(Path::new(".")));
-        let plan = update::check_for_update(&update::CheckOptions { api_base: &self.api, current, platform, arch, installer, token })?;
+        let plan = update::check_for_update(&update::CheckOptions { api_base: &self.api, current, platform, arch, installer, beta, token })?;
         let v = plan.as_ref().map_or(Value::Null, |p| self.view(p));
         *self.plan.lock().unwrap() = plan;
         Ok(v)

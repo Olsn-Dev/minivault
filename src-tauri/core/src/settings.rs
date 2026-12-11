@@ -30,12 +30,15 @@ pub struct Settings {
     pub away: bool,
     /// What was shared before the person hid themself, given back when they show themself again.
     pub presence_before: Option<String>,
+    /// Also offer beta versions (GitHub pre-releases) when looking for updates (1.2.8).
+    pub beta_updates: bool,
     /// Keys of a later 1.x, written back unchanged.
     pub extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 10] = [
+const KNOWN: [&str; 11] = [
     "language", "vaults", "lastVault", "theme", "tutorialSeen", "writeProperties", "notifications", "presence", "away", "presenceBefore",
+    "betaUpdates",
 ];
 
 pub fn file(user_data: &Path) -> PathBuf {
@@ -77,6 +80,7 @@ pub fn load(user_data: &Path, system_locale: impl FnOnce() -> Option<String>) ->
         presence: s("presence").filter(|p| is_presence_mode(p)).map(str::to_string),
         away: stored.get("away") == Some(&Value::Bool(true)),
         presence_before: s("presenceBefore").filter(|p| is_presence_mode(p)).map(str::to_string),
+        beta_updates: stored.get("betaUpdates") == Some(&Value::Bool(true)),
         extra: stored.into_iter().filter(|(k, _)| !KNOWN.contains(&k.as_str())).collect(),
     }
 }
@@ -103,6 +107,7 @@ impl Settings {
         if let Some(v) = &self.presence_before {
             m.insert("presenceBefore".into(), v.clone().into());
         }
+        m.insert("betaUpdates".into(), self.beta_updates.into());
         for (k, v) in &self.extra {
             m.insert(k.clone(), v.clone());
         }

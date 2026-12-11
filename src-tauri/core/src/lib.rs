@@ -26,6 +26,7 @@ pub mod updater;
 pub mod vault;
 mod files;
 pub mod paths;
+pub mod local_data;
 pub mod picture;
 
 /// The MiniVault Beta build (cargo feature `beta`): it only views vaults. Every way of writing to

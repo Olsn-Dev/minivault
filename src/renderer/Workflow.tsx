@@ -15,6 +15,7 @@ import { Icon } from './icons.tsx';
 import { DensityPicker, GlassPicker } from './Prefs.tsx';
 import { isBeta } from './beta.ts';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
+import { BetaChoice } from './Update.tsx';
 
 // ----- Review -----
 
@@ -585,6 +586,8 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
         <b>{t('density.title')}</b>
         <DensityPicker />
         <p className="muted small">{t('density.hint')}</p>
+        <hr />
+        <BetaChoice />
       </div>
       )}
       {tab === 'solidworks' && (

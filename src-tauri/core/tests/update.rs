@@ -107,16 +107,25 @@ fn a_newer_release_is_found_downloaded_and_verified() {
                 { "name": "SHA256SUMS", "browser_download_url": format!("{url}/dl/sums"), "size": 90 },
             ] })
     };
-    let list = json!([release("v1.2.0", false, false), release("v1.3.0", false, false), release("v1.4.0", true, false), release("v1.5.0", false, true), release("v1.2.9", false, false), { "tag_name": "nightly", "draft": false, "prerelease": false, "assets": [] }]);
+    let list = json!([release("v1.2.0", false, false), release("v1.3.0", false, false), release("v1.4.0", true, false), release("v1.5.0-beta.1", false, true), release("v1.2.9", false, false), { "tag_name": "nightly", "draft": false, "prerelease": false, "assets": [] }]);
     routes.push(("/releases?per_page=30".into(), 200, list.to_string().into_bytes()));
     let url2 = serve(routes);
-    let o = |current, token| CheckOptions { api_base: &url2, current, platform: "darwin", arch: "arm64", installer: false, token };
+    let o = |current, token| CheckOptions { api_base: &url2, current, platform: "darwin", arch: "arm64", installer: false, beta: false, token };
     let plan = update::check_for_update(&o("1.2.5", Some("dead-token"))).unwrap().expect("1.3.0 is newer (a dead token is dropped)");
     assert_eq!(plan.latest.version, "1.3.0");
     assert_eq!(plan.newer.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["1.3.0", "1.2.9"], "no drafts or pre-releases, newest first");
     assert_eq!(plan.asset.as_ref().unwrap().name, "MiniVault-1.3.0-mac-arm64.zip");
     assert!(update::check_for_update(&o("1.3.0", None)).unwrap().is_none());
     assert!(update::check_for_update(&o("2.0.0-dev.1", None)).unwrap().is_none(), "v2 sees no 1.x release as newer");
+    // With beta versions chosen (1.2.8's setting): the pre-release too, newest first.
+    let b = |current| CheckOptions { api_base: &url2, current, platform: "darwin", arch: "arm64", installer: false, beta: true, token: None };
+    let plan_b = update::check_for_update(&b("1.2.5")).unwrap().unwrap();
+    assert_eq!(plan_b.latest.version, "1.5.0-beta.1");
+    assert_eq!(plan_b.asset.as_ref().unwrap().name, "MiniVault-1.5.0-beta.1-mac-arm64.zip");
+    // A beta without a file for this system is passed over for the newest release that has one.
+    let w = CheckOptions { api_base: &url2, current: "1.2.5", platform: "win32", arch: "x64", installer: false, beta: true, token: None };
+    let plan_w = update::check_for_update(&w).unwrap().unwrap();
+    assert_eq!(plan_w.latest.version, "1.3.0", "no beta or release has a Windows file: only normal releases are offered");
 
     let dir = TempDir::new("mv2-update");
     let sums = update::parse_checksums(&update::fetch_text(&plan.checksums.unwrap().url).unwrap());
@@ -146,4 +155,18 @@ fn nothing_is_installed_before_v2_ships() {
     std::fs::write(d.path().join("unins000.exe"), b"").unwrap();
     assert_eq!(install_target(&d.path().join("MiniVault.exe"), "win32", true), Target::Install(d.path().to_path_buf(), "winSetup"));
     assert_eq!(install_target(&d.path().join("MiniVault.exe"), "freebsd", true), Target::Blocked("update.blockedPlatform"));
+}
+
+#[test]
+fn versions_follow_semver_like_1_2_8() {
+    use minivault_core::update::{compare_versions as c, pre_release};
+    assert_eq!(pre_release("2.0.0-beta.1"), vec!["beta", "1"]);
+    assert!(pre_release("v1.2.8").is_empty());
+    assert!(c("2.0.0-beta.1", "1.2.8") > 0);
+    assert!(c("2.0.0-beta.2", "2.0.0-beta.1") > 0);
+    assert!(c("2.0.0-beta.10", "2.0.0-beta.9") > 0, "numbers compare as numbers");
+    assert!(c("2.0.0", "2.0.0-beta.3") > 0, "the release is newer than its betas");
+    assert!(c("2.0.0-beta.1", "2.0.0-alpha.5") > 0);
+    assert!(c("2.0.0-beta", "2.0.0-beta.1") < 0);
+    assert_eq!(c("v1.2.8", "1.2.8"), 0);
 }

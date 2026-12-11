@@ -284,6 +284,8 @@ fn main() {
         register_link_scheme();
     }
     let instance_dir = user_data.clone();
+    // The window's saved choices from 1.x (local-data.json), put in before the window's own code.
+    let local_data = minivault_core::local_data::import_script(&user_data);
     let host = Arc::new(TauriHost { handle: Mutex::new(None) });
     struct Shared(Arc<TauriHost>);
     impl Host for Shared {
@@ -387,7 +389,7 @@ fn main() {
                 .title("MiniVault")
                 .inner_size(1180.0, 760.0)
                 .min_inner_size(820.0, 520.0)
-                .initialization_script(&format!("const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"))
+                .initialization_script(&format!("{local_data}const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"))
                 .build()?;
             *host.handle.lock().unwrap() = Some(app.handle().clone());
             if let Some(listener) = listener.take() {

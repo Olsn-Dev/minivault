@@ -12,10 +12,50 @@ interface UpdateCtx {
   version: string;
   /** Manual check from the status bar: also reports "up to date". */
   checkNow(): void;
+  /** Quiet check, e.g. after beta versions were turned on. */
+  recheck(): void;
 }
 
-const Ctx = createContext<UpdateCtx>({ version: '', checkNow: () => {} });
+const Ctx = createContext<UpdateCtx>({ version: '', checkNow: () => {}, recheck: () => {} });
 export const useUpdate = () => useContext(Ctx);
+
+/**
+ * Copies everything this window keeps in localStorage to a file in the app's data folder
+ * (see keepLocalData), so a later major version that cannot read this storage can take it over.
+ */
+export async function keepLocalData(): Promise<void> {
+  const data: Record<string, string> = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    const v = k === null ? null : localStorage.getItem(k);
+    if (k !== null && v !== null) data[k] = v;
+  }
+  await mv.keepLocalData(data).catch(() => {});
+}
+
+/** The choice in Settings to also get beta versions. */
+export function BetaChoice() {
+  const { t } = useI18n();
+  const { recheck } = useUpdate();
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void mv.appInfo().then((i) => setOn(i.betaUpdates));
+  }, []);
+  return (
+    <>
+      <label className="row">
+        <input type="checkbox" disabled={on === null} checked={Boolean(on)} onChange={async (e) => {
+          const next = e.target.checked;
+          setOn(next);
+          await mv.setBetaUpdates(next);
+          recheck();
+        }} />
+        {t('settings.beta')}
+      </label>
+      <p className="muted small">{t('settings.betaHint')}</p>
+    </>
+  );
+}
 
 export function UpdateProvider({ version, children }: { version: string; children: ReactNode }) {
   const { t } = useI18n();
@@ -46,7 +86,10 @@ export function UpdateProvider({ version, children }: { version: string; childre
   }
 
   useEffect(() => {
-    const first = setTimeout(() => check(false), 3000);
+    const first = setTimeout(() => {
+      void keepLocalData();
+      void check(false);
+    }, 3000);
     const every = setInterval(() => check(false), CHECK_EVERY_MS);
     return () => {
       clearTimeout(first);
@@ -56,7 +99,7 @@ export function UpdateProvider({ version, children }: { version: string; childre
 
   const showBar = update && dismissed !== update.version;
   return (
-    <Ctx.Provider value={{ version, checkNow: () => check(true) }}>
+    <Ctx.Provider value={{ version, checkNow: () => check(true), recheck: () => check(false) }}>
       <div className="shell">
         {showBar && (
           <div className="update-bar" role="status">
@@ -83,6 +126,7 @@ function UpdateDialog({ update, onClose }: { update: UpdateView; onClose(): void
   async function install() {
     setError(null);
     setProgress({ phase: 'downloading', received: 0, total: update.size });
+    await keepLocalData();
     const poll = setInterval(async () => setProgress(await mv.updateProgress()), 250);
     const r = await mv.installUpdate();
     clearInterval(poll);

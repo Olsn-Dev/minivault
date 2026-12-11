@@ -23,6 +23,8 @@ export interface Settings {
   away?: boolean;
   /** What was shared before the person hid themself, given back when they show themself again. */
   presenceBefore?: PresenceMode;
+  /** Also offer beta versions (GitHub pre-releases) when looking for updates. */
+  betaUpdates?: boolean;
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
@@ -45,6 +47,7 @@ export function loadSettings(): Settings {
     presence: isPresenceMode(stored.presence) ? stored.presence : undefined,
     away: stored.away === true,
     presenceBefore: isPresenceMode(stored.presenceBefore) ? stored.presenceBefore : undefined,
+    betaUpdates: stored.betaUpdates === true,
   };
 }
 
