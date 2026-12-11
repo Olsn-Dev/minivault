@@ -327,6 +327,7 @@ fn main() {
     // which is what the updater compares and what the release files are named after.
     let context = tauri::generate_context!();
     let version = context.package_info().version.to_string();
+    println!("[v2] version: {version}");
     let core = Arc::new(App::new(
         minivault_core::api::endpoints_from_env(),
         user_data,

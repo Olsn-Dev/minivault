@@ -14,6 +14,10 @@
 #ifndef Arch
   #define Arch "x64"
 #endif
+; The file version Windows shows must be numbers only (2.0.0, not 2.0.0-beta.1).
+#ifndef FileVersion
+  #define FileVersion AppVersion
+#endif
 #ifndef AppFiles
   #error Pass the unpacked app folder: /DAppFiles=...
 #endif
@@ -32,7 +36,7 @@ AppPublisherURL=https://github.com/Olsn-Dev/minivault
 AppSupportURL=https://github.com/Olsn-Dev/minivault/issues
 AppUpdatesURL=https://github.com/Olsn-Dev/minivault/releases
 AppCopyright=MIT License
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#FileVersion}
 VersionInfoProductName=MiniVault
 VersionInfoDescription=MiniVault installer
 DefaultDirName={autopf}\MiniVault

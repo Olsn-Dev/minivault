@@ -56,7 +56,7 @@ if (process.platform === 'darwin') {
   execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zip, '-C', folder, '.']);
   made.push(zip);
   const iscc = process.env.ISCC ?? path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Inno Setup 6', 'ISCC.exe');
-  execFileSync(iscc, ['/Q', `/DAppVersion=${version}`, `/DArch=${arch}`, `/DAppFiles=${folder}`, `/DOutputDir=${out}`, path.join(root, 'build/installer/minivault.iss')], { stdio: 'inherit' });
+  execFileSync(iscc, ['/Q', `/DAppVersion=${version}`, `/DFileVersion=${version.split('-')[0]}`, `/DArch=${arch}`, `/DAppFiles=${folder}`, `/DOutputDir=${out}`, path.join(root, 'build/installer/minivault.iss')], { stdio: 'inherit' });
   made.push(path.join(out, `MiniVault-${version}-win-${arch}-setup.exe`));
 } else {
   throw new Error('MiniVault is built for macOS and Windows only');

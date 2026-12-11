@@ -152,7 +152,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 
 ### Phase 7 status (2026-12-11): ready, nothing released
 
-Done on the `v2` branch, with nothing downloadable:
+Done locally on the `v2` branch, with nothing downloadable. Tested on this Mac: everything except the real-id build itself, which is only built and run on GitHub's runners (CI below), never on a computer with MiniVault installed. Until the branch is pushed and CI has run, the real build, the Windows installer over 1.2.8 and the link hand-over are prepared but not yet proven:
 
 - **The real identity** (cargo feature `real-id`, `src-tauri/tauri.release.conf.json`): MiniVault, `se.minivault.app`, binary `MiniVault`, version 2.0.0-beta.1, 1.x's settings folder (`<appData>/MiniVault`). Development and Beta builds keep their own folders and refuse 1.x's. One copy at a time (`src-tauri/src/instance.rs`), `minivault://` through the macOS `Opened` event (scheme in `identity/Info.plist`) and on Windows registered in HKCU at start. Only the real build installs updates.
 - **1.2.8 merged in:** semver, Get beta versions, `setBetaUpdates`, `keepLocalData`. When the window opens, v2 takes a `local-data.json` that 1.x wrote (once per copy), never its own.

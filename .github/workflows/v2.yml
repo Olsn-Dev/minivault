@@ -146,6 +146,8 @@ jobs:
           for i in $(seq 60); do [ -f "$MINIVAULT_USER_DATA/instance.json" ] && break; sleep 1; done
           cat "$RUNNER_TEMP/first.log"
           test -f "$MINIVAULT_USER_DATA/instance.json" || { echo "::error::MiniVault did not start"; exit 1; }
+          # The version the running app compares updates with must be the release's, not the dev one.
+          grep -qF "[v2] version: $(node -p "require('./src-tauri/tauri.release.conf.json').version")" "$RUNNER_TEMP/first.log" || { echo "::error::the app reports another version"; exit 1; }
           "$app" "minivault://open?owner=x&repo=y&path=a.sldprt" & second=$!
           for i in $(seq 20); do kill -0 $second 2>/dev/null || break; sleep 1; done
           if kill -0 $second 2>/dev/null; then kill $second; echo "::error::the second start kept running"; exit 1; fi
