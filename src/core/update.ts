@@ -43,19 +43,42 @@ export class UpdateError extends Error {
 
 // ---------- Versions ----------
 
-/** Parses "v1.2.3" or "1.2.3" (pre-release suffixes are ignored). */
+/** Parses "v1.2.3" or "1.2.3" (a pre-release suffix such as "-beta.1" is left out here). */
 export function parseVersion(v: string): [number, number, number] | null {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim());
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }
 
-/** >0 if a is newer than b, <0 if older, 0 if equal or unparseable. */
+/** The pre-release part of a version ("2.0.0-beta.1" gives ["beta", "1"]), empty for a normal release. */
+export function preRelease(v: string): string[] {
+  const m = /^v?\d+\.\d+\.\d+-([0-9A-Za-z.-]+)/.exec(v.trim());
+  return m ? m[1].split('.') : [];
+}
+
+/**
+ * >0 if a is newer than b, <0 if older, 0 if equal or unparseable. Follows semver:
+ * 2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0, and parts of a pre-release compare as numbers when both are numbers.
+ */
 export function compareVersions(a: string, b: string): number {
   const x = parseVersion(a);
   const y = parseVersion(b);
   if (!x || !y) return 0;
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
-  return 0;
+  const pa = preRelease(a);
+  const pb = preRelease(b);
+  if (!pa.length || !pb.length) return pb.length - pa.length;
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const na = /^\d+$/.test(pa[i]);
+    const nb = /^\d+$/.test(pb[i]);
+    if (na && nb) {
+      if (Number(pa[i]) !== Number(pb[i])) return Number(pa[i]) - Number(pb[i]);
+    } else if (na !== nb) {
+      return na ? -1 : 1;
+    } else if (pa[i] !== pb[i]) {
+      return pa[i] < pb[i] ? -1 : 1;
+    }
+  }
+  return pa.length - pb.length;
 }
 
 /**
@@ -94,6 +117,8 @@ export async function checkForUpdate(opts: {
   arch: string;
   /** This copy was installed with the Windows installer, so update it with the next one. */
   installer?: boolean;
+  /** Also offer pre-releases (beta versions); off unless the person chose it in Settings. */
+  beta?: boolean;
   token?: string | null;
   fetchImpl?: typeof fetch;
 }): Promise<UpdatePlan | null> {
@@ -117,7 +142,7 @@ export async function checkForUpdate(opts: {
   const list = (await res.json()) as GhRelease[];
 
   const releases: ReleaseInfo[] = list
-    .filter((r) => !r.draft && !r.prerelease && parseVersion(r.tag_name))
+    .filter((r) => !r.draft && (!r.prerelease || opts.beta) && parseVersion(r.tag_name))
     .map((r) => ({
       version: r.tag_name.replace(/^v/, ''),
       tag: r.tag_name,
@@ -128,7 +153,14 @@ export async function checkForUpdate(opts: {
     }))
     .sort((a, b) => compareVersions(b.version, a.version));
 
-  const newer = releases.filter((r) => compareVersions(r.version, opts.current) > 0);
+  let newer = releases.filter((r) => compareVersions(r.version, opts.current) > 0);
+  // A beta may be built for some systems only: then offer the newest release that has a file for
+  // this one, so nobody is stuck on a beta they cannot install while a newer normal release exists.
+  if (opts.beta) {
+    const has = (r: ReleaseInfo) => r.assets.some((a) => a.name === assetName(r.version, opts.platform, opts.arch, opts.installer));
+    const first = newer.findIndex(has);
+    newer = first < 0 ? newer.filter((r) => !preRelease(r.version).length) : newer.slice(first);
+  }
   if (newer.length === 0) return null;
   const latest = newer[0];
   const name = assetName(latest.version, opts.platform, opts.arch, opts.installer);

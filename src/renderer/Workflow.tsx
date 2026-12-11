@@ -13,6 +13,7 @@ import { useI18n } from './i18n.tsx';
 import { Modal, basename, dirname, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
+import { BetaChoice } from './Update.tsx';
 
 // ----- Review -----
 
@@ -575,6 +576,8 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           </select>
         </label>
         <p className="muted small">{t('settings.presenceHint')}</p>
+        <hr />
+        <BetaChoice />
       </div>
       )}
       {tab === 'solidworks' && (

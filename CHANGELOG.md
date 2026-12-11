@@ -4,6 +4,19 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.8] - 2026-12-11
+
+### Added
+- **Check in all.** A button in the toolbar checks in everything you have checked out and every new file at once, with one comment. It opens the normal check-in dialog, so you see the whole list before anything is sent.
+- **Get beta versions.** In Settings, This computer, you can choose to also be offered beta versions when MiniVault looks for updates. It is off unless you turn it on, and only the newest beta that has a file for your computer is offered.
+
+### Changed
+- **Version order follows the usual rules for beta versions**, so 2.0.0-beta.1 comes before 2.0.0-beta.2, which comes before 2.0.0. Before, MiniVault treated them as the same version.
+- **MiniVault keeps a copy of your choices in this window** (favourites, columns, what you have seen) in a file in its data folder, so a later major version can take them over.
+
+### Fixed
+- The automatic tests of the Windows installer stop what they started, so a failing step can no longer make a release build hang.
+
 ## [1.2.7] - 2026-12-10
 
 ### Fixed
