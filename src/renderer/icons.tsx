@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 
 const PATHS: Record<string, ReactNode> = {
+  overview: <><rect x="4" y="4" width="7" height="8" rx="1.5" /><rect x="13" y="4" width="7" height="5" rx="1.5" /><rect x="4" y="14" width="7" height="6" rx="1.5" /><rect x="13" y="11" width="7" height="9" rx="1.5" /></>,
   files: <><path d="M4 6.5A1.5 1.5 0 0 1 5.5 5h4l2 2h7A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z" /></>,
   structure: <><rect x="9" y="3.5" width="6" height="4.5" rx="1" /><rect x="3.5" y="16" width="6" height="4.5" rx="1" /><rect x="14.5" y="16" width="6" height="4.5" rx="1" /><path d="M12 8v4M6.5 16v-2a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v2" /></>,
   todo: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8.5 12 2.5 2.5 4.5-5" /></>,

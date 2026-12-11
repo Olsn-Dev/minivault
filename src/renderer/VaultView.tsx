@@ -14,6 +14,7 @@ import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname, useHe
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
+import { Overview } from './Overview.tsx';
 import { CheckTab, MyStatusButton, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDialog, daysSince, duplicateNames, isOnline, useIssues } from './Team.tsx';
 import { partNumber } from '../core/labels.ts';
 import type { BoardSettings, Change, DismissedIssue, FileRequest, Note, Presence } from '../core/notes.ts';
@@ -165,7 +166,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   };
   const [oldHidden, setOldHidden] = useState(false);
   const [newHidden, setNewHidden] = useState(false);
-  const [tab, setTab] = useState<'files' | 'structure' | 'todo' | 'comments' | 'changes' | 'activity' | 'check'>('files');
+  const [tab, setTab] = useState<'overview' | 'files' | 'structure' | 'todo' | 'comments' | 'changes' | 'activity' | 'check'>('files');
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [changes, setChanges] = useState<Change[] | null>(null);
@@ -367,7 +368,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     });
   }, []);
   useEffect(() => {
-    if (status && (tab === 'activity' || fetched.current)) loadActivity();
+    if (status && (tab === 'activity' || tab === 'overview' || fetched.current)) loadActivity();
   }, [status?.checkedAt, tab]);
   useEffect(() => {
     if (tab !== 'activity' || !activity) return;
@@ -402,7 +403,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     }
   }, []);
   useEffect(() => {
-    if (status && (notes === null || tab === 'todo' || tab === 'comments' || tab === 'changes' || tab === 'check' || fetched.current)) void loadNotes();
+    if (status && (notes === null || tab === 'overview' || tab === 'todo' || tab === 'comments' || tab === 'changes' || tab === 'check' || fetched.current)) void loadNotes();
   }, [status?.checkedAt, tab]);
 
   /**
@@ -1351,7 +1352,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           </button>
         </div>
         <nav className="vault-tabs" role="tablist" aria-orientation="vertical">
-          {(['files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
+          {(['overview', 'files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={narrowSide ? t(`tab.${k}`) : undefined}>
               <Icon name={k} />
               <span className="tab-label">{t(`tab.${k}`)}</span>
@@ -1382,14 +1383,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         </div>
       </aside>
 
-      <div className="main">
+      <div className={tab === 'overview' ? 'main on-overview' : 'main'}>
       <header className="page-head">
         <div className="page-title">
           <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
           <h2>{t(`tab.${tab}`)}</h2>
           <span className="muted small page-path" title={vault.dir}>{vault.owner}/{vault.repo}</span>
         </div>
-        <div className="figures">
+        {tab !== 'overview' && <div className="figures">
           <div className="figure">
             <span className="fig-icon tone-blue" aria-hidden="true"><Icon name="files" size={18} /></span>
             <div className="fig-text"><b>{fileCount}</b><span>{t('figure.files')}</span></div>
@@ -1413,7 +1414,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
               </div>
             </button>
           )}
-        </div>
+        </div>}
       </header>
 
       <div className="toolbar">
@@ -1558,6 +1559,18 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                   setSelected(new Set([p]));
                   setTab('structure');
                 } else showFile(p);
+              }} />
+          </div>
+        )}
+        {tab === 'overview' && (
+          <div className="ov-scroll">
+            <Overview me={user.login} files={files} notes={notes} reviews={reviews} changes={changes} requests={requests} presence={presence}
+              people={everyone} activity={activity} issues={issues.length} checkedAt={status?.checkedAt} label={(x) => targets.label(x)} name={personName}
+              onGo={(g) => {
+                if (g.kind === 'mine') { setStatusFilter('all'); setMyOnly(true); setTab('files'); }
+                else if (g.kind === 'newer') { setMyOnly(false); setStatusFilter('newer'); setTab('files'); }
+                else if (g.kind === 'tab') setTab(g.tab);
+                else openTarget(g.target);
               }} />
           </div>
         )}

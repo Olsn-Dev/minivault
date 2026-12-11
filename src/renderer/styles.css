@@ -943,3 +943,58 @@ button.link-figure:hover:not(:disabled) { background: var(--glass); }
 .glass-level output.super {
   background: linear-gradient(90deg, #f5c400, #f472b6, #a855f7, #3b82f6); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
+
+/* ----- v2: Overview tab ----- */
+.main.on-overview > .toolbar, .main.on-overview > .actionbar { display: none; }
+.ov-scroll { flex: 1; overflow: auto; min-width: 0; padding-bottom: 18px; }
+.overview { display: flex; flex-direction: column; gap: 14px; max-width: 1280px; }
+.ov-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+button.figure.ov-tile {
+  height: auto; justify-content: flex-start; text-align: left; padding: 12px 14px; gap: 12px; cursor: pointer;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+button.figure.ov-tile:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shadow); background: var(--glass); }
+.ov-tile .fig-text b { font-size: 22px; }
+.ov-hint { font-size: 11px; color: var(--faint); }
+.ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.ov-grid.two { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+.ov-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 14px 16px; min-width: 0; display: flex; flex-direction: column; gap: 10px;
+}
+.ov-card > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ov-card h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.ov-card button.link { height: auto; font-size: 12px; }
+.ov-card p { margin: 0; }
+.ov-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--surface-3); }
+.ov-bar span { min-width: 6px; }
+.ov-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.ov-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.ov-legend b { color: var(--text); margin-left: 2px; }
+.ov-bar .tone-yellow, .ov-legend .tone-yellow { background: #eab308; }
+.ov-bar .tone-green, .ov-legend .tone-green { background: #22c55e; }
+.ov-bar .tone-red, .ov-legend .tone-red { background: #ef4444; }
+.ov-bar .tone-blue, .ov-legend .tone-blue { background: var(--brand); }
+.ov-bar .tone-grey, .ov-legend .tone-grey { background: var(--faint); }
+.ov-list, .ov-people { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ov-row {
+  width: 100%; height: auto; display: flex; align-items: center; gap: 10px; padding: 7px 8px; margin: 0 -8px; width: calc(100% + 16px);
+  background: none; border: 0; border-radius: var(--radius-sm); text-align: left; font-weight: 400; box-shadow: none;
+}
+.ov-row:hover:not(:disabled) { background: var(--surface-2); }
+.ov-row .grow { flex: 1; min-width: 0; }
+.ov-row .muted.small { white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-people li { display: flex; align-items: center; gap: 10px; padding: 4px 0; min-width: 0; }
+.ov-people .grow { flex: 1; min-width: 0; }
+.ov-holders { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ov-chip {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 7px; flex-shrink: 0;
+  border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--surface-3); color: var(--muted); white-space: nowrap;
+}
+.ov-chip.ok { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
+.ov-chip.todo { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--yellow); }
+.ov-chip.review { background: color-mix(in srgb, var(--brand) 16%, transparent); color: var(--brand); }
+.ov-chip.request { background: color-mix(in srgb, var(--orange) 16%, transparent); color: var(--orange); }
+.ov-chip.mention { background: color-mix(in srgb, #a855f7 16%, transparent); color: #a855f7; }
+.ov-updated { margin: 0; text-align: right; }
