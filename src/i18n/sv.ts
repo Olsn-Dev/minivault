@@ -356,6 +356,8 @@ export const sv: Record<MessageKey, string> = {
   'close.detail': 'Ingen annan kan ändra dem förrän du checkar in eller ångrar utcheckningen. De förblir utcheckade om du avslutar.',
   'close.releaseAndQuit': 'Släpp {count} oförändrade och avsluta',
   'close.detailUnchanged': '{count} av dem har du inte ändrat, och de kan släppas direkt utan att något går förlorat. Ingen annan kan ändra de andra förrän du checkar in eller ångrar utcheckningen.',
+  'action.checkinAll': 'Checka in allt ({count})',
+  'action.checkinAllHint': 'Checkar in allt du har utcheckat och alla nya filer, med en kommentar. Du ser listan innan något skickas.',
   'action.releaseUnchanged': 'Släpp oförändrade ({count})',
   'action.releaseUnchangedHint': 'Ångra utcheckningen av filerna du har utcheckade men inte har ändrat, så att teamet kan använda dem. Inget går förlorat.',
   'toast.releasedUnchanged': 'Släppta: {count}.',

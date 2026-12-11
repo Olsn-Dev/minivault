@@ -786,6 +786,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const name = (login: string) => status?.names[login] ?? login;
 
   const canCheckout = online && sel.length > 0 && sel.every((f) => f.lockable && f.tracked && f.inWorkspace && f.lockState === 'available');
+  /** Everything I can check in: my check-outs, files never checked in, and changed files that cannot be locked. */
+  const allToCheckin = files
+    .filter((f) => !isKeep(f.path) && (f.lockState === 'locked-by-me' || (!f.tracked && f.inWorkspace) || (f.tracked && !f.lockable && f.modified)))
+    .sort((a, b) => kindRank(a.path) - kindRank(b.path) || a.path.localeCompare(b.path))
+    .map((f) => f.path);
   const canCheckin = online && sel.length > 0 && sel.every((f) => f.lockState === 'locked-by-me' || (!f.tracked && f.inWorkspace) || (!f.lockable && f.modified));
   const canUndo = online && sel.length > 0 && sel.every((f) => f.lockState === 'locked-by-me' && !f.pendingUpload);
   const canSnapshot = sel.length > 0 && sel.every((f) => f.inWorkspace && (f.lockState === 'locked-by-me' || !f.tracked));
@@ -1435,6 +1440,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         {(mine > 0 || myOnly) && (
           <button className={myOnly ? 'toggle on' : 'toggle'} aria-pressed={myOnly} onClick={() => { setMyOnly(!myOnly); setTab('files'); }}>
             {t('filter.mine', { count: mine })}
+          </button>
+        )}
+        {allToCheckin.length > 0 && !viewOnly && (
+          <button onClick={() => setDialog({ kind: 'checkin', paths: allToCheckin, extra: [] })} disabled={!online} title={t('action.checkinAllHint')}>
+            {t('action.checkinAll', { count: allToCheckin.length })}
           </button>
         )}
         {unchangedMine > 0 && !viewOnly && (
