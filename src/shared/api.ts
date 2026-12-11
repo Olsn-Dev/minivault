@@ -111,7 +111,9 @@ export type CheckoutView = Omit<CheckoutResult, 'failed'> & {
   solidWorksTried?: boolean;
   failed: { path: string; owner?: string; error: ErrorInfo }[];
 };
-export type CheckinView = { status: 'done'; propertyProblems?: PropertyProblem[] } | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
+export type CheckinView =
+  | { status: 'done'; propertyProblems?: PropertyProblem[]; changedAgain?: string[] }
+  | { status: 'pending'; uploaded: boolean; error: ErrorInfo };
 
 /** One version of a SolidWorks file, for comparing versions. */
 export interface VersionView {

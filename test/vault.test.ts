@@ -1128,3 +1128,49 @@ test('a rebase stopped half-way on a detached HEAD is undone, also automatically
   assert.equal(await raw(c, ['rev-parse', 'HEAD']), mine);
   assert.equal(await raw(c, ['symbolic-ref', 'HEAD']), 'refs/heads/main');
 });
+
+test('a file changed again after its check-in was uploaded stays checked out instead of blocking the upload (#11)', async () => {
+  const c = await Vault.clone(bare, path.join(root, 'cecilia-11'), opts('cecilia'));
+  const p = await addAndCheckIn(c, 'Issue11', 'drawing.slddrw', randomBytes(20_000));
+  assert.deepEqual((await c.checkout([p])).locked, [p]);
+  const checkedIn = randomBytes(20_100);
+  await fsp.writeFile(file(c, p), checkedIn);
+  server.failUploads = true;
+  const r = await c.checkin([p], 'Drawing');
+  server.failUploads = false;
+  assert.ok(r.status === 'pending' && !r.uploaded);
+  // SolidWorks saves the drawing once more when it is closed.
+  const newer = randomBytes(20_200);
+  await fsp.writeFile(file(c, p), newer);
+
+  const done = await c.resumePending();
+  assert.equal(done.status, 'done');
+  assert.deepEqual(done.status === 'done' && done.changedAgain, [p]);
+  assert.equal(await c.readJournal(), null, 'nothing is left waiting');
+  assert.equal(server.locks.get(p)?.owner.name, 'cecilia', 'still checked out');
+  assert.deepEqual(await read(c, p), newer, 'the newer changes are kept');
+  const f = await stateOf(c, p);
+  assert.equal(f.modified, true);
+  assert.equal(f.pendingUpload, false);
+  // The uploaded version is on the server, and the newer one can be checked in as usual.
+  const other = await Vault.clone(bare, path.join(root, 'anna-11'), opts('anna'));
+  assert.deepEqual(await read(other, p), checkedIn);
+  assert.equal((await c.checkin([p], 'Saved again')).status, 'done');
+  assert.equal(server.locks.has(p), false);
+  assert.equal((await other.getLatest()).ok, true);
+  assert.deepEqual(await read(other, p), newer);
+});
+
+test('new files put straight into a folder that is not downloaded here can be checked in (#10)', async () => {
+  const c = await Vault.clone(bare, path.join(root, 'cecilia-10'), opts('cecilia'), ['Drawings']);
+  const p = 'Imported 10/trelleborg/trelleborg.SLDASM';
+  await fsp.mkdir(path.dirname(file(c, p)), { recursive: true });
+  const data = randomBytes(15_000);
+  await fsp.writeFile(file(c, p), data);
+  assert.equal((await stateOf(c, p)).tracked, false);
+  assert.equal((await c.checkin([p], 'Imported model')).status, 'done');
+  assert.ok((await c.status()).folders?.some((f) => p.startsWith(`${f}/`)), 'its folder is downloaded from now on');
+  assert.deepEqual(await read(c, p), data, 'the file stays on this computer');
+  const other = await Vault.clone(bare, path.join(root, 'anna-10'), opts('anna'));
+  assert.deepEqual(await read(other, p), data);
+});
