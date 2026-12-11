@@ -701,6 +701,8 @@ export const en = {
   'settings.storageDrive': 'Files are stored in Google Drive. Each person\'s uploads count against their own free Google storage.',
   'settings.switchToDrive': 'Switch to Google Drive storage',
   'settings.switchToDriveHint': 'History, check-outs, comments and access stay on GitHub. File contents move to a shared Google Drive folder, and everyone in the vault signs in to Google once. Files already in the vault are copied to Drive first.',
+  'settings.beta': 'Get beta versions',
+  'settings.betaHint': 'Also offer beta versions when MiniVault looks for updates. A beta is tried by fewer people first and can have bugs; turn this off again to wait for the normal release. Only on this computer.',
   'settings.thisComputer': 'This computer',
   'settings.viewOnly': 'Only view this vault on this computer (download no files)',
   'settings.viewOnlyHint': 'You see the files, their status, the structure, versions and history, and you can write comments and review. Nothing is downloaded or uploaded, and the SolidWorks files are removed from this computer. Needs no files checked out and no local changes.',

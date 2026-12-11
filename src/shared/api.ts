@@ -46,6 +46,8 @@ export interface AppInfo {
   notifications?: boolean;
   /** What this person shares with the team; undefined until chosen at the first start. */
   presence?: PresenceMode;
+  /** Updates include beta versions (GitHub pre-releases). */
+  betaUpdates: boolean;
 }
 
 /** What a person shares with the team: nothing, only that they are online, or also what they work on. */
@@ -160,6 +162,13 @@ export interface MiniVaultApi {
   setWriteProperties(on: boolean): Promise<void>;
   /** The choices made at the first start (or later in Settings). */
   setSharing(choice: { notifications?: boolean; presence?: PresenceMode }): Promise<void>;
+  /** Offer beta versions when looking for updates. */
+  setBetaUpdates(on: boolean): Promise<void>;
+  /**
+   * Keeps a copy of the window's own saved choices (favourites, columns, what was seen) in a file
+   * in the app's data folder, so the next major version can take them over.
+   */
+  keepLocalData(data: Record<string, string>): Promise<void>;
   /** How this person shows to the team right now. */
   myStatus(): Promise<MyStatus>;
   /** Online, away or hidden, chosen by the person; the team is told at once. */
@@ -332,7 +341,7 @@ export interface MiniVaultApi {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'myStatus', 'setMyStatus', 'diagnostics', 'reportIssue', 'focusWindow', 'takeLink', 'copyLink',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'setBetaUpdates', 'keepLocalData', 'myStatus', 'setMyStatus', 'diagnostics', 'reportIssue', 'focusWindow', 'takeLink', 'copyLink',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',

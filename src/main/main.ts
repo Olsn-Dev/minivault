@@ -3,6 +3,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeThem
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
+import fsp from 'node:fs/promises';
 import { git, GitError } from '../core/git.ts';
 import { GitHubClient, GitHubError, noreplyEmail, isValidRepoName, type GitHubUser, type DeviceCode, type TokenSet } from '../core/github.ts';
 import { Vault, VaultError, type CheckinResult } from '../core/vault.ts';
@@ -359,7 +360,7 @@ const api: MiniVaultApi = {
     return {
       platform: process.platform, version: app.getVersion(), language: settings.language, theme: settings.theme,
       tutorialSeen: settings.tutorialSeen, solidWorks: await solidWorksAvailable(), writeProperties: settings.writeProperties,
-      notifications: settings.notifications, presence: settings.presence,
+      notifications: settings.notifications, presence: settings.presence, betaUpdates: settings.betaUpdates === true,
     };
   },
   async setSharing(choice) {
@@ -417,6 +418,19 @@ const api: MiniVaultApi = {
     settings = { ...settings, writeProperties: on === true };
     saveSettings(settings);
     if (vault) vault.opts.writeProperties = propertyWriter();
+  },
+  async setBetaUpdates(on) {
+    settings = { ...settings, betaUpdates: on === true };
+    saveSettings(settings);
+  },
+  async keepLocalData(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    const clean = Object.fromEntries(Object.entries(data).filter(([k, v]) => typeof k === 'string' && typeof v === 'string'));
+    const text = JSON.stringify({ savedAt: new Date().toISOString(), version: app.getVersion(), data: clean }, null, 1);
+    if (text.length > 4_000_000) return;
+    const file = path.join(app.getPath('userData'), 'local-data.json');
+    await fsp.writeFile(`${file}.tmp`, text);
+    await fsp.rename(`${file}.tmp`, file);
   },
   async setTheme(theme) {
     if (theme !== 'system' && theme !== 'light' && theme !== 'dark') return;
@@ -1030,7 +1044,7 @@ const api: MiniVaultApi = {
     const v = vault;
     if (v) await outside('show in folder', () => shell.showItemInFolder(path.join(v.dir, p)));
   },
-  checkUpdate: () => wrap(() => checkUpdate(keeper.tokens?.token ?? null)),
+  checkUpdate: () => wrap(() => checkUpdate(keeper.tokens?.token ?? null, settings.betaUpdates === true)),
   installUpdate: () => wrap(() => installUpdate()),
   async updateProgress() {
     return updateProgress();

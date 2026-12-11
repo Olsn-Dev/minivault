@@ -689,6 +689,8 @@ export const sv: Record<MessageKey, string> = {
   'settings.storageDrive': 'Filerna sparas i Google Drive. Det var och en laddar upp räknas mot deras eget gratisutrymme hos Google.',
   'settings.switchToDrive': 'Byt till Google Drive-lagring',
   'settings.switchToDriveHint': 'Historik, utcheckningar, kommentarer och åtkomst stannar på GitHub. Filernas innehåll flyttar till en delad mapp i Google Drive, och alla i arkivet loggar in på Google en gång. Filer som redan finns i arkivet kopieras till Drive först.',
+  'settings.beta': 'Få betaversioner',
+  'settings.betaHint': 'Erbjud även betaversioner när MiniVault letar efter uppdateringar. En beta prövas först av färre personer och kan ha fel; stäng av det här igen för att vänta på den vanliga versionen. Bara på den här datorn.',
   'settings.thisComputer': 'Den här datorn',
   'settings.viewOnly': 'Bara titta på arkivet från den här datorn (ladda inte ner filerna)',
   'settings.viewOnlyHint': 'Du ser filerna, deras status, strukturen, versionerna och historiken, och kan skriva kommentarer och granska. Inget laddas ner eller upp, och SolidWorks-filerna tas bort från den här datorn. Kräver att inget är utcheckat och att det inte finns lokala ändringar.',
