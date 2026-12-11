@@ -845,3 +845,66 @@ body { background: var(--backdrop); background-attachment: fixed; }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .sidebar, .actionbar { background: var(--surface); }
 }
+
+/* ===== MiniVault 2 design, step 2b: more glass and colour =====
+ * A richer colour field, clearer glass, the figures as glass tiles, the toolbar as glass chips
+ * and a coloured selected tab. Lists and tables stay solid.
+ */
+:root {
+  --glass: rgba(255, 255, 255, 0.5);
+  --glass-chip: rgba(255, 255, 255, 0.55);
+  --glass-blur: blur(16px) saturate(180%);
+  --backdrop:
+    radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) 62%, transparent), transparent 64%),
+    radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) 40%, transparent), transparent 62%),
+    radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, #a855f7 28%, transparent), transparent 62%),
+    radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 24%, transparent), transparent 62%),
+    radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 18%, transparent), transparent 62%),
+    var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass: rgba(34, 34, 40, 0.52);
+    --glass-chip: rgba(255, 255, 255, 0.07);
+    --backdrop:
+      radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) 30%, transparent), transparent 64%),
+      radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) 36%, transparent), transparent 62%),
+      radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, #a855f7 26%, transparent), transparent 62%),
+      radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 20%, transparent), transparent 62%),
+      radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 14%, transparent), transparent 62%),
+      var(--bg);
+  }
+}
+
+/* The figures: glass tiles. */
+.figures { gap: 10px; }
+.figure, .figure:first-child, .figure:last-child {
+  padding: 8px 14px; border-left: none; border: 1px solid var(--glass-line); border-radius: var(--radius);
+  background: var(--glass-chip); box-shadow: inset 0 1px 0 var(--glass-edge), 0 4px 14px rgba(0, 0, 0, 0.05);
+}
+button.link-figure:hover:not(:disabled) { background: var(--glass); }
+
+/* The toolbar: glass chips (tinted, no blur: there is no moving content behind them). */
+.toolbar button:not(.primary), .toolbar input[type=search] {
+  background: var(--glass-chip); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+.toolbar button:not(.primary):hover:not(:disabled) { background: var(--glass); }
+.toolbar button.primary, .actionbar button.primary:not(:disabled) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--strong) 82%, #ffffff), var(--strong));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+
+/* The selected tab: a pill with a touch of the brand colour. */
+.vault-tabs .tab.on, .vault-tabs .tab.on:hover:not(:disabled) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 32%, var(--surface)), var(--surface) 70%);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--brand) 22%, transparent), inset 0 1px 0 var(--glass-edge);
+}
+.vault-tabs .tab.on .icon-svg { color: color-mix(in srgb, var(--yellow) 85%, var(--text)); }
+
+/* Solid when transparency is turned down or contrast up. */
+@media (prefers-reduced-transparency: reduce) {
+  .figure, .toolbar button:not(.primary), .toolbar input[type=search] { background: var(--surface); }
+}
+@media (prefers-contrast: more) {
+  .figure, .toolbar button:not(.primary), .toolbar input[type=search] { background: var(--surface); border-color: var(--line-strong); }
+}
