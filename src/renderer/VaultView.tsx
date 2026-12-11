@@ -10,7 +10,7 @@ import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } from './Columns.tsx';
-import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname } from './ui.tsx';
+import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
@@ -187,6 +187,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const [panel, setPanel] = useState<null | { kind: 'storage' } | { kind: 'team' } | { kind: 'settings' } | { kind: 'snapshot'; paths: string[] }>(null);
   const [storageHidden, setStorageHidden] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const actionBarRef = useHeightVar('--actionbar-h');
   useEffect(() => {
     if (!moreOpen) return;
     const close = () => setMoreOpen(false);
@@ -1717,7 +1718,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         )}
       </div>
 
-      <div className="actionbar">
+      <div className="actionbar" ref={actionBarRef}>
         <span className="muted">{sel.length ? t('vault.selected', { count: sel.length }) : t('vault.selectHint')}</span>
         <div className="spacer" />
         {!viewOnly && <>

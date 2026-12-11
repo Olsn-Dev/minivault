@@ -136,4 +136,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 
 - **Comparing:** `node src-tauri/scripts/side-by-side.ts` starts 1.x (Electron) and v2 next to each other against the same fake servers, signed in as bertil in a test vault, each with its own temporary settings folder.
 - **First comparison (the file list):** the same layout, text and colours. The one difference seen: `<select>` boxes (theme and language in the sidebar, and every other select) get WebKit's up/down arrows instead of Chromium's chevron.
-  - **Proposed fix, waiting for approval:** `appearance: none` with a drawn chevron in `src/renderer/styles.css`, so both engines show the same arrow. Tried only in the generated v2 web folder so far.
+  - **Superseded 2026-12-11:** the user wants v2 to get a new design of its own (1.x keeps its look), so phase 6 is now the redesign below.
+  - **Earlier proposal:** `appearance: none` with a drawn chevron in `src/renderer/styles.css`, so both engines show the same arrow. Tried only in the generated v2 web folder so far.
+- **The new design (v2 only), steps 1–2 (waiting for the user's approval):** glass only on what floats above the content (menus, the sidebar, the action bar); tables, lists and forms stay solid. A soft colour field behind the window gives the glass something to frost. The action bar floats over the lists, which scroll underneath it (its height is measured into `--actionbar-h`, so the last rows stay reachable). Solid fallbacks for reduced transparency, more contrast and no blur. Both steps are one block at the end of `src/renderer/styles.css`, plus one ref in `VaultView.tsx`.
+  - **Still to check:** narrow windows, the narrow sidebar, the other tabs and dialogs, Windows (WebView2).

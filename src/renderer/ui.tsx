@@ -1,5 +1,5 @@
 // Small shared UI pieces.
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
@@ -100,4 +100,23 @@ export function StickyBar({ children }: { children: ReactNode }) {
     };
   }, []);
   return <div ref={ref} className="structure-bar">{children}</div>;
+}
+
+/**
+ * A ref that keeps the element's height in a CSS variable on its parent (e.g. the floating
+ * action bar, so the lists end above it). A callback ref, so it also works for an element
+ * that appears after the first render.
+ */
+export function useHeightVar(name: string) {
+  const ro = useRef<ResizeObserver | null>(null);
+  return useCallback((el: HTMLElement | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    const set = () => parent.style.setProperty(name, `${el.offsetHeight}px`);
+    set();
+    ro.current = new ResizeObserver(set);
+    ro.current.observe(el);
+  }, [name]);
 }

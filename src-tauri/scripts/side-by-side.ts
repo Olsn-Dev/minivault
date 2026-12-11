@@ -8,7 +8,7 @@
 // Everything lives in a new temporary folder: the fake GitHub, LFS and Google, the vault, and
 // each app's own settings folder (MINIVAULT_USER_DATA). The installed MiniVault, its settings
 // and real vaults are never used. Set MINIVAULT_V2_BIN to the v2 binary when it is not in
-// $CARGO_TARGET_DIR/debug. Stops both apps and the servers on Ctrl+C or when stdin closes.
+// $CARGO_TARGET_DIR/debug, and MINIVAULT_SIDE_THEME to light, dark or system. Stops both apps and the servers on Ctrl+C or when stdin closes.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -86,7 +86,7 @@ async function prepare(name: string): Promise<{ userData: string; dir: string }>
   await Vault.clone(bare, dir, opts('bertil'));
   fs.mkdirSync(userData, { recursive: true });
   fs.writeFileSync(path.join(userData, 'session.json'), JSON.stringify({ kind: 'github-app', token: tokenFor('bertil') }), { mode: 0o600 });
-  const settings = { language: 'en', vaults: [{ dir, owner: 'team', repo: 'demo' }], lastVault: dir, theme: 'light', tutorialSeen: true, notifications: false, presence: 'off' };
+  const settings = { language: 'en', vaults: [{ dir, owner: 'team', repo: 'demo' }], lastVault: dir, theme: process.env.MINIVAULT_SIDE_THEME ?? 'light', tutorialSeen: true, notifications: false, presence: 'off' };
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings, null, 2));
   return { userData, dir };
 }

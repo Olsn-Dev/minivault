@@ -723,3 +723,125 @@ th.col-head:hover .col-resize::after { background: var(--line-strong); }
 /* Bottom bar: the everyday actions, a divider, then what to look at; the rest is under More. */
 .menu .menu-sep { height: 1px; margin: 4px 4px; background: var(--line); }
 .actionbar .bar-sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line-strong); }
+
+/* ===== MiniVault 2 design, step 1: glass on the control layer =====
+ * Glass (a frosted, tinted surface with a light edge) only on what floats above the content:
+ * menus and popovers for now. Tables, lists and forms stay solid so the data stays sharp.
+ * Never glass on glass, never an animated backdrop-filter, and a solid surface whenever the
+ * system asks for less transparency or more contrast, or cannot blur.
+ */
+:root {
+  --radius: 14px;
+  --radius-sm: 9px;
+  --radius-lg: 18px;
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-edge: rgba(255, 255, 255, 0.8);
+  --glass-line: rgba(0, 0, 0, 0.09);
+  --glass-blur: blur(12px) saturate(160%);
+  --glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a8a93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass: rgba(38, 38, 42, 0.66);
+    --glass-edge: rgba(255, 255, 255, 0.13);
+    --glass-line: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+  }
+}
+
+/* The same arrow in every engine (WebKit draws up/down arrows on a native select). */
+select, .side-prefs select {
+  -webkit-appearance: none; appearance: none;
+  background-image: var(--chevron); background-repeat: no-repeat; background-position: right 9px center; background-size: 10px 6px;
+}
+
+/* Glass: menus, the status menu, the context menu and the Columns menu. */
+.menu {
+  background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  contain: layout style paint; padding: 6px;
+}
+.menu button { border-radius: var(--radius-sm); }
+.menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+/* Dialogs hold forms (content): solid, with the same light edge; the page behind is frosted. */
+.overlay { background: rgba(0, 0, 0, 0.32); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.modal { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop), inset 0 1px 0 var(--glass-edge); }
+
+/* The selected tab: a soft raised pill. */
+.vault-tabs .tab.on, .vault-tabs .tab.on:hover:not(:disabled) { background: var(--surface); box-shadow: var(--shadow), inset 0 1px 0 var(--glass-edge); }
+
+/* Solid instead of glass: less transparency asked for, more contrast asked for, or no blur. */
+@media (prefers-reduced-transparency: reduce) {
+  .menu { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .overlay { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(0, 0, 0, 0.5); }
+}
+@media (prefers-contrast: more) {
+  .menu { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--line-strong); }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .menu { background: var(--surface); }
+}
+
+/* ===== MiniVault 2 design, step 2: floating panels =====
+ * A soft colour field behind everything, so the glass has something to frost. The sidebar
+ * floats as a glass panel; the action bar floats as a glass island over the lists, which
+ * scroll underneath it (their last rows stay reachable: --actionbar-h is measured).
+ */
+:root {
+  --backdrop:
+    radial-gradient(900px 640px at -8% -12%, color-mix(in srgb, var(--brand) 42%, transparent), transparent 64%),
+    radial-gradient(900px 700px at 108% 115%, color-mix(in srgb, var(--blue) 26%, transparent), transparent 62%),
+    radial-gradient(760px 520px at 62% -14%, color-mix(in srgb, #a855f7 16%, transparent), transparent 62%),
+    var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --backdrop:
+      radial-gradient(900px 640px at -8% -12%, color-mix(in srgb, var(--brand) 20%, transparent), transparent 64%),
+      radial-gradient(900px 700px at 108% 115%, color-mix(in srgb, var(--blue) 24%, transparent), transparent 62%),
+      radial-gradient(760px 520px at 62% -14%, color-mix(in srgb, #a855f7 14%, transparent), transparent 62%),
+      var(--bg);
+  }
+}
+body { background: var(--backdrop); background-attachment: fixed; }
+
+/* The sidebar: a floating glass panel with air to the window's edges. */
+.app { padding: 10px 0 10px 10px; gap: 0; }
+.sidebar:not(.narrow) { width: 222px; }
+.sidebar {
+  background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius-lg);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.side-brand, .side-nav, .side-user { border-color: var(--glass-line); }
+
+/* The action bar: a floating glass island at the bottom of the main column. */
+.main { position: relative; }
+.actionbar {
+  position: absolute; z-index: 5; left: 24px; right: 24px; bottom: calc(var(--statusbar-h, 26px) + 8px);
+  padding: 8px 10px 8px 16px; border: 1px solid var(--glass-line); border-radius: var(--radius-lg);
+  background: var(--glass); box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  contain: layout style;
+}
+/* The More menu opens from inside the glass bar: solid there, never glass on glass. */
+.actionbar .menu { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.content { padding-bottom: 0; }
+.table-wrap { padding-bottom: calc(var(--actionbar-h, 52px) + 18px); scroll-padding-bottom: calc(var(--actionbar-h, 52px) + 18px); }
+.side .body { padding-bottom: calc(var(--actionbar-h, 52px) + 18px); }
+.statusbar { background: transparent; height: 26px; padding-top: 0; padding-bottom: 0; }
+
+/* Solid panels when transparency is turned down, contrast is turned up, or there is no blur. */
+@media (prefers-reduced-transparency: reduce) {
+  body { background: var(--bg); }
+  .sidebar, .actionbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-contrast: more) {
+  .sidebar, .actionbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--line-strong); }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sidebar, .actionbar { background: var(--surface); }
+}
