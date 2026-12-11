@@ -1,7 +1,8 @@
 ; Windows installer for MiniVault, built with Inno Setup 6.
 ;
-; Built by the release workflow from the folder electron-builder makes, once per architecture:
-;   ISCC.exe /DAppVersion=0.2.6 /DArch=x64 /DAppFiles=..\..\release\win-unpacked /DOutputDir=..\..\release build\installer\minivault.iss
+; Built by the release workflow from the app folder, once per architecture (v2: the folder
+; src-tauri/scripts/package.mjs makes, with MiniVault.exe and git):
+;   ISCC.exe /DAppVersion=2.0.0-beta.1 /DArch=x64 /DAppFiles=<app folder> /DOutputDir=<out> build\installer\minivault.iss
 ;
 ; MiniVault is installed for the current user only (%LOCALAPPDATA%\Programs\MiniVault), so it
 ; needs no administrator rights and can update itself. Vaults, sign-in and settings live
@@ -85,6 +86,23 @@ Source: "{#AppFiles}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 ; The app folder is replaced as a whole on update, so files of an older version must not linger.
 Type: filesandordirs; Name: "{app}\resources"
 Type: filesandordirs; Name: "{app}\locales"
+Type: filesandordirs; Name: "{app}\git"
+; MiniVault 1.x (Electron) files that v2 does not have: removed when v2 is installed over 1.x.
+Type: files; Name: "{app}\chrome_100_percent.pak"
+Type: files; Name: "{app}\chrome_200_percent.pak"
+Type: files; Name: "{app}\d3dcompiler_47.dll"
+Type: files; Name: "{app}\ffmpeg.dll"
+Type: files; Name: "{app}\icudtl.dat"
+Type: files; Name: "{app}\libEGL.dll"
+Type: files; Name: "{app}\libGLESv2.dll"
+Type: files; Name: "{app}\LICENSE.electron.txt"
+Type: files; Name: "{app}\LICENSES.chromium.html"
+Type: files; Name: "{app}\resources.pak"
+Type: files; Name: "{app}\snapshot_blob.bin"
+Type: files; Name: "{app}\v8_context_snapshot.bin"
+Type: files; Name: "{app}\vk_swiftshader.dll"
+Type: files; Name: "{app}\vk_swiftshader_icd.json"
+Type: files; Name: "{app}\vulkan-1.dll"
 
 [Icons]
 Name: "{autoprograms}\MiniVault"; Filename: "{app}\MiniVault.exe"

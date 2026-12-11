@@ -165,3 +165,14 @@ fn a_development_build_never_uses_the_installed_minivaults_folder() {
     std::fs::create_dir_all(a.join("x")).unwrap();
     assert!(paths::user_data_dir(Some(&a.join("x/../MiniVault").to_string_lossy()), a).is_err());
 }
+
+#[test]
+fn the_settings_folder_base_is_electrons_app_data() {
+    // Electron's userData is <appData>/<productName>: the real build must land in the same folder.
+    let home = dirs::home_dir().unwrap();
+    if cfg!(target_os = "macos") {
+        assert_eq!(paths::app_data_dir(), home.join("Library/Application Support"));
+    } else if cfg!(windows) {
+        assert_eq!(paths::app_data_dir(), std::path::PathBuf::from(std::env::var("APPDATA").unwrap()));
+    }
+}

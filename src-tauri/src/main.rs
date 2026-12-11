@@ -323,17 +323,20 @@ fn main() {
             self.0.show_in_folder(p)
         }
     }
+    // The version from the Tauri config: 2.0.0-beta.1 in the real build (tauri.release.conf.json),
+    // which is what the updater compares and what the release files are named after.
+    let context = tauri::generate_context!();
+    let version = context.package_info().version.to_string();
     let core = Arc::new(App::new(
         minivault_core::api::endpoints_from_env(),
         user_data,
-        env!("CARGO_PKG_VERSION"),
+        &version,
         Box::new(Shared(host.clone())),
     ));
 
-    // A minivault:// link MiniVault was started with (the UI takes it with takeLink). The
-    // development build does not register the minivault: scheme or keep to one running copy, so
-    // links clicked elsewhere keep going to the installed MiniVault; that comes with the real
-    // identity in phase 7.
+    // A minivault:// link MiniVault was started with (the UI takes it with takeLink). Only the real
+    // build registers the minivault: scheme, so links clicked elsewhere keep going to the installed
+    // MiniVault while a development build runs.
     if let Some(link) = &start_link {
         core.handle_link(link);
     }
@@ -400,7 +403,7 @@ fn main() {
             core.refresh_menu();
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running MiniVault v2")
         .run(move |handle, event| match event {
             // When MiniVault closes: tell the team (leavePresence in main.ts).
