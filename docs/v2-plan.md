@@ -43,7 +43,7 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 | 4. Storage and integrations | Google Drive storage (`drive.ts`, `google.ts`); the Drive transfer agent as a Rust program; SolidWorks bridge and previews | Done (the SolidWorks bridge must still be tried on Windows with SolidWorks) |
 | 5. The app shell | Window, menu, file dialogs, notifications, single instance, links; the SHA256SUMS updater | Done (the scheme, single instance and notification clicks wait for the real identity in phase 7) |
 | 6. The UI in WebKit | CSS fixes (needs before/after screenshots and approval); a 1.x release that moves localStorage preferences into a file | |
-| 7. Release | Parity list (all 114 methods, plus what 1.x gained meanwhile); real name and id; trial on Mac; release as 2.0 through the normal update | |
+| 7. Release | Parity list (all 116 methods, with 1.2.8's); real name and id; update chain from 1.2.8 and the way back; release as a pre-release through 1.2.8's beta choice | Ready except the release itself (see below) |
 
 ## Phase 1 notes
 
@@ -143,9 +143,30 @@ Set `MINIVAULT_V2_TRACE=1` to print every ported call.
 - **More glass and colour (step 2b), and a glass level:** approved. Settings → This computer has a slider from 1 (almost solid) to 11 (Super glass, with a light reflection); 6 is the standard look. One CSS variable `--gl` drives the glass and the colour field; the level is kept in localStorage.
 - **Overview tab (v2 only):** first in the sidebar; the app still starts on Files. Tiles for what needs me, my check-outs, newer on server, problems in Check and open changes; bars for reviews and change orders; who is online; my work queue (to-dos for me, reviews I am asked to do, requests for files I hold, mentions); recent activity. Built only from data the vault view already loads.
 
-## Releasing v2 as a beta (agreed 2026-12-11, not started)
+## Releasing v2 as a beta (agreed 2026-12-11)
 
 1. **A 1.x release** with a "Get beta versions" setting. 1.x's own updater (`src/core/update.ts`) already skips GitHub pre-releases, so people who do not opt in never get a beta. The same release writes the localStorage data (favourites, columns and so on) to a file v2 can read. Check that version parsing accepts `2.0.0-beta.1`. This touches the 1.x release flow, so it needs the user's yes.
 2. **Phase 7 in v2:** the real name and id (`se.minivault.app`), v2's own updater with the same beta choice, importing the 1.x data, keeping the sign-in and the vault list, a Windows install that 1.x's updater can swap to (it looks for the same exe name, or runs the setup), and a way back to 1.x.
    - **Built on `dev-1.2.8` (53b4951, 2026-12-11, not released):** versions compare by semver (`2.0.0-beta.1 < 2.0.0-beta.2 < 2.0.0`); Settings → This computer → Get beta versions (`betaUpdates` in settings.json); with it on, the newest pre-release *with a file for this system* is offered. Two new API methods v2 must port: `setBetaUpdates(on)` and `keepLocalData(data)`, and `appInfo` gets `betaUpdates`. 1.x writes `local-data.json` (all of localStorage, as `{savedAt, version, data}`) to its data folder at start and right before an update installs. v2 reads it from **1.x's** folder (Electron's `MiniVault` userData), not its own.
 3. **v2 as a GitHub pre-release:** only people who chose beta get it. When it has run well it becomes a normal release, and everyone moves to 2.0.
+
+### Phase 7 status (2026-12-11): ready, nothing released
+
+Done on the `v2` branch, with nothing downloadable:
+
+- **The real identity** (cargo feature `real-id`, `src-tauri/tauri.release.conf.json`): MiniVault, `se.minivault.app`, binary `MiniVault`, version 2.0.0-beta.1, 1.x's settings folder (`<appData>/MiniVault`). Development and Beta builds keep their own folders and refuse 1.x's. One copy at a time (`src-tauri/src/instance.rs`), `minivault://` through the macOS `Opened` event (scheme in `identity/Info.plist`) and on Windows registered in HKCU at start. Only the real build installs updates.
+- **1.2.8 merged in:** semver, Get beta versions, `setBetaUpdates`, `keepLocalData`. When the window opens, v2 takes a `local-data.json` that 1.x wrote (once per copy), never its own.
+- **The update chain:** `src-tauri/scripts/package.mjs` makes the files under the names 1.2.8 looks for (`MiniVault-<v>-mac-arm64.zip`, `-win-<arch>.zip`, `-win-<arch>-setup.exe`, `SHA256SUMS`). The installer keeps 1.x's AppId and removes 1.x's Electron files. `scripts/update-chain-mac.ts` runs 1.2.8's own update code against a fake release list: v2 is offered only with beta versions on, then checked, unpacked and swapped in with its signature and git intact.
+- **The way back:** a v2 beta with beta versions turned off is offered the newest normal release ("Go back to 1.2.8"). `core/tests/read_by_1x.rs` runs 1.x's own readers on what v2 writes (settings, GitHub and Google sign-in).
+- **Same folder:** `core/tests/same_folder.rs`: 1.x and v2 take turns in one vault folder (work in progress, a check-in waiting for its upload, undo, get latest).
+- **CI** (`.github/workflows/v2.yml`, `v2` branch only, read-only, no secrets, nothing uploaded): core tests, then the real build on macOS, Windows x64 and ARM64: identity, release files, 1.2.8's update code (Mac), 1.2.8's public installer followed by v2's (Windows), start, link hand-over, uninstall.
+
+Known limits:
+
+- A Windows copy **unpacked from the zip** (not installed) is not updated to v2: 1.2.8 refuses a new folder without 1.x's Electron files (`update.folder`), safely, and the person installs v2 by hand. Installed copies update normally.
+- Going back to 1.x keeps settings, sign-in and vaults, but window choices made in v2 (favourites and so on) are not carried back: 1.x still has its own from before.
+- v2 needs WebView2 on Windows (part of Windows 11 and of Edge on Windows 10); the installer does not check for it yet.
+- The SolidWorks bridge still has to be tried on Windows with SolidWorks. Never launch the real-id build on a computer with MiniVault installed: it uses the same id and sign-in.
+
+Left for the release itself (needs the user's yes): a release workflow for v2 tags (today's `release.yml` builds 1.x with Electron), then a GitHub **pre-release** `v2.0.0-beta.1` with the packed files.
+

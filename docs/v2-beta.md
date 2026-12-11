@@ -1,5 +1,9 @@
 # MiniVault Beta (v2, view only)
 
+> **Replaced (2026-12-11)** by the plan to release v2 as the real MiniVault through 1.2.8's "Get beta
+> versions" (docs/v2-plan.md, phase 7). The view-only build (`--features beta`) still works but is
+> not what will be released.
+
 The first v2 build meant to be used: a Mac app that **only views** vaults. MiniVault 1.x keeps
 doing all the work. It lies next to 1.x and never replaces it.
 
