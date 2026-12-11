@@ -846,32 +846,39 @@ body { background: var(--backdrop); background-attachment: fixed; }
   .sidebar, .actionbar { background: var(--surface); }
 }
 
-/* ===== MiniVault 2 design, step 2b: more glass and colour =====
+/* ===== MiniVault 2 design, step 2b: more glass and colour, and the glass level =====
  * A richer colour field, clearer glass, the figures as glass tiles, the toolbar as glass chips
  * and a coloured selected tab. Lists and tables stay solid.
+ * The glass level (Settings → This computer, 1–11) sets --gl from 0 to 10 on the root; 6 is
+ * the default (--gl: 5). Higher is clearer glass and more colour; 11 ("Super glass") also adds
+ * a light reflection on the glass (data-glass="super").
  */
 :root {
-  --glass: rgba(255, 255, 255, 0.5);
-  --glass-chip: rgba(255, 255, 255, 0.55);
-  --glass-blur: blur(16px) saturate(180%);
+  --gl: 5;
+  --gl-low: min(var(--gl), 5);
+  --gl-high: max(calc(var(--gl) - 5), 0);
+  --colour: calc(0.4 + 0.12 * var(--gl));
+  --glass: rgba(255, 255, 255, calc(0.94 - 0.088 * var(--gl-low) - 0.05 * var(--gl-high)));
+  --glass-chip: rgba(255, 255, 255, calc(0.9 - 0.07 * var(--gl-low) - 0.05 * var(--gl-high)));
+  --glass-blur: blur(calc(22px - 1.2px * var(--gl))) saturate(calc(140% + 8% * var(--gl)));
   --backdrop:
-    radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) 62%, transparent), transparent 64%),
-    radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) 40%, transparent), transparent 62%),
-    radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, #a855f7 28%, transparent), transparent 62%),
-    radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 24%, transparent), transparent 62%),
-    radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 18%, transparent), transparent 62%),
+    radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) calc(62% * var(--colour)), transparent), transparent 64%),
+    radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) calc(40% * var(--colour)), transparent), transparent 62%),
+    radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, #a855f7 calc(28% * var(--colour)), transparent), transparent 62%),
+    radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 calc(24% * var(--colour)), transparent), transparent 62%),
+    radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 calc(18% * var(--colour)), transparent), transparent 62%),
     var(--bg);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --glass: rgba(34, 34, 40, 0.52);
-    --glass-chip: rgba(255, 255, 255, 0.07);
+    --glass: rgba(34, 34, 40, calc(0.9 - 0.076 * var(--gl-low) - 0.05 * var(--gl-high)));
+    --glass-chip: rgba(255, 255, 255, calc(0.03 + 0.008 * var(--gl)));
     --backdrop:
-      radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) 30%, transparent), transparent 64%),
-      radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) 36%, transparent), transparent 62%),
-      radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, #a855f7 26%, transparent), transparent 62%),
-      radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 20%, transparent), transparent 62%),
-      radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 14%, transparent), transparent 62%),
+      radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) calc(30% * var(--colour)), transparent), transparent 64%),
+      radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) calc(36% * var(--colour)), transparent), transparent 62%),
+      radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, #a855f7 calc(26% * var(--colour)), transparent), transparent 62%),
+      radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 calc(20% * var(--colour)), transparent), transparent 62%),
+      radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 calc(14% * var(--colour)), transparent), transparent 62%),
       var(--bg);
   }
 }
@@ -907,4 +914,32 @@ button.link-figure:hover:not(:disabled) { background: var(--glass); }
 }
 @media (prefers-contrast: more) {
   .figure, .toolbar button:not(.primary), .toolbar input[type=search] { background: var(--surface); border-color: var(--line-strong); }
+}
+
+/* Super glass (level 11): a light reflection across the glass and a brighter edge. */
+:root[data-glass="super"] { --glass-edge: rgba(255, 255, 255, 0.95); }
+:root[data-glass="super"] .sidebar, :root[data-glass="super"] .figure { position: relative; }
+:root[data-glass="super"] .sidebar::before, :root[data-glass="super"] .actionbar::before, :root[data-glass="super"] .figure::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(118deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.08) 22%, transparent 40%, transparent 72%, rgba(255, 255, 255, 0.16) 100%);
+}
+:root[data-glass="super"] .sidebar, :root[data-glass="super"] .actionbar {
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge), inset 0 -1px 0 rgba(255, 255, 255, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-glass="super"] { --glass-edge: rgba(255, 255, 255, 0.28); }
+  :root[data-glass="super"] .sidebar::before, :root[data-glass="super"] .actionbar::before, :root[data-glass="super"] .figure::before {
+    background: linear-gradient(118deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 24%, transparent 40%, transparent 74%, rgba(255, 255, 255, 0.07) 100%);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-glass="super"] .sidebar::before, :root[data-glass="super"] .actionbar::before, :root[data-glass="super"] .figure::before { display: none; }
+}
+
+/* The glass level slider in Settings. */
+.glass-level { display: flex; align-items: center; gap: 12px; }
+.glass-level input[type=range] { flex: 1; max-width: 320px; accent-color: var(--brand); }
+.glass-level output { min-width: 92px; font-weight: 600; }
+.glass-level output.super {
+  background: linear-gradient(90deg, #f5c400, #f472b6, #a855f7, #3b82f6); -webkit-background-clip: text; background-clip: text; color: transparent;
 }

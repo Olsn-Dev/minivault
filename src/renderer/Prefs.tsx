@@ -40,6 +40,43 @@ export function usePrefs(): Prefs {
   return ctx;
 }
 
+// ----- Glass level (this computer only) -----
+
+const GLASS_KEY = 'mv.glassLevel';
+export const GLASS_DEFAULT = 6;
+export const GLASS_MAX = 11;
+
+export function loadGlass(): number {
+  const n = Number(localStorage.getItem(GLASS_KEY));
+  return Number.isInteger(n) && n >= 1 && n <= GLASS_MAX ? n : GLASS_DEFAULT;
+}
+
+/** Sets the glass level on the page: --gl from 0 to 10, and "super" at the top. */
+export function applyGlass(level: number): void {
+  const root = document.documentElement;
+  root.style.setProperty('--gl', String(level - 1));
+  if (level === GLASS_MAX) root.dataset.glass = 'super';
+  else delete root.dataset.glass;
+}
+
+export function GlassPicker() {
+  const { t } = useI18n();
+  const [level, setLevel] = useState(loadGlass);
+  const change = (n: number) => {
+    setLevel(n);
+    applyGlass(n);
+    localStorage.setItem(GLASS_KEY, String(n));
+  };
+  const name = level === GLASS_MAX ? t('glass.super') : String(level);
+  return (
+    <label className="glass-level">
+      <input type="range" min={1} max={GLASS_MAX} step={1} value={level} aria-label={t('glass.title')} aria-valuetext={name}
+        onChange={(e) => change(Number(e.target.value))} />
+      <output className={level === GLASS_MAX ? 'super' : ''}>{name}</output>
+    </label>
+  );
+}
+
 const THEME_ICON: Record<Theme, string> = { light: '☀', dark: '☾', system: '◐' };
 
 export function ThemePicker() {

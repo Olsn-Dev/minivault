@@ -10,7 +10,9 @@ import { VaultPicker } from './VaultPicker.tsx';
 import { VaultView } from './VaultView.tsx';
 import { Brand, Toast } from './ui.tsx';
 import { UpdateProvider } from './Update.tsx';
-import { PrefsProvider } from './Prefs.tsx';
+import { PrefsProvider, applyGlass, loadGlass } from './Prefs.tsx';
+
+applyGlass(loadGlass());
 
 type Screen =
   | { kind: 'loading' }
