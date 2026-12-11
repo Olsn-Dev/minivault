@@ -87,6 +87,7 @@ type Dialog =
   | { kind: 'folders'; all: string[]; selected: string[] | null }
   | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
   | { kind: 'propertyProblems'; problems: PropertyProblem[] }
+  | { kind: 'changedAgain'; files: string[] }
   | { kind: 'exportProblems'; problems: PropertyProblem[] }
   | { kind: 'error'; error: ErrorInfo };
 
@@ -242,6 +243,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           const u = await mv.resumeUpload();
           if (u.ok && u.value.status === 'done') {
             setToast(t('toast.uploadResumed'));
+            if (u.value.changedAgain?.length) setDialog({ kind: 'changedAgain', files: u.value.changedAgain });
             const again = await mv.status(false);
             if (again.ok) setStatus(again.value);
           }
@@ -1172,7 +1174,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       if (r.status === 'done') {
         setToast(t('toast.checkedIn', { count: paths.length }));
         setSelected(new Set());
-        if (r.propertyProblems?.length) setDialog({ kind: 'propertyProblems', problems: r.propertyProblems });
+        if (r.changedAgain?.length) setDialog({ kind: 'changedAgain', files: r.changedAgain });
+        else if (r.propertyProblems?.length) setDialog({ kind: 'propertyProblems', problems: r.propertyProblems });
       } else {
         setDialog({ kind: 'error', error: r.error });
       }
@@ -1181,8 +1184,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
   async function resume() {
     await run(t('busy.uploading'), () => mv.resumeUpload(), (r) => {
-      if (r.status === 'done') setToast(t('toast.uploadResumed'));
-      else setDialog({ kind: 'error', error: r.error });
+      if (r.status !== 'done') return setDialog({ kind: 'error', error: r.error });
+      setToast(t('toast.uploadResumed'));
+      if (r.changedAgain?.length) setDialog({ kind: 'changedAgain', files: r.changedAgain });
     });
   }
 
@@ -2091,6 +2095,14 @@ function Dialogs(props: {
         <Modal title={t('dlg.inUseTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
           <p>{t('dlg.inUseText')}</p>
           {fileList(d.files)}
+        </Modal>
+      );
+    case 'changedAgain':
+      return (
+        <Modal title={t('dlg.changedAgainTitle')} onClose={close} footer={<button className="primary" onClick={close}>{t('common.ok')}</button>}>
+          <p>{t('dlg.changedAgainText')}</p>
+          {fileList(d.files)}
+          <p className="muted small">{t('dlg.changedAgainHint')}</p>
         </Modal>
       );
     case 'undoModified':

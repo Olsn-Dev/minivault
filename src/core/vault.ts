@@ -96,7 +96,16 @@ export type GetLatestResult =
 export type PropertyProblem = { path: string; error: string };
 
 export type CheckinResult =
-  | { status: 'done'; commit?: string; propertyProblems?: PropertyProblem[] }
+  | {
+      status: 'done';
+      commit?: string;
+      propertyProblems?: PropertyProblem[];
+      /**
+       * Uploaded, but changed again on this computer afterwards (e.g. saved by SolidWorks when it
+       * was closed), so these stay checked out by me with the newer changes (#11).
+       */
+      changedAgain?: string[];
+    }
   | { status: 'pending'; uploaded: boolean; error: VaultError };
 
 /**
@@ -1260,6 +1269,11 @@ export class Vault {
       }
 
       await this.checkSizes(toCommit.map((p) => path.join(this.dir, p)), toCommit);
+      // New files put straight into a folder outside the downloaded folders (selective download):
+      // Git refuses to add them there, so that folder is downloaded too from now on (#10).
+      for (const dir of new Set(toCommit.filter((p) => untracked.has(p) && p.includes('/')).map((p) => p.slice(0, p.lastIndexOf('/'))))) {
+        await this.includeInSparse(dir);
+      }
 
       // Version and revision into the SolidWorks files, before they are added.
       let propertyProblems: PropertyProblem[] | undefined;
@@ -1290,7 +1304,7 @@ export class Vault {
         }
       }
       const r = await this.pushAndUnlock();
-      return r.status === 'done' ? { status: 'done', commit, propertyProblems: propertyProblems?.length ? propertyProblems : undefined } : r;
+      return r.status === 'done' ? { ...r, commit, propertyProblems: propertyProblems?.length ? propertyProblems : undefined } : r;
     });
   }
 
@@ -1371,6 +1385,7 @@ export class Vault {
     }
 
     // 2. Only now: unlock.
+    const changedAgain: string[] = [];
     if (journal) {
       const remaining: string[] = [];
       let lastErr = '';
@@ -1385,6 +1400,13 @@ export class Vault {
           if (lock) r = await this.lfsLock(['lfs', 'unlock', '--id', lock.id], true);
         }
         if (r.exitCode === 0 || /no matching locks|lock .* not found|not locked/i.test(r.stderr)) continue;
+        // Git LFS keeps the lock of a file that differs from what was checked in: it was changed
+        // again after the upload. Releasing it would strand those changes, so the file simply
+        // stays checked out (and is no longer part of this upload, which is done) (#11).
+        if (/uncommitted changes/i.test(r.stderr)) {
+          changedAgain.push(p);
+          continue;
+        }
         remaining.push(p);
         lastErr = r.stderr.trim();
       }
@@ -1394,7 +1416,7 @@ export class Vault {
       }
     }
     await this.enforceReadOnly().catch(() => undefined);
-    return { status: 'done' };
+    return changedAgain.length ? { status: 'done', changedAgain } : { status: 'done' };
   }
 
   // ----- Undo check-out -----
