@@ -155,6 +155,10 @@ fn a_development_build_never_uses_the_installed_minivaults_folder() {
     assert!(paths::user_data_dir(Some(&a.join("MiniVault").to_string_lossy()), a).is_err());
     assert!(paths::user_data_dir(Some(&a.join("x/../MiniVault").to_string_lossy()), a).is_err());
     assert!(paths::user_data_dir(Some(&a.join("minivault").to_string_lossy()), a).is_err());
+    // The real MiniVault (feature real-id) uses 1.x's own folder, as 1.x does.
+    assert_eq!(paths::user_data_dir_for(None, a, true).unwrap(), a.join("MiniVault"));
+    assert_eq!(paths::user_data_dir_for(Some("/tmp/x"), a, true).unwrap(), std::path::PathBuf::from("/tmp/x"));
+    assert!(paths::user_data_dir_for(None, a, false).unwrap().ends_with("MiniVault v2 dev"));
     std::fs::create_dir_all(a.join("MiniVault")).unwrap();
     std::fs::create_dir_all(a.join("x")).unwrap();
     assert!(paths::user_data_dir(Some(&a.join("x/../MiniVault").to_string_lossy()), a).is_err());

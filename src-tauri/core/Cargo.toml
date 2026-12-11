@@ -7,6 +7,9 @@ publish = false
 [features]
 # MiniVault Beta: view only, and nothing at all is written to GitHub (see lib.rs, read_only).
 beta = []
+# The real MiniVault (tauri.release.conf.json): 1.x's identity and settings folder, so the update
+# from 1.x carries everything over. Development builds keep a folder of their own.
+real-id = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

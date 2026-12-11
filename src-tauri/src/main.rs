@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
+mod instance;
 mod menu;
 
 const BRIDGE: &str = include_str!("bridge.js");
@@ -186,6 +187,38 @@ impl Host for TauriHost {
     }
 }
 
+/// A link from another start or from macOS: remember it for the UI (takeLink), tell the UI, and
+/// show the window ('second-instance' in main.ts).
+fn deliver_link(handle: &tauri::AppHandle, core: &App, link: Option<&str>) {
+    let Some(win) = handle.get_webview_window("main") else { return };
+    if link.is_some_and(|l| core.handle_link(l)) {
+        let _ = win.eval("window.__mvLink && window.__mvLink()");
+    }
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
+/// minivault:// opens this app (app.setAsDefaultProtocolClient on Windows): HKCU, no admin.
+#[cfg(windows)]
+fn register_link_scheme() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let key = r"HKCU\Software\Classes\minivault";
+    let command = format!("\"{}\" \"%1\"", exe.display());
+    for args in [
+        vec!["add", key, "/ve", "/d", "URL:minivault", "/f"],
+        vec!["add", key, "/v", "URL Protocol", "/d", "", "/f"],
+        vec!["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &command, "/f"],
+    ] {
+        if let Err(e) = quiet(Command::new("reg").args(&args)).stdout(Stdio::null()).stderr(Stdio::null()).status() {
+            eprintln!("could not register minivault:// links: {e}");
+            return;
+        }
+    }
+}
+
 /// The one IPC entry point: the bridge sends every ported API method here. Runs off the main thread.
 #[tauri::command]
 async fn mv(app: tauri::State<'_, Arc<App>>, method: String, args: Vec<Value>) -> Result<Value, String> {
@@ -238,6 +271,19 @@ fn main() {
         }
     };
     println!("[v2] settings folder: {}", user_data.display());
+    // One MiniVault at a time: a second start hands its link (if any) to the running one.
+    let start_link = args.iter().find(|a| a.starts_with("minivault://")).cloned();
+    let listener = match instance::claim(&user_data, start_link.as_deref()) {
+        instance::Claim::Handed => return,
+        instance::Claim::First(l) => l,
+    };
+    // The real app (1.x's identity) answers minivault:// links; development builds never do,
+    // so links keep going to the installed MiniVault.
+    #[cfg(windows)]
+    if minivault_core::REAL_ID {
+        register_link_scheme();
+    }
+    let instance_dir = user_data.clone();
     let host = Arc::new(TauriHost { handle: Mutex::new(None) });
     struct Shared(Arc<TauriHost>);
     impl Host for Shared {
@@ -286,7 +332,7 @@ fn main() {
     // development build does not register the minivault: scheme or keep to one running copy, so
     // links clicked elsewhere keep going to the installed MiniVault; that comes with the real
     // identity in phase 7.
-    if let Some(link) = args.iter().find(|a| a.starts_with("minivault://")) {
+    if let Some(link) = &start_link {
         core.handle_link(link);
     }
 
@@ -327,6 +373,7 @@ fn main() {
     }
 
     let on_exit = core.clone();
+    let mut listener = listener;
     let ported = serde_json::to_string(PORTED).unwrap_or_else(|_| "[]".into());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -343,16 +390,30 @@ fn main() {
                 .initialization_script(&format!("const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"))
                 .build()?;
             *host.handle.lock().unwrap() = Some(app.handle().clone());
+            if let Some(listener) = listener.take() {
+                let (handle, core) = (app.handle().clone(), core.clone());
+                instance::serve(listener, move |link| deliver_link(&handle, &core, link.as_deref()));
+            }
             host.set_theme(&core.settings().theme);
             core.refresh_menu();
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while running MiniVault v2")
-        .run(move |_, event| {
+        .run(move |handle, event| match event {
             // When MiniVault closes: tell the team (leavePresence in main.ts).
-            if let tauri::RunEvent::Exit = event {
+            tauri::RunEvent::Exit => {
+                let _ = handle;
                 on_exit.leave_presence();
+                instance::release(&instance_dir);
             }
+            // macOS sends clicked minivault:// links as an event ('open-url' in main.ts).
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                for url in urls.iter().filter(|u| u.scheme() == "minivault") {
+                    deliver_link(handle, &on_exit, Some(url.as_str()));
+                }
+            }
+            _ => {}
         });
 }

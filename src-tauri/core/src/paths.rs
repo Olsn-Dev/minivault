@@ -15,6 +15,17 @@ pub const REAL_DIR_NAME: &str = "MiniVault";
 /// The userData folder: `override_dir` (MINIVAULT_USER_DATA, as in 1.x) or
 /// `<app data>/MiniVault v2 dev`. Refuses 1.x's own folder.
 pub fn user_data_dir(override_dir: Option<&str>, app_data: &Path) -> Result<PathBuf, String> {
+    user_data_dir_for(override_dir, app_data, crate::REAL_ID)
+}
+
+/// `real`: the real MiniVault, which uses 1.x's folder (`<app data>/MiniVault`) like 1.x does.
+pub fn user_data_dir_for(override_dir: Option<&str>, app_data: &Path, real: bool) -> Result<PathBuf, String> {
+    if real {
+        return Ok(match override_dir.filter(|d| !d.is_empty()) {
+            Some(d) => PathBuf::from(d),
+            None => app_data.join(REAL_DIR_NAME),
+        });
+    }
     let dir = match override_dir.filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
         None => app_data.join(DEV_DIR_NAME),

@@ -35,6 +35,11 @@ pub mod picture;
 /// with `minivault.betaClone`), never the folder 1.x works in.
 pub const BETA: bool = cfg!(feature = "beta");
 
+/// The real MiniVault (cargo feature `real-id`): 1.x's identity, settings folder and sign-in, so
+/// the update from 1.x carries everything over and 1.x can be put back. Development builds
+/// ("MiniVault v2 dev") never use that folder.
+pub const REAL_ID: bool = cfg!(feature = "real-id");
+
 thread_local! {
     static READ_ONLY_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

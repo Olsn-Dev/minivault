@@ -16,6 +16,8 @@ publish = false
 [features]
 # MiniVault Beta (tauri.beta.conf.json): view only, writes nothing to GitHub.
 beta = ["minivault-core/beta"]
+# The real MiniVault (tauri.release.conf.json): 1.x's identity and settings folder.
+real-id = ["minivault-core/real-id"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
