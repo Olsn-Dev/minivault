@@ -1916,7 +1916,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           onError={(error) => { setPanel(null); setDialog({ kind: 'error', error }); }} />
       )}
       {busy && <Busy text={busy} />}
-      {toast && <Toast text={toast} onDone={() => setToast(null)} />}
+      <Appear show={Boolean(toast)}>{() => <Toast text={toast!} onDone={() => setToast(null)} />}</Appear>
       {columnsAt && <ColumnsMenu columns={columns} at={columnsAt} onClose={() => setColumnsAt(null)} />}
     </div>
   );

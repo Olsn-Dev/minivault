@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { ErrorInfo, UpdateProgress, UpdateView } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, Toast } from './ui.tsx';
+import { Appear, Modal, Toast } from './ui.tsx';
 
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
@@ -112,7 +112,7 @@ export function UpdateProvider({ version, children }: { version: string; childre
         <div className="shell-main">{children}</div>
       </div>
       {open && update && <UpdateDialog update={update} onClose={() => setOpen(false)} />}
-      {toast && <Toast text={toast} onDone={() => setToast(null)} />}
+      <Appear show={Boolean(toast)}>{() => <Toast text={toast!} onDone={() => setToast(null)} />}</Appear>
     </Ctx.Provider>
   );
 }

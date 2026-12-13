@@ -8,7 +8,7 @@ import { I18nProvider, useI18n } from './i18n.tsx';
 import { NotConfigured, SignIn } from './SignIn.tsx';
 import { VaultPicker } from './VaultPicker.tsx';
 import { VaultView } from './VaultView.tsx';
-import { Brand, Toast } from './ui.tsx';
+import { Appear, Brand, Toast } from './ui.tsx';
 import { UpdateProvider } from './Update.tsx';
 import { setBeta } from './beta.ts';
 import { PrefsProvider, applyDensity, applyGlass, loadDensity, loadGlass } from './Prefs.tsx';
@@ -95,7 +95,7 @@ function App({ info }: { info: AppInfo }) {
 
   return <>
     {view()}
-    {toast && <Toast text={toast} onDone={() => setToast(null)} />}
+    <Appear show={Boolean(toast)}>{() => <Toast text={toast!} onDone={() => setToast(null)} />}</Appear>
   </>;
 
   function view() {

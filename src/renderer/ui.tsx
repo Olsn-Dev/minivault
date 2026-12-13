@@ -1,5 +1,5 @@
 // Small shared UI pieces.
-import { cloneElement, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
@@ -46,9 +46,11 @@ export function Modal(props: { title: string; children: ReactNode; footer: React
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [props.onClose]);
+  const box = useRef<HTMLDivElement>(null);
+  const onKeyDown = useDialogFocus(box);
   return (
     <div className="overlay" role="dialog" aria-modal="true" aria-label={props.title}>
-      <div className="modal" style={props.wide ? { maxWidth: 680 } : undefined}>
+      <div className="modal" ref={box} tabIndex={-1} onKeyDown={onKeyDown} style={props.wide ? { maxWidth: 680 } : undefined}>
         <header>{props.title}</header>
         <div className="body">{props.children}</div>
         <footer>{props.footer}</footer>
@@ -104,13 +106,44 @@ export function Skeleton({ kind = 'table', rows = 6 }: { kind?: 'table' | 'list'
   );
 }
 
-export function Toast({ text, onDone }: { text: string; onDone: () => void }) {
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled):not([type=hidden]), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Keyboard focus for a dialog: it moves into the dialog when it opens (to a field marked
+ * autoFocus, else to the dialog itself, never to a button that Enter would press by mistake),
+ * Tab and Shift+Tab stay inside it, and when it closes focus goes back to what had it before.
+ * Returns the keydown handler for the dialog box.
+ */
+export function useDialogFocus(box: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const el = box.current;
+    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    return () => {
+      // Only when nothing else took focus (a dialog opened from this one keeps it).
+      const now = document.activeElement;
+      if ((!now || now === document.body) && opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  return useCallback((e: ReactKeyboardEvent) => {
+    if (e.key !== 'Tab' || !box.current) return;
+    const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === box.current)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+  }, []);
+}
+
+export function Toast({ text, onDone, className }: { text: string; onDone: () => void; className?: string }) {
   useEffect(() => {
     // Longer messages stay a little longer, so there is time to read them.
     const id = setTimeout(onDone, Math.min(9000, Math.max(4000, text.length * 60)));
     return () => clearTimeout(id);
   }, [text]);
-  return <div className="toast" role="status">{text}</div>;
+  return <div className={`toast${className ? ` ${className}` : ''}`} role="status">{text}</div>;
 }
 
 export function LanguagePicker() {

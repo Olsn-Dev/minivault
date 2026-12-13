@@ -2,7 +2,7 @@
 // or jumping to a file. Everything it does is also available elsewhere in the window.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from './i18n.tsx';
-import { basename } from './ui.tsx';
+import { basename, useDialogFocus } from './ui.tsx';
 
 export interface PaletteCommand {
   id: string;
@@ -36,6 +36,8 @@ export function CommandPalette({ commands, files, onFile, onClose }: {
   const [q, setQ] = useState('');
   const [at, setAt] = useState(0);
   const list = useRef<HTMLUListElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const onKeyDown = useDialogFocus(box);
 
   const results = useMemo(() => {
     const query = q.trim();
@@ -68,7 +70,7 @@ export function CommandPalette({ commands, files, onFile, onClose }: {
   let lastGroup = '';
   return (
     <div className="overlay palette-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label={t('palette.title')}>
+      <div className="palette" ref={box} tabIndex={-1} onKeyDown={onKeyDown} role="dialog" aria-modal="true" aria-label={t('palette.title')}>
         <input autoFocus type="search" value={q} placeholder={t('palette.placeholder')} aria-label={t('palette.title')}
           role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={results[at] ? `pal-${at}` : undefined}
           onChange={(e) => setQ(e.target.value)}
