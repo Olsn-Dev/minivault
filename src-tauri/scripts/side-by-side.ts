@@ -105,13 +105,15 @@ const env = {
   MINIVAULT_GOOGLE_API: drive.url,
 };
 
-const one = await prepare('electron');
+// MINIVAULT_SIDE_ONLY=v2 starts only v2 (for looking at v2's own UI).
+const onlyV2 = process.env.MINIVAULT_SIDE_ONLY === 'v2';
+const one = onlyV2 ? null : await prepare('electron');
 const two = await prepare('tauri');
 const children: ChildProcess[] = [
-  spawn(electron, ['.'], { cwd: repoRoot, env: { ...env, MINIVAULT_USER_DATA: one.userData }, stdio: 'inherit' }),
+  ...(one ? [spawn(electron, ['.'], { cwd: repoRoot, env: { ...env, MINIVAULT_USER_DATA: one.userData }, stdio: 'inherit' })] : []),
   spawn(v2Bin, [], { cwd: path.join(repoRoot, 'src-tauri'), env: { ...env, MINIVAULT_USER_DATA: two.userData }, stdio: 'inherit' }),
 ];
-console.log(JSON.stringify({ root, github: gh.url, electron: children[0].pid, tauri: children[1].pid }));
+console.log(JSON.stringify({ root, github: gh.url, electron: one ? children[0]!.pid : null, tauri: children[children.length - 1]!.pid }));
 
 const shutdown = async () => {
   for (const c of children) c.kill();

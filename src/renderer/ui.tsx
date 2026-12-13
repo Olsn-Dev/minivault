@@ -88,7 +88,7 @@ export function Skeleton({ kind = 'table', rows = 6 }: { kind?: 'table' | 'list'
         return kind === 'table' ? (
           <div className="sk-row" key={i} aria-hidden="true">
             <span className="sk box" />
-            <span className="sk thumb" />
+            <span className="sk img" />
             <span className="sk line" style={w} />
             <span className="sk pill" />
           </div>

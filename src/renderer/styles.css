@@ -309,7 +309,7 @@ button.link-figure:hover span { color: var(--text); }
 /* In: a short drop into place. Out (Appear adds .leaving): a quicker fade, without taking clicks. */
 .banner { animation: banner-in var(--dur) var(--ease-out); }
 .banner.leaving { animation: leave var(--dur-fast) ease-in forwards; pointer-events: none; }
-@keyframes banner-in { from { transform: translateY(-4px); opacity: 0.4; } }
+@keyframes banner-in { from { transform: translateY(-4px); opacity: 0.85; } }
 @keyframes leave { to { opacity: 0; } }
 
 .content { flex: 1; display: flex; min-height: 0; padding: 0 24px 12px; gap: 14px; }
@@ -375,16 +375,16 @@ td.check, th.check { width: 40px; padding-right: 0; }
 .sk-row:nth-child(2n) .sk { animation-delay: -0.4s; }
 .sk-row:nth-child(3n) .sk { animation-delay: -0.8s; }
 .sk.box { width: 16px; height: 16px; border-radius: 4px; }
-.sk.thumb { width: 36px; height: 27px; }
+.sk.img { width: 36px; height: 27px; }
 .sk.dot { width: 26px; height: 26px; border-radius: 50%; }
 .sk.line { flex: 0 1 var(--w, 40%); }
 .sk.line.sub { height: 7px; opacity: 0.7; }
 .sk.pill { width: 72px; height: 18px; border-radius: 999px; margin-left: auto; }
 .sk-text { display: flex; flex-direction: column; gap: 7px; flex: 1; min-width: 0; }
-.sk-text .sk.line { width: var(--w, 40%); }
+.sk-text .sk.line { flex: none; width: var(--w, 40%); }
 .skeleton.list .sk-row { align-items: flex-start; padding: 12px 16px; min-height: 64px; }
 :root[data-density="compact"] .sk-row { padding-top: 3px; padding-bottom: 3px; min-height: 28px; }
-:root[data-density="compact"] .sk.thumb { width: 28px; height: 20px; }
+:root[data-density="compact"] .sk.img { width: 28px; height: 20px; }
 @keyframes sk-breathe { from { opacity: 0.55; } to { opacity: 0.95; } }
 .sk-caption { padding: 12px 16px 4px; }
 
@@ -399,7 +399,10 @@ td.check, th.check { width: 40px; padding-right: 0; }
 .empty-state.ok p { color: var(--text); }
 .list .empty-state { padding: 24px 16px; }
 .fade-in { animation: fade-in var(--dur-fast) var(--ease-out); }
-@keyframes fade-in { from { opacity: 0.5; } }
+/* Never far from visible: a window in the background pauses animations (seen in WKWebView: a
+   tab froze at half opacity), so anything that can appear while the window is hidden starts at
+   85 % and lets movement carry the change. */
+@keyframes fade-in { from { opacity: 0.85; } }
 .status-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .status-cell .link { font-size: 11.5px; }
 .small-btn { height: 24px; padding: 0 9px; font-size: 11.5px; border-radius: 6px; }
@@ -1126,18 +1129,18 @@ button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
 /* Menus grow from the button that opened them (above it, to the right; a context menu from its top left corner). */
 .menu { transform-origin: bottom right; animation: menu-in var(--dur-fast) var(--ease-out); }
 .menu.ctx { transform-origin: top left; }
-@keyframes menu-in { from { transform: scale(0.97); opacity: 0.4; } }
+@keyframes menu-in { from { transform: scale(0.97); opacity: 0.85; } }
 /* A toast rises a little into place and fades out when it is done. */
 .toast { animation: toast-in var(--dur) var(--ease-out); }
 .toast.leaving { animation: leave var(--dur-fast) ease-in forwards; }
-@keyframes toast-in { from { transform: translate(-50%, 8px); opacity: 0.4; } }
+@keyframes toast-in { from { transform: translate(-50%, 8px); opacity: 0.85; } }
 .palette { animation: rise 200ms var(--ease-out-strong); }
 /* Status pills: a dot or a lock in the pill's colour, never colour alone. A pill whose status just
    changed blinks once (opacity only); reduced motion shows the new status at once. */
 .pill .icon-svg { margin-left: -2px; }
 .pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .pill.changed { animation: pill-flash var(--dur) var(--ease-out); }
-@keyframes pill-flash { from { opacity: 0.35; } }
+@keyframes pill-flash { from { opacity: 0.55; } }
 /* Pill and tag text a fifth of the way toward the text colour: at least 4.9:1 on its own tint in
    both themes (the pure hues measured 3.9–4.2:1, too low for 11.5 px text). */
 .pill.available, .tag.ok { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
@@ -1146,8 +1149,6 @@ button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
 .pill.local, .tag.warn { color: color-mix(in srgb, var(--orange) 80%, var(--text)); }
 
 /* ----- v2 motion: tabs and folds ----- */
-/* A new tab fades in (opacity only: the user is in a task, nothing slides). */
-.content > * { animation: fade-in var(--dur-fast) var(--ease-out); }
 /* Folds: the arrow turns, the opened part drops in a little. Closing is instant. */
 .chev { display: inline-block; transition: transform 160ms var(--ease-out); }
 [aria-expanded="true"] > .chev { transform: rotate(90deg); }
