@@ -200,7 +200,7 @@ and the result needs screenshots and the user's approval like every UI change.
      transparent background cut to the tile (macOS draws no tile of its own for a non-Liquid-Glass
      icon; check that the corner radius and margin match macOS's grid, about 10 % margin), and
      every size made from the 2000 px original (`tauri icon` can generate the set from one PNG).
-   - Which tile goes in the icon: dark by default; ask the user. macOS 26 can also show a light,
+   - Which tile goes in the icon: the dark one (`new-logo-dark.webp`), chosen by the user 2026-12-14. macOS 26 can also show a light,
      dark and tinted icon from an Icon Composer file; that is a later option, not needed for v2.
    - Check at 16 and 32 px (taskbar, Finder list): the rivets and gold edge may turn to noise; a
      simplified small size (cube and ring only) may be needed.
