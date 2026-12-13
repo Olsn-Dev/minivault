@@ -487,9 +487,7 @@ td.check, th.check { width: 40px; padding-right: 0; }
 .modal h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
 /* Movement only: a window in the background pauses animations, and nothing may stay invisible. */
 @keyframes rise { from { transform: translateY(8px) scale(0.985); } }
-/* The dimmed backdrop fades in by its colour only: its blur is never animated, and the dialog on it is never see-through. */
-.overlay { animation: overlay-in var(--dur) linear; }
-@keyframes overlay-in { from { background-color: transparent; } }
+/* The dimmed backdrop and its blur are never animated; the dialog on it only moves (rise), so it is never see-through. */
 .modal:focus, .palette:focus { outline: none; }
 .warnbox { background: color-mix(in srgb, var(--red) 12%, var(--surface)); color: var(--text); border: 1px solid color-mix(in srgb, var(--red) 35%, transparent); border-radius: 10px; padding: 12px 14px; line-height: 1.5; }
 .infobox { background: color-mix(in srgb, var(--brand) 12%, var(--surface)); color: var(--text); border: 1px solid color-mix(in srgb, var(--brand) 35%, transparent); border-radius: 10px; padding: 12px 14px; line-height: 1.5; }
@@ -765,7 +763,7 @@ th.col-head:hover .col-resize::after { background: var(--line-strong); }
   .fig-icon.live::after { animation: none !important; opacity: 0; }
   .spinner { animation-duration: 0.7s !important; animation-iteration-count: infinite !important; }
   .sk { animation: none !important; opacity: 0.7; }
-  .fade-in, .banner, .toast, .modal, .overlay, .menu { animation: fade-in var(--dur-fast) linear !important; }
+  .fade-in, .banner, .toast, .menu { animation: fade-in var(--dur-fast) linear !important; }
   .leaving { animation: leave var(--dur-fast) linear forwards !important; }
 }
 /* Increase contrast: stronger lines and secondary text. */
@@ -1158,6 +1156,6 @@ button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
 /* ----- v2 motion: small receipts ----- */
 /* A press is felt: the button gives a little while held. Links and the overview tiles keep their own feel. */
 button { transition: background 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out, transform 80ms ease-out; }
-button:active:not(:disabled):not(.link):not(.ov-tile) { transform: scale(0.98); }
+button:active:not(:disabled):not(.link):not(.ov-tile):not(.menu button) { transform: scale(0.98); }
 /* Dragging files over the list: the folder row they would land in lights up. */
 tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(--surface)); color: var(--text); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--blue) 55%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--blue) 55%, transparent); }

@@ -1938,7 +1938,9 @@ function StatePill({ file, online, name, ownerOnline }: { file: FileEntry; onlin
     : file.lockState === 'locked-by-other' ? 'other'
     : 'available';
   const was = useRef(kind);
-  const changed = was.current !== kind;
+  // Only while the window has focus (a hidden window pauses the blink half-way), and not when
+  // going offline or back, which changes every row at once.
+  const changed = was.current !== kind && kind !== 'unknown' && was.current !== 'unknown' && document.hasFocus();
   was.current = kind;
   const cls = (k: string) => `pill ${k}${changed ? ' changed' : ''}`;
   const dot = <span className="pill-dot" aria-hidden="true" />;
