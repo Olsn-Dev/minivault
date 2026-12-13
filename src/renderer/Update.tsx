@@ -181,7 +181,7 @@ function UpdateDialog({ update, onClose }: { update: UpdateView; onClose(): void
           <b>{progress?.phase === 'installing' ? t('update.installing') : t('update.downloading', { percent })}</b>
         </div>
       )}
-      {error && <div className="warnbox">{tErr(error)}</div>}
+      {error && <div className="warnbox" role="alert">{tErr(error)}</div>}
     </Modal>
   );
 }

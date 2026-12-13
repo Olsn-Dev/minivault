@@ -449,7 +449,7 @@ export function CompareDialog({ path, a, b, onClose }: { path: string; a: Histor
 
   return (
     <Modal title={t('compare.title', { file: basename(path) })} onClose={onClose} wide footer={<button onClick={onClose}>{t('common.close')}</button>}>
-      {error && <div className="warnbox">{tErr(error)}</div>}
+      {error && <div className="warnbox" role="alert">{tErr(error)}</div>}
       <div className="compare">
         {side(older, left)}
         {side(newer, right)}
@@ -652,7 +652,7 @@ function ConnectionTest() {
         <span className="grow muted small">{t('settings.testHint')}</span>
         <button onClick={() => void go()} disabled={running}>{running ? t('settings.testing') : t('settings.test')}</button>
       </div>
-      {failed && <div className="warnbox">{tErr(failed)}</div>}
+      {failed && <div className="warnbox" role="alert">{tErr(failed)}</div>}
       {steps && (
         <ul className="conn-steps">
           {steps.map((s) => (

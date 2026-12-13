@@ -251,7 +251,7 @@ export function TeamDialog({ owner, repo, me, onClose, onToast }: {
 
   return (
     <Modal title={t('team.title', { repo: `${owner}/${repo}` })} onClose={onClose} wide footer={<button className="primary" onClick={onClose}>{t('common.close')}</button>}>
-      {error && <p className="warnbox">{tErr(error)}</p>}
+      {error && <p className="warnbox" role="alert">{tErr(error)}</p>}
       {!team ? (!error && <div className="empty"><span className="spinner" /></div>) : (
         <>
           <h4>{t('team.members')}</h4>

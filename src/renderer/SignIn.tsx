@@ -66,7 +66,7 @@ export function SignIn({ onSignedIn, oldSignIn }: { onSignedIn(user: GitHubUser)
             {oldSignIn && <div className="infobox">{t('signin.newApp')}</div>}
             <p className="muted">{t('signin.text')}</p>
             <p className="muted small">{t('signin.access')}</p>
-            {error && <div className="warnbox">{tErr(error)}</div>}
+            {error && <div className="warnbox" role="alert">{tErr(error)}</div>}
             <label className="row" style={{ alignItems: 'flex-start' }}>
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
               <span>

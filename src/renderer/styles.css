@@ -306,6 +306,11 @@ button.link-figure:hover span { color: var(--text); }
 .banner.warn { background: color-mix(in srgb, var(--orange) 12%, var(--surface)); border-color: color-mix(in srgb, var(--orange) 35%, transparent); }
 .banner.info { background: color-mix(in srgb, var(--brand) 12%, var(--surface)); border-color: color-mix(in srgb, var(--brand) 35%, transparent); }
 .banner button { height: 28px; background: var(--surface); flex-shrink: 0; white-space: nowrap; }
+/* In: a short drop into place. Out (Appear adds .leaving): a quicker fade, without taking clicks. */
+.banner { animation: banner-in var(--dur) var(--ease-out); }
+.banner.leaving { animation: leave var(--dur-fast) ease-in forwards; pointer-events: none; }
+@keyframes banner-in { from { transform: translateY(-4px); opacity: 0.4; } }
+@keyframes leave { to { opacity: 0; } }
 
 .content { flex: 1; display: flex; min-height: 0; padding: 0 24px 12px; gap: 14px; }
 .table-wrap {
@@ -753,7 +758,8 @@ th.col-head:hover .col-resize::after { background: var(--line-strong); }
   .fig-icon.live::after { animation: none !important; opacity: 0; }
   .spinner { animation-duration: 0.7s !important; animation-iteration-count: infinite !important; }
   .sk { animation: none !important; opacity: 0.7; }
-  .fade-in { animation: fade-in var(--dur-fast) linear !important; }
+  .fade-in, .banner, .toast, .modal, .overlay, .menu { animation: fade-in var(--dur-fast) linear !important; }
+  .leaving { animation: leave var(--dur-fast) linear forwards !important; }
 }
 /* Increase contrast: stronger lines and secondary text. */
 @media (prefers-contrast: more) {

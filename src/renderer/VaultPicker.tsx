@@ -202,7 +202,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
             </label>
           </div>}
 
-          {error && <div className="warnbox">{tErr(error)}</div>}
+          {error && <div className="warnbox" role="alert">{tErr(error)}</div>}
 
           <div className="row">
             <button className="link" onClick={onSignOut}>{t('common.signOut')}</button>

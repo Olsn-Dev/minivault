@@ -1,9 +1,30 @@
 // Small shared UI pieces.
-import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { cloneElement, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
 import { Icon, type IconName } from './icons.tsx';
+
+/**
+ * Shows the element while `show` is true and lets it leave softly: when `show` turns false the
+ * last rendered element stays for `ms` with the class "leaving" (its CSS fades it out), then goes.
+ * The element is a function so it is only built while its data exists. A timer, not
+ * `animationend`, removes it, so it also goes when the animation never runs (a window in the
+ * background, reduced motion).
+ */
+export function Appear({ show, ms = 140, children }: { show: boolean; ms?: number; children: () => ReactElement<{ className?: string }> }) {
+  const last = useRef<ReactElement<{ className?: string }> | null>(null);
+  const [, gone] = useState(0);
+  if (show) last.current = children();
+  useEffect(() => {
+    if (show || !last.current) return;
+    const id = setTimeout(() => { last.current = null; gone((n) => n + 1); }, ms);
+    return () => clearTimeout(id);
+  }, [show, ms]);
+  const el = last.current;
+  if (!el) return null;
+  return show ? el : cloneElement(el, { className: `${el.props.className ?? ''} leaving`, 'aria-hidden': true } as { className: string });
+}
 
 /**
  * An empty list that says what belongs there and, when there is an obvious next step, offers it.

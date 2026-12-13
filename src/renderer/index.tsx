@@ -107,7 +107,7 @@ function App({ info }: { info: AppInfo }) {
         <div className="center">
           <div className="card stack">
             <Brand />
-            <div className="warnbox">{tErr(screen.error)}</div>
+            <div className="warnbox" role="alert">{tErr(screen.error)}</div>
             <div className="row"><button className="primary" onClick={boot}>{t('common.retry')}</button></div>
           </div>
         </div>

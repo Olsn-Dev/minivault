@@ -10,7 +10,7 @@ import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } from './Columns.tsx';
-import { Busy, EmptyState, LanguagePicker, Modal, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
+import { Appear, Busy, EmptyState, LanguagePicker, Modal, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
@@ -1522,58 +1522,59 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           <span className="grow">{t('beta.banner')}</span>
         </div>
       )}
-      {offline && (
-        <div className="banner danger">
+      {/* Banners come in and leave softly (Appear). Problems are announced at once (alert), the rest politely (status). */}
+      <Appear show={Boolean(offline)}>{() => (
+        <div className="banner danger" role="alert">
           <b>{t('vault.offlineTitle')}</b>
-          <span className="grow">{t('vault.offlineText')} <span className="small">({tErr(offline)})</span></span>
+          <span className="grow">{t('vault.offlineText')} <span className="small">({tErr(offline!)})</span></span>
           <button onClick={() => refresh(true)}>{t('common.retry')}</button>
         </div>
-      )}
-      {status?.interrupted && (
-        <div className="banner warn">
+      )}</Appear>
+      <Appear show={Boolean(status?.interrupted)}>{() => (
+        <div className="banner warn" role="status">
           <b>{t('vault.interruptedTitle')}</b>
           <span className="grow">{t('vault.interruptedText')}</span>
           <button onClick={repair}>{t('vault.repair')}</button>
         </div>
-      )}
-      {status?.pending && (
-        <div className="banner warn">
+      )}</Appear>
+      <Appear show={Boolean(status?.pending)}>{() => (
+        <div className="banner warn" role="status">
           <b>{t('vault.pendingTitle')}</b>
-          <span className="grow">{t('vault.pendingText', { count: status.pending.unlock.length })}</span>
+          <span className="grow">{t('vault.pendingText', { count: status!.pending!.unlock.length })}</span>
           <button onClick={resume} disabled={!online}>{t('vault.pendingRetry')}</button>
         </div>
-      )}
-      {newFiles.length > 0 && !newHidden && !viewOnly && (
-        <div className="banner warn">
+      )}</Appear>
+      <Appear show={newFiles.length > 0 && !newHidden && !viewOnly}>{() => (
+        <div className="banner warn" role="status">
           <b>{t('vault.newFilesTitle')}</b>
           <span className="grow">{t('vault.newFilesText', { count: newFiles.length })}</span>
           <button onClick={() => { setStatusFilter('new'); setTab('files'); }}>{t('checkout.oldShow')}</button>
           <button onClick={() => setDialog({ kind: 'checkin', paths: newFiles, extra: [] })} disabled={!online}>{t('action.checkin')}…</button>
           <button className="link" onClick={() => setNewHidden(true)}>{t('common.dismiss')}</button>
         </div>
-      )}
-      {usage && usageRatio >= 0.8 && !storageHidden && (
-        <div className={usageRatio >= 0.95 ? 'banner danger' : 'banner warn'}>
+      )}</Appear>
+      <Appear show={Boolean(usage) && usageRatio >= 0.8 && !storageHidden}>{() => (
+        <div className={usageRatio >= 0.95 ? 'banner danger' : 'banner warn'} role={usageRatio >= 0.95 ? 'alert' : 'status'}>
           <b>{t(usageRatio >= 0.95 ? 'storage.fullTitle' : 'storage.warnTitle')}</b>
           <span className="grow">{t(driveQuota ? 'storage.driveWarnText' : 'storage.warnText', { used: bytes(usedBytes), quota: bytes(quota), percent: Math.round(usageRatio * 100) })}</span>
           <button onClick={() => setPanel({ kind: 'storage' })}>{t('storage.details')}</button>
           <button className="link" onClick={() => setStorageHidden(true)}>{t('common.dismiss')}</button>
         </div>
-      )}
-      {!oldHidden && myOld.length > 0 && (
-        <div className="banner warn">
+      )}</Appear>
+      <Appear show={!oldHidden && myOld.length > 0}>{() => (
+        <div className="banner warn" role="status">
           <span className="grow">{t('checkout.oldText', { count: myOld.length, days: OLD_CHECKOUT_DAYS })}</span>
           <button onClick={() => { setMyOnly(true); setTab('files'); }}>{t('checkout.oldShow')}</button>
           <button className="link" onClick={() => setOldHidden(true)}>{t('common.dismiss')}</button>
         </div>
-      )}
-      {backupDir && (
-        <div className="banner info">
+      )}</Appear>
+      <Appear show={Boolean(backupDir)}>{() => (
+        <div className="banner info" role="status">
           <span className="grow">{t('vault.backupText')}</span>
-          <button onClick={() => mv.openBackup(backupDir)}>{t('vault.backupShow')}</button>
+          <button onClick={() => mv.openBackup(backupDir!)}>{t('vault.backupShow')}</button>
           <button className="link" onClick={() => setBackupDir(null)}>{t('common.dismiss')}</button>
         </div>
-      )}
+      )}</Appear>
 
       <div className="content">
         {tab === 'structure' && (
@@ -1982,7 +1983,7 @@ function HistoryPanel({ path, mode, onClose, lang, mine, onRestored, onError, no
         <button onClick={onClose} aria-label={t('common.close')}>✕</button>
       </header>
       <div className="body">
-        {error && <div className="warnbox" style={{ margin: 10 }}>{tErr(error)}</div>}
+        {error && <div className="warnbox" role="alert" style={{ margin: 10 }}>{tErr(error)}</div>}
         {saved && <div className="banner info" style={{ margin: 10 }}>{t('history.saved', { file: saved })}</div>}
         {mode === 'comments' && notes}
         {mode === 'history' && <SnapshotList path={path} mine={mine} onRestored={onRestored} onError={onError} lang={lang} />}
