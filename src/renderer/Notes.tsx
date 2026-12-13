@@ -6,7 +6,7 @@ import { isFileTarget } from '../shared/targets.ts';
 import { mentions } from '../core/workflow.ts';
 import { MAX_IMAGE_BASE64, MAX_IMAGES } from '../core/limits.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename, dirname, StickyBar } from './ui.tsx';
+import { Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
 
 export interface Person {
   login: string;
@@ -358,7 +358,7 @@ export function TodoTab({ notes, offline, byPath, filter, actions, targets, top 
   const { t } = useI18n();
   const [show, setShow] = useState<Show>('open');
   const [whose, setWhose] = useState<Whose>('all');
-  if (!notes) return <div className="empty"><span className="spinner" /></div>;
+  if (!notes) return <Skeleton kind="list" rows={4} />;
 
   const todos = notes.filter((n) => n.todo);
   const open = todos.filter((n) => !n.done).length;
@@ -431,7 +431,7 @@ export function CommentsTab({ notes, offline, filter, actions, targets, unread }
   const { t } = useI18n();
   // Start on the unread ones when there are any.
   const [show, setShow] = useState<CommentsShow>(() => (unread.total > 0 ? 'unread' : 'all'));
-  if (!notes) return <div className="empty"><span className="spinner" /></div>;
+  if (!notes) return <Skeleton kind="list" rows={4} />;
 
   const meLower = actions.me.toLowerCase();
   const mentionsMe = (n: Note) => n.author !== actions.me && (mentions(n.text).includes(meLower) || n.assignee === actions.me);

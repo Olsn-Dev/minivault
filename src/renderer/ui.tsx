@@ -1,5 +1,5 @@
 // Small shared UI pieces.
-import { useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
@@ -27,6 +27,43 @@ export function Busy({ text }: { text: string }) {
       <div className="busy-box">
         <span className="spinner" /> {text}
       </div>
+    </div>
+  );
+}
+
+// Widths of the placeholder lines, so the rows don't all look the same. Fixed, not random, so a
+// re-render doesn't make them jump.
+const SK_WIDTHS = ['46%', '34%', '58%', '40%', '52%', '30%', '44%', '62%'];
+
+/**
+ * Placeholder rows shown while a list loads, shaped like the rows that will replace them:
+ * 'table' like a file row (checkbox, thumbnail, name, status), 'list' like a history or comment
+ * entry (avatar, two lines). Screen readers hear "Loading…" once.
+ */
+export function Skeleton({ kind = 'table', rows = 6 }: { kind?: 'table' | 'list'; rows?: number }) {
+  const { t } = useI18n();
+  return (
+    <div className={`skeleton ${kind}`} role="status" aria-busy="true" aria-label={t('busy.loading')}>
+      {Array.from({ length: rows }, (_, i) => {
+        const w = { '--w': SK_WIDTHS[i % SK_WIDTHS.length] } as CSSProperties;
+        const w2 = { '--w': SK_WIDTHS[(i + 3) % SK_WIDTHS.length] } as CSSProperties;
+        return kind === 'table' ? (
+          <div className="sk-row" key={i} aria-hidden="true">
+            <span className="sk box" />
+            <span className="sk thumb" />
+            <span className="sk line" style={w} />
+            <span className="sk pill" />
+          </div>
+        ) : (
+          <div className="sk-row" key={i} aria-hidden="true">
+            <span className="sk dot" />
+            <span className="sk-text">
+              <span className="sk line" style={w} />
+              <span className="sk line sub" style={w2} />
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

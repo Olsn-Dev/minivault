@@ -10,7 +10,7 @@ import type { ConnectionStep, ErrorInfo, PresenceMode, VersionView } from '../sh
 import { mv } from './api.ts';
 import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename, dirname, StickyBar } from './ui.tsx';
+import { Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
 import { DensityPicker, GlassPicker } from './Prefs.tsx';
 import { isBeta } from './beta.ts';
@@ -220,7 +220,7 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
     setTalking((s) => new Set([...s, c.id]));
     requestAnimationFrame(() => document.querySelector(`[data-change="${c.id}"]`)?.scrollIntoView({ block: 'nearest' }));
   }, [focus, Boolean(changes)]);
-  if (!changes) return <div className="empty"><span className="spinner" /></div>;
+  if (!changes) return <Skeleton kind="list" rows={4} />;
   const commentCount = (id: string) => (notes ?? []).filter((n) => n.path === changeTarget(id)).length;
   const toggleTalk = (id: string) => setTalking((s) => {
     const next = new Set(s);

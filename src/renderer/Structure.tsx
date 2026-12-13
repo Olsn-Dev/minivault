@@ -13,7 +13,7 @@ import { billOfMaterials, descendants, drawingHomes } from '../core/structure.ts
 import { description, partNumber, versionLabel } from '../core/labels.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, StickyBar, basename } from './ui.tsx';
+import { Modal, Skeleton, StickyBar, basename } from './ui.tsx';
 
 // ----- Preview pictures -----
 
@@ -213,7 +213,7 @@ export function StructureTab(props: Props) {
     return (p: string) => test(p, new Set([p]));
   }, [index, q]);
 
-  if (!index) return <div className="empty"><span className="spinner" /> {t('structure.loading')}</div>;
+  if (!index) return <><p className="sk-caption muted small">{t('structure.loading')}</p><Skeleton rows={8} /></>;
 
   const single = selected.size === 1 ? [...selected][0] : null;
   const singleNode = single ? index.nodes[single] : undefined;

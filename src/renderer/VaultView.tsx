@@ -10,7 +10,7 @@ import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } from './Columns.tsx';
-import { Busy, LanguagePicker, Modal, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
+import { Busy, LanguagePicker, Modal, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
@@ -1676,11 +1676,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
               }}>{t('columns.button')}</button>
             </StickyBar>
           )}
-          {!status && !offline && <div className="empty"><span className="spinner" /></div>}
+          {!status && !offline && <Skeleton rows={8} />}
           {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
           {status && fileCount > 0 && shown.length === 0 && statusFilter !== 'all' && <div className="empty">{t('filter.none')}</div>}
           {shown.length > 0 && (
-            <table>
+            <table className="fade-in">
               <thead>
                 <tr>
                   <th className="check">
@@ -1992,7 +1992,7 @@ function HistoryPanel({ path, mode, onClose, lang, mine, onRestored, onError, no
             )}
           </div>
         )}
-        {mode === 'history' && !entries && !error && <div className="empty"><span className="spinner" /></div>}
+        {mode === 'history' && !entries && !error && <Skeleton kind="list" rows={4} />}
         {mode === 'history' && entries?.map((e, i) => (
           <div className="hist" key={e.commit}>
             <div className="row">

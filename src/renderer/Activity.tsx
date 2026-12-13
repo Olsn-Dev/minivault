@@ -1,13 +1,13 @@
 // The Activity tab: what the team has checked in, moved, deleted and released, newest first.
 import type { ActivityEntry } from '../core/vault.ts';
 import { useI18n } from './i18n.tsx';
-import { basename } from './ui.tsx';
+import { basename, Skeleton } from './ui.tsx';
 
 const MAX_FILES = 6;
 
 export function ActivityTab({ entries, seen, onFile }: { entries: ActivityEntry[] | null; seen: string | null; onFile(path: string): void }) {
   const { t, lang } = useI18n();
-  if (!entries) return <div className="empty"><span className="spinner" /></div>;
+  if (!entries) return <Skeleton kind="list" rows={6} />;
   if (!entries.length) return <div className="empty">{t('activity.empty')}</div>;
   const locale = lang === 'sv' ? 'sv-SE' : 'en-GB';
   const day = (d: Date) => {
@@ -20,7 +20,7 @@ export function ActivityTab({ entries, seen, onFile }: { entries: ActivityEntry[
   };
   let lastDay = '';
   return (
-    <div className="activity">
+    <div className="activity fade-in">
       {entries.map((e) => {
         const d = new Date(e.date);
         const label = day(d);

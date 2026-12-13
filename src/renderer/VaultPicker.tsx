@@ -3,7 +3,7 @@ import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
 import type { ErrorInfo, VaultRef } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Brand, Busy } from './ui.tsx';
+import { Brand, Busy, Skeleton } from './ui.tsx';
 import { isBeta } from './beta.ts';
 
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -134,7 +134,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
                 <button className="icon" title={t('action.refresh')} aria-label={t('action.refresh')} onClick={loadRepos}>⟳</button>
               </div>
               <div className="list">
-                {repos === null && <div className="empty"><span className="spinner" /></div>}
+                {repos === null && <Skeleton kind="list" rows={4} />}
                 {repos !== null && shown.length === 0 && <div className="empty">{t('picker.noRepos')}</div>}
                 {shown.map((r) => (
                   <div key={r.fullName} className={`list-item ${selected?.fullName === r.fullName ? 'selected' : ''}`} onClick={() => setSelected(r)}>
