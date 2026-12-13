@@ -149,9 +149,9 @@ function StepVisual({ step }: { step: StepKey }) {
     case 'checkout':
       return (
         <div className="guide-pills">
-          <span className="pill available">● {t('state.available')}</span>
-          <span className="pill mine">● {t('state.lockedByMe')}</span>
-          <span className="pill other">● {t('state.lockedByOther', { owner: 'Alex' })}</span>
+          <span className="pill available"><span className="pill-dot" aria-hidden="true" />{t('state.available')}</span>
+          <span className="pill mine"><Icon name="lock" size={12} />{t('state.lockedByMe')}</span>
+          <span className="pill other"><Icon name="lock" size={12} />{t('state.lockedByOther', { owner: 'Alex' })}</span>
         </div>
       );
     case 'save':
@@ -167,7 +167,7 @@ function StepVisual({ step }: { step: StepKey }) {
           <button className="primary" tabIndex={-1}>{t('action.checkin')}</button>
           <span className="tag warn">{t('tag.modified')}</span>
           <span>→</span>
-          <span className="pill available">● {t('state.available')}</span>
+          <span className="pill available"><span className="pill-dot" aria-hidden="true" />{t('state.available')}</span>
         </div>
       );
     case 'notes':

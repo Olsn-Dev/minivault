@@ -1924,19 +1924,33 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
 function StatePill({ file, online, name, ownerOnline }: { file: FileEntry; online: boolean; name(login: string): string; ownerOnline?: boolean }) {
   const { t } = useI18n();
+  // Which pill this is. When it changes (e.g. right after a check out) the new pill blinks once,
+  // so the action is seen to have worked; rows that did not change never move.
+  const kind = !file.tracked && file.lockState !== 'locked-by-other' ? 'local'
+    : !file.lockable ? 'none'
+    : !online ? 'unknown'
+    : file.lockState === 'locked-by-me' ? 'mine'
+    : file.lockState === 'locked-by-other' ? 'other'
+    : 'available';
+  const was = useRef(kind);
+  const changed = was.current !== kind;
+  was.current = kind;
+  const cls = (k: string) => `pill ${k}${changed ? ' changed' : ''}`;
+  const dot = <span className="pill-dot" aria-hidden="true" />;
+  const lock = <Icon name="lock" size={12} />;
   // Never checked in: only this computer has it, so nobody can check it out or lock it yet.
-  if (!file.tracked && file.lockState !== 'locked-by-other') return <span className="pill local">● {t('state.onlyHere')}</span>;
-  if (!file.lockable) return <span className="muted small">{t('state.notLockable')}</span>;
-  if (!online) return <span className="pill unknown">{t('state.unknown')}</span>;
-  if (file.lockState === 'locked-by-me') return <span className="pill mine">● {t('state.lockedByMe')}</span>;
-  if (file.lockState === 'locked-by-other') {
+  if (kind === 'local') return <span key={kind} className={cls('local')}>{dot}{t('state.onlyHere')}</span>;
+  if (kind === 'none') return <span className="muted small">{t('state.notLockable')}</span>;
+  if (kind === 'unknown') return <span key={kind} className={cls('unknown')}>{t('state.unknown')}</span>;
+  if (kind === 'mine') return <span key={kind} className={cls('mine')}>{lock}{t('state.lockedByMe')}</span>;
+  if (kind === 'other') {
     return (
-      <span className="pill other">● {t('state.lockedByOther', { owner: name(file.lock!.owner) })}
+      <span key={kind} className={cls('other')}>{lock}{t('state.lockedByOther', { owner: name(file.lock!.owner) })}
         {ownerOnline !== undefined && <span className={`presence-dot${ownerOnline ? ' on' : ''}`} title={t(ownerOnline ? 'presence.online' : 'presence.away')} />}
       </span>
     );
   }
-  return <span className="pill available">● {t('state.available')}</span>;
+  return <span key={kind} className={cls('available')}>{dot}{t('state.available')}</span>;
 }
 
 function HistoryPanel({ path, mode, onClose, lang, mine, onRestored, onError, notes, tracked }: {

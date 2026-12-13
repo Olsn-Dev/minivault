@@ -1132,3 +1132,15 @@ button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
 .toast.leaving { animation: leave var(--dur-fast) ease-in forwards; }
 @keyframes toast-in { from { transform: translate(-50%, 8px); opacity: 0.4; } }
 .palette { animation: rise 200ms var(--ease-out-strong); }
+/* Status pills: a dot or a lock in the pill's colour, never colour alone. A pill whose status just
+   changed blinks once (opacity only); reduced motion shows the new status at once. */
+.pill .icon-svg { margin-left: -2px; }
+.pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.pill.changed { animation: pill-flash var(--dur) var(--ease-out); }
+@keyframes pill-flash { from { opacity: 0.35; } }
+/* Pill and tag text a fifth of the way toward the text colour: at least 4.9:1 on its own tint in
+   both themes (the pure hues measured 3.9–4.2:1, too low for 11.5 px text). */
+.pill.available, .tag.ok { color: color-mix(in srgb, var(--green) 80%, var(--text)); }
+.pill.mine { color: color-mix(in srgb, var(--blue) 80%, var(--text)); }
+.pill.other, .tag.bad { color: color-mix(in srgb, var(--red) 80%, var(--text)); }
+.pill.local, .tag.warn { color: color-mix(in srgb, var(--orange) 80%, var(--text)); }
