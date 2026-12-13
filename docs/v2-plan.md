@@ -185,6 +185,7 @@ UI changes need screenshots and the user's approval before they are pushed.
 8. **Copy and move several files:** select several files and copy or move them in one go.
 9. **Better folder handling:** smoother folder work overall, and new folders downloaded automatically when they are under a size limit.
 10. **"Checked out by me" and its buttons:** clearer, with colours for each status.
+11. **Scroll bars only while scrolling:** no scroll bar showing all the time; it appears when the user scrolls (or hovers the edge) and fades away after. On macOS this is the system behaviour once the custom `::-webkit-scrollbar` styling in `styles.css` is removed, and it then also follows the system setting (people who chose "always show" keep them). Windows (WebView2) shows them always by default, so there the thumb is transparent until the area is scrolled or hovered.
 
 ## New logo and app icon (from the user, 2026-12-14, planned, not started)
 
