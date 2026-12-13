@@ -10,7 +10,7 @@ import type { ConnectionStep, ErrorInfo, PresenceMode, VersionView } from '../sh
 import { mv } from './api.ts';
 import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
+import { EmptyState, Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
 import { DensityPicker, GlassPicker } from './Prefs.tsx';
 import { isBeta } from './beta.ts';
@@ -248,7 +248,7 @@ export function ChangesTab({ changes, byPath, selected, reviews, offline, filter
         <button className="primary" disabled={offline} onClick={() => setEditing('new')}>{t('eco.new')}</button>
       </StickyBar>
       {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
-      {list.length === 0 && <div className="empty">{t(changes.length ? 'eco.emptyShown' : 'eco.empty')}</div>}
+      {list.length === 0 && <EmptyState icon="changes" text={t(changes.length ? 'eco.emptyShown' : 'eco.empty')} />}
       {list.map((c) => {
         const releasable = c.files.filter((p) => byPath.get(p)?.tracked);
         const allReleased = releasable.length > 0 && releasable.every((p) => {

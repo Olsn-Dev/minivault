@@ -6,7 +6,7 @@ import { isFileTarget } from '../shared/targets.ts';
 import { mentions } from '../core/workflow.ts';
 import { MAX_IMAGE_BASE64, MAX_IMAGES } from '../core/limits.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
+import { EmptyState, Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
 
 export interface Person {
   login: string;
@@ -394,7 +394,7 @@ export function TodoTab({ notes, offline, byPath, filter, actions, targets, top 
         <span className="muted small">{t('todo.summary', { open, done: todos.length - open })}</span>
       </StickyBar>
       {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
-      {paths.length === 0 && <div className="empty">{t(todos.length === 0 ? 'todo.emptyAll' : show === 'done' ? 'todo.emptyDone' : 'todo.empty')}</div>}
+      {paths.length === 0 && <EmptyState icon="todo" text={t(todos.length === 0 ? 'todo.emptyAll' : show === 'done' ? 'todo.emptyDone' : 'todo.empty')} />}
       {paths.map((p) => (
         <div key={p} className="todo-group">
           <div className="todo-file">
@@ -457,7 +457,7 @@ export function CommentsTab({ notes, offline, filter, actions, targets, unread }
         {unread.total > 0 && <button className="link small" onClick={unread.markAllRead}>{t('unread.markAll')}</button>}
       </StickyBar>
       {offline && <div className="muted small notes-pad">{t('notes.offline')}</div>}
-      {list.length === 0 && <div className="empty">{t(all.length === 0 ? 'commentsTab.emptyAll' : show === 'unread' ? 'commentsTab.emptyUnread' : 'commentsTab.empty')}</div>}
+      {list.length === 0 && <EmptyState icon="comments" text={t(all.length === 0 ? 'commentsTab.emptyAll' : show === 'unread' ? 'commentsTab.emptyUnread' : 'commentsTab.empty')} />}
       {list.slice(0, MAX_SHOWN).map((n) => (
         <div key={n.id} className={unread.isUnread(n) ? 'comment-row new' : 'comment-row'}>
           <div className="todo-file">

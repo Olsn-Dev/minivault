@@ -13,7 +13,7 @@ import { billOfMaterials, descendants, drawingHomes } from '../core/structure.ts
 import { description, partNumber, versionLabel } from '../core/labels.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, Skeleton, StickyBar, basename } from './ui.tsx';
+import { EmptyState, Modal, Skeleton, StickyBar, basename } from './ui.tsx';
 
 // ----- Preview pictures -----
 
@@ -416,7 +416,7 @@ export function StructureTab(props: Props) {
         <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>
       </StickyBar>
       {roots.length === 0 && loose.length === 0 ? (
-        <div className="empty">{t('structure.empty')}</div>
+        <EmptyState icon="structure" text={t('structure.empty')} />
       ) : (
         <table className="tree-table">
           <thead>

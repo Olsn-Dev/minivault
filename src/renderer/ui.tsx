@@ -3,6 +3,21 @@ import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } fr
 import { LANGUAGES, isLang } from '../i18n/index.ts';
 import { useI18n } from './i18n.tsx';
 import { GuideButton, ThemePicker } from './Prefs.tsx';
+import { Icon, type IconName } from './icons.tsx';
+
+/**
+ * An empty list that says what belongs there and, when there is an obvious next step, offers it.
+ * 'ok' is for good news (nothing to fix), with a green tick. No motion: empty is calm.
+ */
+export function EmptyState({ icon, text, action, tone }: { icon: IconName; text: ReactNode; action?: ReactNode; tone?: 'ok' }) {
+  return (
+    <div className={`empty-state${tone ? ` ${tone}` : ''}`}>
+      <span className="empty-icon"><Icon name={tone === 'ok' ? 'check' : icon} size={22} /></span>
+      <p>{text}</p>
+      {action}
+    </div>
+  );
+}
 
 export function Modal(props: { title: string; children: ReactNode; footer: ReactNode; onClose?: () => void; wide?: boolean }) {
   useEffect(() => {

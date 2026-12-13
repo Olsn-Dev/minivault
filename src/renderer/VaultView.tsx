@@ -10,7 +10,7 @@ import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } from './Columns.tsx';
-import { Busy, LanguagePicker, Modal, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
+import { Busy, EmptyState, LanguagePicker, Modal, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
 import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
@@ -1677,8 +1677,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
             </StickyBar>
           )}
           {!status && !offline && <Skeleton rows={8} />}
-          {status && fileCount === 0 && shown.length === 0 && <div className="empty">{t('vault.empty')}</div>}
-          {status && fileCount > 0 && shown.length === 0 && statusFilter !== 'all' && <div className="empty">{t('filter.none')}</div>}
+          {status && fileCount === 0 && shown.length === 0 && (
+            <EmptyState icon="files" text={t('vault.empty')}
+              action={!viewOnly && <button className="primary" onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>} />
+          )}
+          {status && fileCount > 0 && shown.length === 0 && statusFilter !== 'all' && (
+            <EmptyState icon="files" text={t('filter.none')} action={<button onClick={() => setStatusFilter('all')}>{t('figure.showAll')}</button>} />
+          )}
           {shown.length > 0 && (
             <table className="fade-in">
               <thead>

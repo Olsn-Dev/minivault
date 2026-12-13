@@ -3,7 +3,7 @@ import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
 import type { ErrorInfo, VaultRef } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
-import { Brand, Busy, Skeleton } from './ui.tsx';
+import { Brand, Busy, EmptyState, Skeleton } from './ui.tsx';
 import { isBeta } from './beta.ts';
 
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
@@ -135,7 +135,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
               </div>
               <div className="list">
                 {repos === null && <Skeleton kind="list" rows={4} />}
-                {repos !== null && shown.length === 0 && <div className="empty">{t('picker.noRepos')}</div>}
+                {repos !== null && shown.length === 0 && <EmptyState icon="files" text={t('picker.noRepos')} />}
                 {shown.map((r) => (
                   <div key={r.fullName} className={`list-item ${selected?.fullName === r.fullName ? 'selected' : ''}`} onClick={() => setSelected(r)}>
                     <input type="radio" readOnly checked={selected?.fullName === r.fullName} aria-label={r.fullName} />

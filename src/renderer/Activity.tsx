@@ -1,14 +1,14 @@
 // The Activity tab: what the team has checked in, moved, deleted and released, newest first.
 import type { ActivityEntry } from '../core/vault.ts';
 import { useI18n } from './i18n.tsx';
-import { basename, Skeleton } from './ui.tsx';
+import { EmptyState, basename, Skeleton } from './ui.tsx';
 
 const MAX_FILES = 6;
 
 export function ActivityTab({ entries, seen, onFile }: { entries: ActivityEntry[] | null; seen: string | null; onFile(path: string): void }) {
   const { t, lang } = useI18n();
   if (!entries) return <Skeleton kind="list" rows={6} />;
-  if (!entries.length) return <div className="empty">{t('activity.empty')}</div>;
+  if (!entries.length) return <EmptyState icon="activity" text={t('activity.empty')} />;
   const locale = lang === 'sv' ? 'sv-SE' : 'en-GB';
   const day = (d: Date) => {
     const today = new Date();

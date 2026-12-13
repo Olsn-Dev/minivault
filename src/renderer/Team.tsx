@@ -8,7 +8,7 @@ import type { DismissedIssue, Note, Presence } from '../core/notes.ts';
 import { checkTarget } from '../shared/targets.ts';
 import type { MyStatus, MyStatusChoice, PresenceMode } from '../shared/api.ts';
 import { useI18n } from './i18n.tsx';
-import { Modal, basename, dirname } from './ui.tsx';
+import { EmptyState, Modal, basename, dirname } from './ui.tsx';
 import { NoteList, UnreadDot, useWhen, type NoteActions, type Unread } from './Notes.tsx';
 import { useSizeNote } from './Storage.tsx';
 
@@ -327,7 +327,7 @@ export function CheckTab({ issues, dismissed, notes, noteActions, unread, offlin
   return (
     <div className="check-tab">
       {open.length === 0
-        ? <div className="empty">{hidden.length ? t('check.allGoodHidden', { count: hidden.length }) : t('check.allGood')}</div>
+        ? <EmptyState icon="check" tone="ok" text={hidden.length ? t('check.allGoodHidden', { count: hidden.length }) : t('check.allGood')} />
         : <div className="notes-pad muted small">{t('check.intro')}</div>}
       {ORDER.map((k) => {
         const list = open.filter((i) => i.kind === k);
