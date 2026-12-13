@@ -367,9 +367,9 @@ export function PropertiesBox({ properties }: { properties?: Record<string, stri
   };
   return (
     <section className="notes-section">
-      <button className="hist-head fold" aria-expanded={open} onClick={toggle}>{open ? '▾' : '▸'} {t('props.title')} ({entries.length})</button>
+      <button className="hist-head fold" aria-expanded={open} onClick={toggle}><span className="chev" aria-hidden="true">▸</span> {t('props.title')} ({entries.length})</button>
       {open && (
-        <table className="props">
+        <table className="props fold-in">
           <tbody>{entries.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody>
         </table>
       )}

@@ -501,7 +501,7 @@ td.check, th.check { width: 40px; padding-right: 0; }
   font-weight: 500;
 }
 .progress { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-.progress > div { height: 100%; background: var(--blue); border-radius: 999px; transition: width 200ms; }
+.progress > div { height: 100%; width: 100%; background: var(--blue); transform-origin: left center; transition: transform 200ms var(--ease-out); }
 .notes { border: 1px solid var(--line); border-radius: 10px; max-height: 46vh; overflow: auto; }
 .notes section { padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .notes section:last-child { border-bottom: none; }
@@ -1144,3 +1144,12 @@ button.figure.link-figure:not(:disabled):hover { box-shadow: var(--shadow); }
 .pill.mine { color: color-mix(in srgb, var(--blue) 80%, var(--text)); }
 .pill.other, .tag.bad { color: color-mix(in srgb, var(--red) 80%, var(--text)); }
 .pill.local, .tag.warn { color: color-mix(in srgb, var(--orange) 80%, var(--text)); }
+
+/* ----- v2 motion: tabs and folds ----- */
+/* A new tab fades in (opacity only: the user is in a task, nothing slides). */
+.content > * { animation: fade-in var(--dur-fast) var(--ease-out); }
+/* Folds: the arrow turns, the opened part drops in a little. Closing is instant. */
+.chev { display: inline-block; transition: transform 160ms var(--ease-out); }
+[aria-expanded="true"] > .chev { transform: rotate(90deg); }
+.fold-in { animation: fold-in var(--dur) var(--ease-out); }
+@keyframes fold-in { from { transform: translateY(-4px); opacity: 0.5; } }

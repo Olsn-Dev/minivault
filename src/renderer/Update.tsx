@@ -177,7 +177,7 @@ function UpdateDialog({ update, onClose }: { update: UpdateView; onClose(): void
       )}
       {working && (
         <div className="stack" style={{ gap: 8 }}>
-          <div className="progress"><div style={{ width: `${progress?.phase === 'installing' ? 100 : percent}%` }} /></div>
+          <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress?.phase === 'installing' ? 100 : percent}><div style={{ transform: `scaleX(${(progress?.phase === 'installing' ? 100 : percent) / 100})` }} /></div>
           <b>{progress?.phase === 'installing' ? t('update.installing') : t('update.downloading', { percent })}</b>
         </div>
       )}

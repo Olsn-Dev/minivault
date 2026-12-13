@@ -342,9 +342,9 @@ export function CheckTab({ issues, dismissed, notes, noteActions, unread, offlin
       {hidden.length > 0 && (
         <section className="check-group">
           <button className="hist-head check-hidden-head" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
-            {showHidden ? '▾' : '▸'} {t('check.hiddenTitle', { count: hidden.length })}
+            <span className="chev" aria-hidden="true">▸</span> {t('check.hiddenTitle', { count: hidden.length })}
           </button>
-          {showHidden && hidden.map(row)}
+          {showHidden && <div className="fold-in">{hidden.map(row)}</div>}
         </section>
       )}
     </div>
