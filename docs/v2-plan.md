@@ -185,3 +185,37 @@ UI changes need screenshots and the user's approval before they are pushed.
 8. **Copy and move several files:** select several files and copy or move them in one go.
 9. **Better folder handling:** smoother folder work overall, and new folders downloaded automatically when they are under a size limit.
 10. **"Checked out by me" and its buttons:** clearer, with colours for each status.
+
+## New logo and app icon (from the user, 2026-12-14, planned, not started)
+
+The user's new mark: a steel cube inside a riveted ring, with a warm gold edge light. Two
+versions, kept as originals in `docs/v2-assets/`: `new-logo-dark.webp` (dark tile) and
+`new-logo-light.webp` (light tile), each 2000×2000. Only planned: nothing is built or replaced yet,
+and the result needs screenshots and the user's approval like every UI change.
+
+1. **App icon** (Dock, taskbar, installer, Finder): made from the new mark.
+   - Files to replace: `src-tauri/icons/` (32×32, 128×128, 128×128@2x, `icon.png`, `icon.icns`,
+     `icon.ico`), `build/icon.png` and `build/installer/icon.ico`; the spike's copies can stay.
+   - The originals are raster images on a white canvas with a drawn tile, so the icon needs a
+     transparent background cut to the tile (macOS draws no tile of its own for a non-Liquid-Glass
+     icon; check that the corner radius and margin match macOS's grid, about 10 % margin), and
+     every size made from the 2000 px original (`tauri icon` can generate the set from one PNG).
+   - Which tile goes in the icon: dark by default; ask the user. macOS 26 can also show a light,
+     dark and tinted icon from an Icon Composer file; that is a later option, not needed for v2.
+   - Check at 16 and 32 px (taskbar, Finder list): the rivets and gold edge may turn to noise; a
+     simplified small size (cube and ring only) may be needed.
+2. **The logo in the app** (sidebar, sign-in, vault picker, guide): today `assets/logo-mono.svg`
+   (used in `ui.tsx` Brand, `VaultView.tsx` sidebar, `Prefs.tsx` guide).
+   - The new mark is a detailed raster image; at 24–32 px in the sidebar it needs either a small
+     PNG/WebP at 2× and 3×, or a simplified SVG (cube in a ring) drawn from it. Recommended: an
+     SVG for the small sizes, so it stays sharp and can follow light and dark; the full raster
+     mark only where it is shown large (sign-in, about).
+   - Light and dark: the light tile in the light theme, the dark one in the dark theme.
+3. **GitHub documentation, at the v2 release** (not before): `README.md` banner
+   (`assets/banner.png`) and any logo in `docs/`, `assets/logo.png`/`logo.svg`/`icon.svg`, and the
+   release notes of `v2.0.0-beta.1`. 1.x keeps its icon until v2 is released, so people on 1.x
+   are not confused.
+
+Verification: the icon in the Dock and Finder (dev build `se.minivault.v2dev`, never the real
+id on this Mac), the Windows installer and taskbar in CI or by the user, the logo in both themes
+in the app, screenshots to the user before anything is pushed.
