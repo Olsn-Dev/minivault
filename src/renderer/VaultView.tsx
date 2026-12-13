@@ -152,6 +152,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const [boardStorage, setBoardStorage] = useState<StorageSetting | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   const [dragging, setDragging] = useState(false);
+  // The folder row a dragged file would land in (dropped on a folder row: straight into that folder).
+  const [dropDir, setDropDir] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const favKey = `minivault.favorites.${vault.dir}`;
@@ -1382,12 +1384,15 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
         if (!dragging) setDragging(true);
+        const over = (e.target as Element).closest?.('tr[data-dir]')?.getAttribute('data-dir') ?? null;
+        if (over !== dropDir) setDropDir(over);
       }}
-      onDragLeave={(e) => { if (!e.relatedTarget) setDragging(false); }}
+      onDragLeave={(e) => { if (!e.relatedTarget) { setDragging(false); setDropDir(null); } }}
       onDrop={(e) => {
         if (viewOnly || !e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
         setDragging(false);
+        setDropDir(null);
         const paths = droppedPaths(e.dataTransfer.files);
         if (!paths.length) return setToast(t('drop.nothing'));
         // Dropped on a folder in the file list: straight into that folder.
@@ -1713,7 +1718,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                   return (
                     <Fragment key={pinned ? `★${f.path}` : f.path}>
                       {header && (
-                        <tr className={`folder${pinned ? ' fav' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
+                        <tr className={`folder${pinned ? ' fav' : ''}${dragging && !pinned && groupBy === 'folder' && dropDir === header.dir ? ' drop-target' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
                           <td colSpan={columns.count}>
                             <div className="row">
                               <span>{header.label}</span>
