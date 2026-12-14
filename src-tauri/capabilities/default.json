@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The main window. The app's own `mv` command needs no permission entry.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
 }

@@ -443,6 +443,15 @@ fn main() {
                 .inner_size(w, h)
                 .min_inner_size(window_state::MIN.0, window_state::MIN.1)
                 .initialization_script(&format!("{local_data}const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"));
+            // macOS (wish 15): no grey title bar. The app's background reaches the top edge and the
+            // window buttons sit inside the sidebar's top corner; bridge.js adds the drag strip.
+            #[cfg(target_os = "macos")]
+            {
+                b = b
+                    .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .hidden_title(true)
+                    .traffic_light_position(tauri::LogicalPosition::new(20.0, 28.0));
+            }
             b = match &saved {
                 Some(s) => b.position(s.x, s.y).maximized(s.maximized),
                 None => b.center(),

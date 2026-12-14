@@ -52,6 +52,21 @@
   // PDF preview straight from the core (main.rs, mvfile protocol): bytes, not base64 text.
   const pdfBase = /Windows/.test(navigator.userAgent) ? 'http://mvfile.localhost/' : 'mvfile://localhost/';
   window.minivaultPdf = { url: (path) => pdfBase + String(path).split('/').map(encodeURIComponent).join('/') };
+  // macOS (wish 15): the title bar is hidden and the page reaches the top edge. A strip along the
+  // top moves the window (double-click zooms); styles.css makes room for the window buttons.
+  if (/Mac/.test(navigator.platform)) {
+    document.documentElement.dataset.titlebar = 'overlay';
+    const strip = () => {
+      if (document.querySelector('.titlebar-drag')) return;
+      const d = document.createElement('div');
+      d.className = 'titlebar-drag';
+      d.setAttribute('data-tauri-drag-region', '');
+      d.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(d);
+    };
+    if (document.body) strip();
+    else document.addEventListener('DOMContentLoaded', strip);
+  }
   window.minivaultMenu = channel('menu');
   window.minivaultLink = channel('link');
   window.__mvMenu = (command) => listeners.menu.forEach((cb) => cb(command));

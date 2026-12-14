@@ -1402,3 +1402,13 @@ tr.folder .row { gap: 9px; }
 .group-count { color: var(--muted); font-weight: 400; }
 tr.file:hover td { background: color-mix(in srgb, var(--text) 4%, transparent); }
 tr.file.selected td { background: color-mix(in srgb, var(--blue) 13%, transparent); }
+
+/* ===== macOS without a title bar (v2, wish 15) =====
+ * The window buttons sit inside the sidebar's top corner; the strip along the top edge moves the
+ * window. Nothing that can be clicked lives in its 30 px. */
+.titlebar-drag { position: fixed; top: 0; left: 0; right: 0; height: 30px; z-index: 1000; -webkit-app-region: drag; }
+:root[data-titlebar="overlay"] .side-brand { padding-top: 34px; }
+:root[data-titlebar="overlay"] .page-head { padding-top: 30px; }
+/* The icon-only sidebar is just wide enough for the three window buttons. */
+:root[data-titlebar="overlay"] .sidebar.narrow { width: 78px; padding-left: 15px; padding-right: 15px; }
+:root[data-titlebar="overlay"] .sidebar.narrow .side-brand { padding-top: 30px; }
