@@ -23,7 +23,7 @@ const download = `${NOTES_END}
 | Windows 11 on ARM | \`MiniVault-${version}-win-arm64-setup.exe\` | \`MiniVault-${version}-win-arm64.zip\` |
 | Mac with Apple silicon | | \`MiniVault-${version}-mac-arm64.zip\` |
 
-Already have MiniVault 0.1.1 or later? It offers the update itself. See the [README](https://github.com/Olsn-Dev/minivault#getting-started) for how to open the app the first time.
+${version.includes('-') ? 'This is a beta. MiniVault 1.2.8 or later offers it when **Get beta versions** is on in Settings, This computer; with it off you get only normal releases.' : 'Already have MiniVault 0.1.1 or later? It offers the update itself.'} See the [README](https://github.com/Olsn-Dev/minivault#getting-started) for how to open the app the first time.
 `;
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'release-notes.md'), `${en}\n\n${download}`);

@@ -345,10 +345,21 @@ impl App {
             client_id: endpoints.client_id.clone(),
         });
         let settings = settings::load(&user_data, crate::i18n::system_locale);
-        // The Google client secret: from the environment in development, else from the
-        // developer's own client file. Put together only when a request needs it.
+        // The Google client secret: from the environment in development, else the one built into
+        // release builds (only for the built-in client), else the developer's own client file.
+        // Put together only when a request needs it.
         let (env_secret, ud, gid) = (endpoints.google_client_secret.clone(), user_data.clone(), endpoints.google_client_id.clone());
-        let google = GoogleAuth::new(&endpoints.google_oauth_url, &endpoints.google_client_id, Box::new(move || env_secret.clone().or_else(|| crate::google::load_client_secret(&ud, &gid))));
+        let builtin_client = gid == crate::config::DEFAULT_GOOGLE_CLIENT_ID;
+        let google = GoogleAuth::new(
+            &endpoints.google_oauth_url,
+            &endpoints.google_client_id,
+            Box::new(move || {
+                env_secret
+                    .clone()
+                    .or_else(|| if builtin_client { crate::google::embedded_client_secret() } else { None })
+                    .or_else(|| crate::google::load_client_secret(&ud, &gid))
+            }),
+        );
         host.set_theme(&settings.theme);
         Self {
             keeper: TokenKeeper::new(github.clone()),

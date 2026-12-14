@@ -216,6 +216,28 @@ fn client_file_candidates(user_data: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The Google client secret of release builds, as 1.x has it (src/main/embedded-secret.ts): the
+/// release workflow scrambles the GitHub Actions secret GOOGLE_CLIENT_SECRET with
+/// `scripts/scramble.mjs` (a new key for every build) and passes the result as
+/// MINIVAULT_GOOGLE_CLIENT_BLOB when the app is compiled, so it is not in the app as plain text.
+/// None in development builds, which read the client file instead.
+pub fn embedded_client_secret() -> Option<String> {
+    option_env!("MINIVAULT_GOOGLE_CLIENT_BLOB").filter(|b| !b.is_empty()).and_then(unscramble)
+}
+
+/// Inverse of `scramble()` in scripts/scramble.mjs: "<key>.<data>", each base64 written backwards.
+pub fn unscramble(blob: &str) -> Option<String> {
+    use base64::Engine;
+    let part = |p: &str| base64::engine::general_purpose::STANDARD.decode(p.chars().rev().collect::<String>()).ok();
+    let (k, d) = blob.split_once('.')?;
+    let (k, d) = (part(k)?, part(d)?);
+    if k.is_empty() {
+        return None;
+    }
+    let out: Vec<u8> = d.iter().enumerate().map(|(i, b)| b ^ k[(i * 7 + 3) % k.len()] ^ ((i * 31) & 0xff) as u8).collect();
+    String::from_utf8(out).ok()
+}
+
 /// The client secret for `client_id`, read from the first matching client file.
 pub fn load_client_secret(user_data: &Path, client_id: &str) -> Option<String> {
     client_file_candidates(user_data).iter().find_map(|f| std::fs::read_to_string(f).ok().and_then(|t| parse_client_file(&t)).filter(|(id, _)| id == client_id).map(|(_, s)| s))

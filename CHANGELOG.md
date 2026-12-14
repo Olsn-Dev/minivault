@@ -4,6 +4,36 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0-beta.1] - unreleased
+
+The first beta of MiniVault 2: the same app rebuilt to be smaller and faster (Tauri and Rust
+instead of Electron). Vaults, sign-in and settings are the ones you have, and you can go back to
+1.2.9 at any time. It is only offered when **Get beta versions** is on in Settings, This computer.
+
+### Added
+- **Structure as a map:** assemblies and their parts as a tree you can fold, next to the list.
+- **SolidWorks properties:** select a file and choose Properties (Cmd/Ctrl+I) to see its custom properties. On Windows with SolidWorks you can change them in a file you have checked out, and see what changes before it is written. In Settings, SolidWorks you choose which properties get the version, the revision and who checked the file in.
+- **PDF preview**, and the window remembers its size and place.
+- **Copy and move several files at once**, and new folders under a size limit are downloaded by themselves.
+- **To-dos for more than one person.**
+- **A warning when a SolidWorks file uses parts outside the vault**, with a way to bring them in.
+
+### Changed
+- **A calmer window:** search is an icon until you need it, one Filter menu and one View menu instead of rows of buttons, New folder, Folders and Export under More, and Team, Guide and Switch vault in the menu behind your name.
+- **Your check-outs are easier to see:** My check-outs, Check in all and Release unchanged sit together in blue.
+- **Coloured icons in the sidebar**, a new app icon, and a layout that fits small and low windows.
+- **Scroll bars show only while you scroll.**
+- **Updates show as a dot** on Check for updates instead of a bar across the window.
+
+### Fixed
+- **Reconnecting a vault uses the folder you chose** instead of making a new copy inside it.
+- **Check-in keeps the file checked out when it was changed again**, also for file names with spaces.
+
+### Good to know
+- **Windows:** the installer also installs Microsoft Edge WebView2 when it is missing (Windows 11 has it already).
+- **A copy unpacked from the zip** (not installed) is not updated to 2.0 by itself: download the installer and run it. Installed copies update as usual.
+- **Not yet tried on Windows with SolidWorks:** changing properties from MiniVault.
+
 ## [1.2.9] - 2026-12-11
 
 ### Fixed

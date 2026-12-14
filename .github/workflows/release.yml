@@ -4,7 +4,8 @@ name: Build and release
 # Builds Windows (x64 and ARM64) and macOS (Apple silicon only).
 on:
   push:
-    tags: ['v*']
+    # v2 tags are built by release-v2.yml.
+    tags: ['v*', '!v2.*']
   workflow_dispatch:
 
 permissions:

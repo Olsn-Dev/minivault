@@ -52,3 +52,15 @@ fn everything_v2_writes_reads_the_same_in_1x() {
         }
     }
 }
+
+/// A secret scrambled by scripts/scramble.mjs (as the release workflow does) is read back
+/// exactly, and a broken blob gives nothing instead of garbage.
+#[test]
+fn google_secret_scrambled_by_the_release_script() {
+    let blob = "=Q33REOSzXO9t/mf9mgN7aJyQrweMfCHgoXAAKQwgw+o.==gaQqbJmJ/e/6tlHjQsRX5yX5DtiewQfrQnCjl+Gfnh";
+    assert_eq!(minivault_core::google::unscramble(blob).as_deref(), Some("GOCSPX-not-a-real-secret_åäö"));
+    assert_eq!(minivault_core::google::unscramble("no-dot"), None);
+    assert_eq!(minivault_core::google::unscramble(".abc"), None);
+    // Development builds have nothing built in.
+    assert_eq!(minivault_core::google::embedded_client_secret(), None);
+}
