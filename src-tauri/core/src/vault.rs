@@ -39,6 +39,8 @@ use std::time::Duration;
 
 pub const LOCKABLE_EXTENSIONS: [&str; 6] = ["sldprt", "sldasm", "slddrw", "step", "stp", "pdf"];
 pub const REMOTE: &str = "origin";
+/// New folders up to this size are downloaded on their own when only some folders are (wish 9).
+pub const NEW_FOLDER_LIMIT: u64 = 500 * 1024 * 1024;
 pub const BRANCH: &str = "main";
 const UPSTREAM: &str = "origin/main";
 
@@ -1105,6 +1107,10 @@ impl Vault {
                     let mut args = vec!["sparse-checkout", "set", "--cone", "--"];
                     args.extend(list.iter().map(String::as_str));
                     self.g(&args)?;
+                    // The user has decided about every folder there is now.
+                    if let Ok(tops) = self.top_folders() {
+                        self.write_folders_seen(&tops, &BTreeSet::new())?;
+                    }
                 }
             }
             self.enforce_read_only(None)
@@ -1112,6 +1118,99 @@ impl Vault {
     }
 
     /// All folders in the vault (for choosing what to download).
+    /// Top-level folders on the server (or here, without one).
+    fn top_folders(&self) -> Res<BTreeSet<String>> {
+        Ok(self.all_folders()?.into_iter().map(|f| f.split('/').next().unwrap_or(&f).to_string()).collect())
+    }
+
+    fn folders_seen_path(&self) -> PathBuf {
+        self.dir.join(".git").join("minivault").join("folders.json")
+    }
+
+    /// The top-level folders this computer has already decided about (downloaded or left out),
+    /// and the new ones that were too big to download on their own.
+    fn folders_seen(&self) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(self.folders_seen_path()).ok()?).ok()?;
+        let set = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        Some((set("known"), set("tooBig")))
+    }
+
+    fn write_folders_seen(&self, known: &BTreeSet<String>, too_big: &BTreeSet<String>) -> Res<()> {
+        let p = self.folders_seen_path();
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(p, json!({ "known": known, "tooBig": too_big }).to_string())?;
+        Ok(())
+    }
+
+    /// New top-level folders on the server, when only some folders are downloaded here (wish 9):
+    /// one under `limit` bytes is downloaded from now on; a bigger one is left out and listed as
+    /// too big (the Folders dialog marks it). Folders this computer has decided about before
+    /// (downloaded or left out by the user) are never added again. Returns the folders added.
+    pub fn include_new_folders(&self, limit: u64) -> Res<Vec<String>> {
+        let Some(selected) = self.sparse_folders()? else { return Ok(vec![]) };
+        if self.is_view_only() {
+            return Ok(vec![]);
+        }
+        let tops = self.top_folders()?;
+        let Some((mut known, mut too_big)) = self.folders_seen() else {
+            // First time: everything there is now has been decided about.
+            self.write_folders_seen(&tops, &BTreeSet::new())?;
+            return Ok(vec![]);
+        };
+        let mut added = Vec::new();
+        let fresh: Vec<String> = tops.iter().filter(|f| !known.contains(*f)).cloned().collect();
+        for f in &fresh {
+            let here = selected.iter().any(|s| s == f || s.starts_with(&format!("{f}/")));
+            if !here {
+                if self.folder_size(f)? <= limit {
+                    self.include_in_sparse(f)?;
+                    added.push(f.clone());
+                } else {
+                    too_big.insert(f.clone());
+                }
+            }
+            known.insert(f.clone());
+        }
+        too_big.retain(|f| tops.contains(f) && !added.contains(f));
+        self.write_folders_seen(&known, &too_big)?;
+        Ok(added)
+    }
+
+    /// New folders that were too big to download on their own (wish 9).
+    pub fn new_big_folders(&self) -> Vec<String> {
+        self.folders_seen().map(|(_, b)| b.into_iter().collect()).unwrap_or_default()
+    }
+
+    /// The size on the server of everything in `folder`, Git LFS files by their real size.
+    pub fn folder_size(&self, folder: &str) -> Res<u64> {
+        let r = self.g(&["ls-tree", "-r", "-l", "-z", self.upstream_or_head(), "--", folder])?;
+        let mut total = 0u64;
+        let mut small: Vec<(String, u64)> = Vec::new();
+        for line in r.stdout.split('\0').filter(|l| !l.is_empty()) {
+            // "<mode> blob <hash> <size>\t<path>"
+            let Some((meta, _)) = line.split_once('\t') else { continue };
+            let parts: Vec<&str> = meta.split_whitespace().collect();
+            let (Some(hash), Some(size)) = (parts.get(2), parts.get(3).and_then(|s| s.parse::<u64>().ok())) else { continue };
+            if size < 1024 {
+                small.push((hash.to_string(), size));
+            } else {
+                total += size;
+            }
+        }
+        if !small.is_empty() {
+            // Small blobs may be Git LFS pointers: count the size they point to.
+            let input: String = small.iter().map(|(h, _)| format!("{h}\n")).collect();
+            let texts = board::parse_batch(&self.run_input(&["cat-file", "--batch"], &input)?, small.len());
+            for ((_, size), text) in small.iter().zip(texts) {
+                let pointed = text
+                    .filter(|t| t.starts_with("version https://git-lfs"))
+                    .and_then(|t| t.lines().find_map(|l| l.strip_prefix("size ").and_then(|n| n.trim().parse::<u64>().ok())));
+                total += pointed.unwrap_or(*size);
+            }
+        }
+        Ok(total)
+    }
+
     pub fn all_folders(&self) -> Res<Vec<String>> {
         Ok(split_z(&self.g(&["ls-tree", "-r", "-d", "--name-only", "-z", self.upstream_or_head()])?.stdout))
     }
@@ -1374,6 +1473,9 @@ impl Vault {
 
     fn get_latest_inner(&self, overwrite: &[String]) -> Res<GetLatestResult> {
         self.fetch()?;
+        if let Err(e) = self.include_new_folders(NEW_FOLDER_LIMIT) {
+            eprintln!("downloading new folders failed: {e}");
+        }
         let repaired = self.repair_inner()?;
         let (ahead, behind) = self.ahead_behind()?;
         if behind == 0 {

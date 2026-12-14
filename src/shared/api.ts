@@ -335,7 +335,8 @@ export interface MiniVaultApi {
   cancelInvitation(id: number): Promise<Result<void>>;
   /** Protects released revisions in a repository with a tag ruleset. */
   protectRevisions(owner: string, repo: string): Promise<Result<void>>;
-  folders(): Promise<Result<{ all: string[]; selected: string[] | null }>>;
+  /** `newBig`: new folders too big to be downloaded on their own (v2, wish 9). */
+  folders(): Promise<Result<{ all: string[]; selected: string[] | null; newBig?: string[] }>>;
   setFolders(folders: string[] | null): Promise<Result<void>>;
   /** This computer only views the vault: removes the files here (on) or downloads them again (off). */
   setViewOnly(on: boolean): Promise<Result<void>>;

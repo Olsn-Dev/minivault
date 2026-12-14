@@ -554,7 +554,7 @@ impl App {
             }),
             "folders" => self.wrap(|| {
                 let v = self.require_vault()?;
-                Ok(json!({ "all": v.all_folders()?, "selected": v.sparse_folders()? }))
+                Ok(json!({ "all": v.all_folders()?, "selected": v.sparse_folders()?, "newBig": v.new_big_folders() }))
             }),
             "setFolders" => self.wrap(|| {
                 let list = arg(0).as_array().map(|_| strings(&arg(0)));

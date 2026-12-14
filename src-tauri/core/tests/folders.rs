@@ -33,6 +33,7 @@ struct Pair {
     _root: TempDir,
     root: PathBuf,
     rs: Vault,
+    bare: String,
 }
 
 impl Pair {
@@ -43,7 +44,8 @@ impl Pair {
         let fx = gh.cmd(json!({ "cmd": "vault-fixture", "root": r }));
         let rs = Vault::clone_vault(fx["bare"].as_str().unwrap(), &r.join("rs"), opts(&gh, &r, "bertil"), None, false).unwrap();
         gh.cmd(json!({ "cmd": "vault-clone", "dir": r.join("ts"), "user": "bertil" }));
-        Pair { gh, _root: root, root: r, rs }
+        let bare = fx["bare"].as_str().unwrap().to_string();
+        Pair { gh, _root: root, root: r, rs, bare }
     }
 
     /// A 1.x Vault method in ts-bertil; errors (thrown or in a result) as their key only.
@@ -215,4 +217,42 @@ fn new_files_in_a_folder_not_downloaded_here_can_be_checked_in() {
     assert_eq!(std::fs::read_to_string(p.rs_dir().join(f)).unwrap(), "model", "the file stays here");
     p.ts("getLatest", json!([{}]));
     assert_eq!(std::fs::read_to_string(p.root.join("ts").join(f)).unwrap(), "model");
+}
+
+#[test]
+fn new_small_folders_are_downloaded_and_big_ones_are_marked() {
+    // Wish 9: bertil downloads only Drawings; anna adds two folders.
+    let mut p = Pair::new();
+    p.rs.set_folders(Some(&strs(&["Drawings"]))).unwrap();
+    assert_eq!(p.rs.include_new_folders(5_000).unwrap(), Vec::<String>::new(), "nothing new yet");
+    let anna_dir = p.root.join("anna-rs");
+    let anna = Vault::clone_vault(&p.bare, &anna_dir, opts(&p.gh, &p.root, "anna"), None, false).unwrap();
+    std::fs::create_dir_all(anna_dir.join("Small")).unwrap();
+    std::fs::create_dir_all(anna_dir.join("Big")).unwrap();
+    std::fs::write(anna_dir.join("Small/notes.txt"), "a small file").unwrap();
+    // A Git LFS file: counted by the size it points to, not by its pointer.
+    std::fs::write(anna_dir.join("Big/housing.sldprt"), vec![7u8; 20_000]).unwrap();
+    let added = strs(&["Small/notes.txt", "Big/housing.sldprt"]);
+    assert_eq!(rs(anna.checkin(&added, "New folders")), json!({ "status": "done" }));
+
+    p.rs.get_latest(&[]).unwrap();
+    // The fixed limit (500 MB) lets both in during Get latest; the limit itself is checked below.
+    let selected = p.rs.sparse_folders().unwrap().unwrap();
+    assert!(selected.iter().any(|f| f == "Small") && selected.iter().any(|f| f == "Big"), "{selected:?}");
+    assert!(p.rs_dir().join("Small/notes.txt").exists());
+    // Once decided, a folder the user leaves out is not added again.
+    p.rs.set_folders(Some(&strs(&["Drawings"]))).unwrap();
+    p.rs.get_latest(&[]).unwrap();
+    assert_eq!(p.rs.sparse_folders().unwrap().unwrap(), strs(&["Drawings"]));
+
+    // With a small limit: a new small folder comes, a new big one is marked.
+    std::fs::create_dir_all(anna_dir.join("Small 2")).unwrap();
+    std::fs::create_dir_all(anna_dir.join("Big 2")).unwrap();
+    std::fs::write(anna_dir.join("Small 2/a.txt"), "a").unwrap();
+    std::fs::write(anna_dir.join("Big 2/b.sldprt"), vec![9u8; 20_000]).unwrap();
+    assert_eq!(rs(anna.checkin(&strs(&["Small 2/a.txt", "Big 2/b.sldprt"]), "More")), json!({ "status": "done" }));
+    p.rs.fetch().unwrap();
+    assert!(p.rs.folder_size("Big 2").unwrap() >= 20_000, "the real size, not the pointer's");
+    assert_eq!(p.rs.include_new_folders(5_000).unwrap(), strs(&["Small 2"]));
+    assert_eq!(p.rs.new_big_folders(), strs(&["Big 2"]));
 }

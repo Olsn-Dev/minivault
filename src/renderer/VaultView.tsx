@@ -88,7 +88,7 @@ type Dialog =
   | { kind: 'move'; paths: string[]; usedIn: string[] }
   | { kind: 'copy'; paths: string[] }
   | { kind: 'delete'; paths: string[] }
-  | { kind: 'folders'; all: string[]; selected: string[] | null }
+  | { kind: 'folders'; all: string[]; selected: string[] | null; newBig?: string[] }
   | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
   | { kind: 'propertyProblems'; problems: PropertyProblem[] }
   | { kind: 'changedAgain'; files: string[] }
@@ -1373,7 +1373,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   }
 
   async function openFolders() {
-    await run(t('busy.loading'), () => mv.folders(), (r) => setDialog({ kind: 'folders', all: r.all, selected: r.selected }));
+    await run(t('busy.loading'), () => mv.folders(), (r) => setDialog({ kind: 'folders', all: r.all, selected: r.selected, newBig: r.newBig }));
   }
 
   async function saveFolders(list: string[] | null) {
@@ -2490,10 +2490,12 @@ function Dialogs(props: {
                     setFolderSel(next);
                   }} />
                   / {f}
+                  {d.newBig?.includes(f) && <span className="tag info" title={t('dlg.foldersNewBigHint')}>{t('dlg.foldersNew')}</span>}
                 </label>
               ))}
             </div>
           )}
+          {d.selected && <p className="muted small">{t('dlg.foldersAuto')}</p>}
         </Modal>
       );
     }
