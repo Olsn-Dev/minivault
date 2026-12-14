@@ -211,6 +211,8 @@ export interface MiniVaultApi {
   knownVaults(): Promise<VaultRef[]>;
   chooseFolder(): Promise<string | null>;
   folderWarning(dir: string): Promise<'cloud' | 'notEmpty' | null>;
+  /** Where connecting puts the vault: an existing copy of it is reused, and never inside another vault. */
+  vaultTarget(chosen: string, owner: string, repo: string): Promise<VaultTarget>;
   setupVault(owner: string, repo: string, parentDir: string, selective: boolean, viewOnly?: boolean): Promise<Result<VaultRef>>;
   openVault(dir: string): Promise<Result<VaultRef>>;
   closeVault(): Promise<void>;
@@ -345,12 +347,20 @@ export interface MiniVaultApi {
   openUpdatePage(url: string): Promise<void>;
 }
 
+/** Where connecting puts a vault (wish 1): `reuse` when the chosen folder already is a copy of it. */
+export interface VaultTarget {
+  dir: string;
+  reuse: boolean;
+  problem: 'insideVault' | 'otherRepo' | null;
+  outer?: string;
+}
+
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
   'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'setBetaUpdates', 'keepLocalData', 'myStatus', 'setMyStatus', 'diagnostics', 'reportIssue', 'focusWindow', 'takeLink', 'copyLink',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
-  'knownVaults', 'chooseFolder', 'folderWarning', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
+  'knownVaults', 'chooseFolder', 'folderWarning', 'vaultTarget', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
   'createFolder', 'moveFiles', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',

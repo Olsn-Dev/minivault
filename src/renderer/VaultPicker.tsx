@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GitHubOrg, GitHubRepo, GitHubUser } from '../core/github.ts';
-import type { ErrorInfo, VaultRef } from '../shared/api.ts';
+import type { ErrorInfo, VaultRef, VaultTarget } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Brand, Busy, EmptyState, Skeleton } from './ui.tsx';
@@ -42,7 +42,20 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
   }, []);
 
   const repoName = tab === 'connect' ? selected?.name : newName.trim();
-  const target = parent && repoName ? joinPath(parent, repoName) : null;
+  const repoOwner = tab === 'connect' ? selected?.owner : newOwner || user.login;
+  // The folder the vault ends up in: an existing copy of it is reused as it is, and it is never
+  // put inside another vault (the core decides; shown before connecting).
+  const [resolved, setResolved] = useState<VaultTarget | null>(null);
+  const target = resolved?.dir ?? (parent && repoName ? joinPath(parent, repoName) : null);
+
+  useEffect(() => {
+    let live = true;
+    setResolved(null);
+    if (parent && repoName && repoOwner) mv.vaultTarget(parent, repoOwner, repoName).then((r) => live && setResolved(r));
+    return () => {
+      live = false;
+    };
+  }, [parent, repoName, repoOwner]);
 
   useEffect(() => {
     if (target) mv.folderWarning(target).then(setWarning);
@@ -97,7 +110,7 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
     else setError(r.error);
   }
 
-  const canGo = Boolean(parent && (tab === 'connect' ? selected : REPO_NAME.test(newName.trim())) && warning !== 'notEmpty');
+  const canGo = Boolean(parent && (tab === 'connect' ? selected : REPO_NAME.test(newName.trim())) && warning !== 'notEmpty' && !resolved?.problem);
 
   return (
     <div className="center">
@@ -188,8 +201,13 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
             <h3>{t('picker.whereTitle')}</h3>
             <div className="row">
               <button onClick={chooseFolder}>{t('picker.chooseFolder')}</button>
-              <span className="muted grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{target ?? t('picker.noFolder')}</span>
+              <span className="muted grow" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={target ?? undefined}>
+                {target ? t(resolved?.reuse ? 'picker.reusesFolder' : 'picker.opensIn', { dir: target }) : t('picker.noFolder')}
+              </span>
             </div>
+            {resolved?.reuse && <div className="infobox">{t('picker.reuseNote')}</div>}
+            {resolved?.problem === 'insideVault' && <div className="warnbox">{t('picker.insideVault', { dir: resolved.outer ?? '' })}</div>}
+            {resolved?.problem === 'otherRepo' && <div className="warnbox">{t('picker.otherRepo', { dir: resolved.dir })}</div>}
             {warning === 'cloud' && <div className="warnbox">{t('picker.cloudWarning')}</div>}
             {warning === 'notEmpty' && <div className="warnbox">{t('picker.notEmptyWarning')}</div>}
             <label className="row">

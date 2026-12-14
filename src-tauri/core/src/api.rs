@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 pub const READ_ONLY_METHODS: &[&str] = &[
     "appInfo", "setLanguage", "setTheme", "setTutorialSeen", "setSharing", "myStatus", "diagnostics", "focusWindow",
     "takeLink", "copyLink", "currentUser", "startSignIn", "waitSignIn", "cancelSignIn", "openSignInPage",
-    "openInstallPage", "signOut", "listRepos", "listOrgs", "knownVaults", "chooseFolder", "folderWarning",
+    "openInstallPage", "signOut", "listRepos", "listOrgs", "knownVaults", "chooseFolder", "folderWarning", "vaultTarget",
     "setupVault", "openVault", "closeVault", "forgetVault", "status", "getLatest", "setMenuState", "newerOf",
     "history", "versionInfo", "exportRevisions", "exportList", "exportBom", "structure", "preview", "activity",
     "storage", "snapshots", "notes", "presence", "board", "googleStatus", "cancelGoogleSignIn", "driveProgress", "names", "team",
@@ -55,6 +55,7 @@ pub const PORTED: &[&str] = &[
     "createRepo",
     "knownVaults",
     "folderWarning",
+    "vaultTarget",
     "setupVault",
     "openVault",
     "closeVault",
@@ -490,6 +491,7 @@ impl App {
                 )
             }
             "folderWarning" => folder_warning(arg(0).as_str().unwrap_or_default()),
+            "vaultTarget" => self.vault_target_view(&str_arg(&arg(0)), &str_arg(&arg(1)), &str_arg(&arg(2))),
             "setupVault" => self.wrap(|| {
                 let (owner, repo, parent) = (str_arg(&arg(0)), str_arg(&arg(1)), str_arg(&arg(2)));
                 self.setup_vault(&owner, &repo, &parent, arg(3) == Value::Bool(true), arg(4) == Value::Bool(true))
@@ -1078,7 +1080,15 @@ impl App {
         } else {
             (parent.to_string(), selective, view_only)
         };
-        let dir = PathBuf::from(&parent).join(repo);
+        let dir = match self.vault_target(&parent, owner, repo) {
+            crate::paths::VaultTarget::New(d) | crate::paths::VaultTarget::Reuse(d) => d,
+            crate::paths::VaultTarget::InsideVault { outer, .. } => {
+                return Err(Error::App { key: "err.insideOtherVault".into(), params: json!({ "dir": outer.to_string_lossy() }).as_object().cloned().unwrap_or_default() })
+            }
+            crate::paths::VaultTarget::OtherRepo(d) => {
+                return Err(Error::App { key: "err.folderIsOtherRepo".into(), params: json!({ "dir": d.to_string_lossy() }).as_object().cloned().unwrap_or_default() })
+            }
+        };
         if beta && dir.exists() && !crate::paths::is_beta_clone(&dir) {
             return Err(Error::App { key: "err.betaNotOwnClone".into(), params: json!({ "dir": dir.to_string_lossy() }).as_object().cloned().unwrap_or_default() });
         }
@@ -1108,6 +1118,27 @@ impl App {
         self.presence.lock().unwrap().due_at = crate::now_ms() + 3_000;
         self.share_summaries_soon(15_000);
         Ok(r)
+    }
+
+    /// Where connecting `owner/repo` with the chosen folder puts the vault (wish 1).
+    fn vault_target(&self, chosen: &str, owner: &str, repo: &str) -> crate::paths::VaultTarget {
+        let known: Vec<PathBuf> = self.settings.lock().unwrap().vaults.iter().filter_map(|v| v.get("dir").and_then(Value::as_str)).map(PathBuf::from).collect();
+        crate::paths::vault_target(&PathBuf::from(chosen), owner, repo, &known)
+    }
+
+    /// The view of [`Self::vault_target`] for the vault picker: the final folder, whether an
+    /// existing copy is reused, and why it is refused.
+    fn vault_target_view(&self, chosen: &str, owner: &str, repo: &str) -> Value {
+        use crate::paths::VaultTarget::*;
+        let chosen = if crate::read_only() { crate::paths::beta_vaults_dir().to_string_lossy().into_owned() } else { chosen.to_string() };
+        let t = self.vault_target(&chosen, owner, repo);
+        let dir = t.dir().to_string_lossy().into_owned();
+        match t {
+            New(_) => json!({ "dir": dir, "reuse": false, "problem": null }),
+            Reuse(_) => json!({ "dir": dir, "reuse": true, "problem": null }),
+            InsideVault { outer, .. } => json!({ "dir": dir, "reuse": false, "problem": "insideVault", "outer": outer.to_string_lossy() }),
+            OtherRepo(_) => json!({ "dir": dir, "reuse": false, "problem": "otherRepo" }),
+        }
     }
 
     fn open_vault(&self, dir: &str) -> Res<Value> {

@@ -533,6 +533,9 @@ const api: MiniVaultApi = {
     const r = await openDialog({ properties: ['openDirectory', 'createDirectory'] });
     return r[0] ?? null;
   },
+  async vaultTarget(chosen, _owner, repo) {
+    return { dir: path.join(chosen, repo), reuse: false, problem: null };
+  },
   async folderWarning(dir) {
     if (CLOUD_FOLDER.test(dir)) return 'cloud';
     // An earlier clone of the same vault may be reopened.

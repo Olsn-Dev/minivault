@@ -91,3 +91,77 @@ fn normalize(p: &Path) -> PathBuf {
     }
     out
 }
+
+/// Where connecting to a vault puts it, from the folder the user chose (wish 1 in v2-plan.md).
+#[derive(Clone, Debug, PartialEq)]
+pub enum VaultTarget {
+    /// Clone into `dir` (`<chosen>/<repo>`), or reopen it when it already is this vault.
+    New(PathBuf),
+    /// The chosen folder (or a folder above it) already is a copy of this vault: open it as it is.
+    Reuse(PathBuf),
+    /// Refused: `dir` would end up inside another vault (`outer`).
+    InsideVault { dir: PathBuf, outer: PathBuf },
+    /// Refused: `<chosen>/<repo>` is a copy of another repository.
+    OtherRepo(PathBuf),
+}
+
+impl VaultTarget {
+    /// The folder the vault opens in (shown before connecting).
+    pub fn dir(&self) -> &Path {
+        match self {
+            Self::New(d) | Self::Reuse(d) | Self::OtherRepo(d) | Self::InsideVault { dir: d, .. } => d,
+        }
+    }
+}
+
+/// `owner/repo` of the Git clone in `dir` (from `origin` in `.git/config`), lower case.
+pub fn clone_repo(dir: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(dir.join(".git").join("config")).ok()?;
+    let mut in_origin = false;
+    for line in config.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_origin = l.replace(' ', "") == "[remote\"origin\"]";
+        } else if in_origin {
+            if let Some(url) = l.strip_prefix("url").map(str::trim_start).and_then(|r| r.strip_prefix('=')) {
+                let url = url.trim().trim_end_matches('/');
+                let url = url.strip_suffix(".git").unwrap_or(url);
+                let parts: Vec<&str> = url.rsplit(['/', ':', '\\']).take(2).collect();
+                return (parts.len() == 2).then(|| format!("{}/{}", parts[1], parts[0]).to_lowercase());
+            }
+        }
+    }
+    None
+}
+
+/// A MiniVault vault (a Git clone that uses Git LFS, or one MiniVault knows), not just any Git
+/// folder such as a home folder kept in Git.
+fn is_vault(dir: &Path, known: &[PathBuf]) -> bool {
+    dir.join(".git").exists()
+        && (known.iter().any(|k| k == dir) || std::fs::read_to_string(dir.join(".gitattributes")).map_or(false, |a| a.contains("filter=lfs")))
+}
+
+/// Resolves the folder for connecting `owner/repo` with the chosen folder `chosen`:
+/// 1. `chosen` or a folder above it is a copy of this vault → open that copy as it is;
+/// 2. `chosen/<repo>` (today's behaviour) unless that would be inside another vault, or
+///    `chosen/<repo>` already is a copy of another repository.
+/// `known`: the vault folders MiniVault remembers.
+pub fn vault_target(chosen: &Path, owner: &str, repo: &str, known: &[PathBuf]) -> VaultTarget {
+    let want = format!("{owner}/{repo}").to_lowercase();
+    for dir in chosen.ancestors() {
+        if !dir.join(".git").exists() {
+            continue;
+        }
+        if clone_repo(dir).as_deref() == Some(want.as_str()) {
+            return VaultTarget::Reuse(dir.to_path_buf());
+        }
+        if is_vault(dir, known) {
+            return VaultTarget::InsideVault { dir: chosen.join(repo), outer: dir.to_path_buf() };
+        }
+    }
+    let dir = chosen.join(repo);
+    if dir.join(".git").exists() && clone_repo(&dir).map_or(false, |r| r != want) {
+        return VaultTarget::OtherRepo(dir);
+    }
+    VaultTarget::New(dir)
+}
