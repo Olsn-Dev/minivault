@@ -114,6 +114,11 @@ Type: files; Name: "{app}\v8_context_snapshot.bin"
 Type: files; Name: "{app}\vk_swiftshader.dll"
 Type: files; Name: "{app}\vk_swiftshader_icd.json"
 Type: files; Name: "{app}\vulkan-1.dll"
+#ifdef WebView2Setup
+; v2 is MiniVault.exe and git only, so any DLL in the app folder is left from 1.x (newer Electron
+; versions add some, e.g. dxcompiler.dll and electron_wer.dll in 1.2.8).
+Type: files; Name: "{app}\*.dll"
+#endif
 
 [Icons]
 Name: "{autoprograms}\MiniVault"; Filename: "{app}\MiniVault.exe"
