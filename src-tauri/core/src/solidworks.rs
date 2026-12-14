@@ -242,7 +242,6 @@ const NS_INFO: &str = "SolidworksInformation-properties";
 pub fn parse_property_xml(xml: &str) -> Vec<(String, String)> {
     static SEC: OnceLock<Regex> = OnceLock::new();
     static PROP: OnceLock<Regex> = OnceLock::new();
-    static TAIL: OnceLock<Regex> = OnceLock::new();
     let mut out: Vec<(String, String)> = Vec::new();
     for sec in re(&SEC, r"<propertySection\b([^>]*)>([\s\S]*?)</propertySection>").captures_iter(xml) {
         if !sec[1].contains("name=\"UserDefinedProperties\"") {
@@ -250,19 +249,15 @@ pub fn parse_property_xml(xml: &str) -> Vec<(String, String)> {
         }
         let body = &sec[2];
         let mut from = 0;
-        // <property …>\s*<vt:T>value</vt:T>\s*</property> (the regex crate has no back-references).
+        // <property …><vt:T>value</vt:T>…</property>. Newer SolidWorks puts more after the value
+        // (<FPVals><vt:T>…</vt:T></FPVals>), so the value ends at its own </vt:T> and the property
+        // at the next </property> (properties do not nest).
         while let Some(c) = re(&PROP, r"<property\b([^>]*)>\s*<vt:([A-Za-z0-9_]+)>").captures_at(body, from) {
             let m = c.get(0).unwrap();
             let close = format!("</vt:{}>", &c[2]);
-            let mut search = m.end();
-            let mut found = None;
-            while let Some(p) = body[search..].find(&close).map(|p| p + search) {
-                if let Some(t) = re(&TAIL, r"^\s*</property>").find(&body[p + close.len()..]) {
-                    found = Some((p, p + close.len() + t.end()));
-                    break;
-                }
-                search = p + 1;
-            }
+            let found = body[m.end()..].find("</property>").map(|p| p + m.end()).and_then(|prop_end| {
+                body[m.end()..prop_end].find(&close).map(|p| (p + m.end(), prop_end + "</property>".len()))
+            });
             let Some((value_end, end)) = found else {
                 from = m.start() + 1;
                 continue;
