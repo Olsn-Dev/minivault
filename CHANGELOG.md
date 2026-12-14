@@ -4,7 +4,7 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
-## [2.0.0-beta.1] - unreleased
+## [2.0.0-beta.1] - 2026-12-14
 
 The first beta of MiniVault 2: the same app rebuilt to be smaller and faster (Tauri and Rust
 instead of Electron). Vaults, sign-in and settings are the ones you have, and you can go back to
