@@ -17,6 +17,7 @@ import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions,
 import { usePrefs } from './Prefs.tsx';
 import { Overview } from './Overview.tsx';
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
+import { CalendarTab, DueTodayList } from './Calendar.tsx';
 import { RecentCards, RecentSide, addRecent, recentKey, useRecent } from './Recent.tsx';
 import { isBeta } from './beta.ts';
 import { CheckTab, MyStatusButton, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDialog, daysSince, duplicateNames, isOnline, useIssues } from './Team.tsx';
@@ -182,7 +183,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   };
   const [oldHidden, setOldHidden] = useState(false);
   const [newHidden, setNewHidden] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'files' | 'structure' | 'todo' | 'comments' | 'changes' | 'activity' | 'check'>('files');
+  const [tab, setTab] = useState<'overview' | 'files' | 'structure' | 'todo' | 'calendar' | 'comments' | 'changes' | 'activity' | 'check'>('files');
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [changes, setChanges] = useState<Change[] | null>(null);
@@ -421,7 +422,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     }
   }, []);
   useEffect(() => {
-    if (status && (notes === null || tab === 'overview' || tab === 'todo' || tab === 'comments' || tab === 'changes' || tab === 'check' || fetched.current)) void loadNotes();
+    if (status && (notes === null || tab === 'overview' || tab === 'todo' || tab === 'calendar' || tab === 'comments' || tab === 'changes' || tab === 'check' || fetched.current)) void loadNotes();
   }, [status?.checkedAt, tab]);
 
   /**
@@ -924,7 +925,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     const act = t('palette.actions');
     const onSel = t('palette.selection');
     const selHint = single ? basename(single.path) : t('vault.selected', { count: sel.length });
-    const list: PaletteCommand[] = (['overview', 'files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const)
+    const list: PaletteCommand[] = (['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const)
       .map((k) => ({ id: `tab:${k}`, label: t(`tab.${k}`), group: go, run: () => setTab(k) }));
     if (sel.length) {
       for (const a of fileActions) if (a.enabled && (!viewOnly || a.group > 1)) list.push({ id: `sel:${a.id}`, label: a.label, group: onSel, hint: selHint, run: a.run });
@@ -1456,7 +1457,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           </button>
         </div>
         <nav className="vault-tabs" role="tablist" aria-orientation="vertical">
-          {(['overview', 'files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
+          {(['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={narrowSide ? t(`tab.${k}`) : undefined}>
               <TileIcon name={k} />
               <span className="tab-label">{t(`tab.${k}`)}</span>
@@ -1660,6 +1661,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
               top={<ReviewQueue reviews={reviews} byPath={byPath} actions={reviewActions} onFile={(p) => { showFile(p); showSide(p, 'comments'); }} />} />
           </div>
         )}
+        {tab === 'calendar' && (
+          <div className="table-wrap">
+            <CalendarTab notes={notes} offline={notesOffline || !online} actions={noteActions} targets={targets} />
+          </div>
+        )}
         {tab === 'comments' && (
           <div className="table-wrap">
             <CommentsTab notes={notes} offline={notesOffline} filter={filter} actions={noteActions} targets={targets} unread={unread} />
@@ -1699,7 +1705,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         )}
         {tab === 'overview' && (
           <div className="ov-scroll">
-            <Overview top={<RecentCards recent={recent} byPath={byPath} onShow={showFile} onOpen={(p) => void openFiles([p])} />} me={user.login} files={files} notes={notes} reviews={reviews} changes={changes} requests={requests} presence={presence}
+            <Overview due={<DueTodayList notes={notes} me={user.login} name={personName} targets={targets} onCalendar={() => setTab('calendar')} />} top={<RecentCards recent={recent} byPath={byPath} onShow={showFile} onOpen={(p) => void openFiles([p])} />} me={user.login} files={files} notes={notes} reviews={reviews} changes={changes} requests={requests} presence={presence}
               people={everyone} activity={activity} issues={issues.length} checkedAt={status?.checkedAt} label={(x) => targets.label(x)} name={personName}
               onGo={(g) => {
                 if (g.kind === 'mine') { setStatusFilter('all'); setMyOnly(true); setTab('files'); }

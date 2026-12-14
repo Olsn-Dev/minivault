@@ -81,10 +81,17 @@ await anna.checkout(['Assemblies/gearbox.sldasm']);
 
 // Some to-dos, comments and a change order, so every list has something to show.
 try {
-  const today = new Date().toISOString().slice(0, 10);
-  await anna.addNote('Parts/bracket.sldprt', 'Check the hole pattern against the frame', true, { assignee: 'bertil', due: today });
-  await anna.addNote('Parts/bracket.sldprt', 'Add a chamfer on the outer edge', true);
-  await anna.addNote('Assemblies/gearbox.sldasm', 'Update the BOM after the shaft change', true, { assignee: 'bertil' });
+  const day = (n: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  await anna.addNote('Parts/bracket.sldprt', 'Check the hole pattern against the frame', true, { assignee: 'bertil', due: day(0) });
+  await anna.addNote('Parts/bracket.sldprt', 'Add a chamfer on the outer edge', true, { due: day(3) });
+  await anna.addNote('Assemblies/gearbox.sldasm', 'Update the BOM after the shaft change', true, { assignee: 'bertil', due: day(-2) });
+  await anna.addNote('Drawings/bracket.slddrw', 'New revision block on the drawing', true, { due: day(8) });
+  await anna.addNote('Parts/shaft.sldprt', 'Order material for the longer shaft', true, { assignee: 'anna', due: day(1) });
+  await anna.addNote('Docs/notes.txt', 'Write down the torque test setup', true);
   await anna.addNote('Parts/shaft.sldprt', 'The keyway is 2 mm longer now, @bertil please check the drawing', false);
   await anna.addNote('Docs/test report.pdf', 'Test passed at 120 Nm', false);
   await anna.addChange('Longer keyway on the drive shaft', 'The hub slipped at full torque.', ['Parts/shaft.sldprt', 'Assemblies/gearbox.sldasm']);

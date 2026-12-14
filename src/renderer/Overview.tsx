@@ -24,9 +24,11 @@ interface QueueItem {
   target: string;
 }
 
-export function Overview({ top, me, files, notes, reviews, changes, requests, presence, people, activity, issues, checkedAt, label, name, onGo }: {
+export function Overview({ top, due, me, files, notes, reviews, changes, requests, presence, people, activity, issues, checkedAt, label, name, onGo }: {
   /** Shown first, above the figures (the recently opened files). */
   top?: ReactNode;
+  /** The "Due today" card (the calendar's), first among the cards. */
+  due?: ReactNode;
   me: string;
   files: FileEntry[];
   notes: Note[] | null;
@@ -114,6 +116,7 @@ export function Overview({ top, me, files, notes, reviews, changes, requests, pr
       </div>
 
       <div className="ov-grid">
+        {due}
         <Card title={t('overview.reviews')} action={<button className="link" onClick={() => onGo({ kind: 'tab', tab: 'todo' })}>{t('overview.show')}</button>}>
           <Bar parts={[
             { n: reviewCounts.open, tone: 'yellow', label: t('overview.review.open') },
