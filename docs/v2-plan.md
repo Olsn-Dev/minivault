@@ -163,9 +163,9 @@ Done locally on the `v2` branch, with nothing downloadable. Tested on this Mac: 
 
 Known limits:
 
-- A Windows copy **unpacked from the zip** (not installed) is not updated to v2: 1.2.8 refuses a new folder without 1.x's Electron files (`update.folder`), safely, and the person installs v2 by hand. Installed copies update normally.
+- A Windows copy **unpacked from the zip** (not installed) is not updated to v2: 1.2.8 refuses a new folder without 1.x's Electron files (`update.folder`), safely, and the person installs v2 by hand. Installed copies update normally. **Decided 2026-12-14:** the zip stays (1.2.8's updater uses it), and the release notes say that a copy unpacked from the zip installs v2 with the installer.
 - Going back to 1.x keeps settings, sign-in and vaults, but window choices made in v2 (favourites and so on) are not carried back: 1.x still has its own from before.
-- v2 needs WebView2 on Windows (part of Windows 11 and of Edge on Windows 10); the installer does not check for it yet.
+- v2 needs WebView2 on Windows (part of Windows 11 and of Edge on Windows 10). **Decided 2026-12-14:** the installer carries Microsoft's WebView2 bootstrapper (downloaded by `package.mjs` from Microsoft) and runs it silently only when WebView2 is missing. Not yet tried on a computer without WebView2.
 - The SolidWorks bridge still has to be tried on Windows with SolidWorks. Never launch the real-id build on a computer with MiniVault installed: it uses the same id and sign-in.
 
 Left for the release itself (needs the user's yes): a release workflow for v2 tags (today's `release.yml` builds 1.x with Electron), then a GitHub **pre-release** `v2.0.0-beta.1` with the packed files.

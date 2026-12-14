@@ -24,6 +24,10 @@
 #ifndef OutputDir
   #define OutputDir "."
 #endif
+; Microsoft's WebView2 bootstrapper (MicrosoftEdgeWebview2Setup.exe, about 2 MB), which v2 needs
+; to show its window. package.mjs downloads it from Microsoft and always passes it for v2; it is
+; run only when WebView2 is missing (it is part of Windows 11, and of Edge on Windows 10). Left
+; out (1.x's Electron build in release.yml), nothing about WebView2 is added.
 
 [Setup]
 ; Never change AppId: Windows uses it to find an earlier installation to upgrade.
@@ -85,6 +89,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#AppFiles}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef WebView2Setup
+Source: "{#WebView2Setup}"; DestDir: "{tmp}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: deleteafterinstall; Check: NeedsWebView2
+#endif
 
 [InstallDelete]
 ; The app folder is replaced as a whole on update, so files of an older version must not linger.
@@ -113,6 +120,10 @@ Name: "{autoprograms}\MiniVault"; Filename: "{app}\MiniVault.exe"
 Name: "{autodesktop}\MiniVault"; Filename: "{app}\MiniVault.exe"; Tasks: desktopicon
 
 [Run]
+#ifdef WebView2Setup
+; WebView2 first, only when it is missing; MiniVault starts after it.
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2…"; Flags: waituntilterminated; Check: NeedsWebView2
+#endif
 Filename: "{app}\MiniVault.exe"; Description: "{cm:LaunchProgram,MiniVault}"; Flags: nowait postinstall skipifsilent
 ; In-app update (/update=1): start MiniVault again when the new version is installed.
 Filename: "{app}\MiniVault.exe"; Flags: nowait; Check: IsUpdate
@@ -135,6 +146,25 @@ function WaitForSingleObject(hHandle: THandle; dwMilliseconds: Cardinal): Cardin
   external 'WaitForSingleObject@kernel32.dll stdcall';
 function CloseHandle(hObject: THandle): LongBool;
   external 'CloseHandle@kernel32.dll stdcall';
+
+// WebView2 is installed when Microsoft's documented registry value "pv" holds a version (not
+// empty, not 0.0.0.0), for the computer (64-bit or 32-bit view) or for this user.
+const
+  WebView2Key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function HasVersion(Root: Integer; Key: String): Boolean;
+var
+  V: String;
+begin
+  Result := RegQueryStringValue(Root, Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0');
+end;
+
+function NeedsWebView2(): Boolean;
+begin
+  Result := not (HasVersion(HKLM, 'SOFTWARE\WOW6432Node\' + WebView2Key)
+    or HasVersion(HKLM, 'SOFTWARE\' + WebView2Key)
+    or HasVersion(HKCU, 'Software\' + WebView2Key));
+end;
 
 function IsUpdate(): Boolean;
 begin

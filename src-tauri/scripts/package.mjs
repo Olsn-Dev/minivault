@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const arg = (name, fallback) => {
@@ -55,8 +56,17 @@ if (process.platform === 'darwin') {
   // tar.exe ships with Windows 10 and later and writes zip files (-a picks the format by name).
   execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', zip, '-C', folder, '.']);
   made.push(zip);
+  // Microsoft's WebView2 bootstrapper for the installer (run there only when WebView2 is missing).
+  // From Microsoft's own link; WEBVIEW2_SETUP can point at a copy instead.
+  // Kept outside --out, so it is never published with the release files.
+  const webview2 = process.env.WEBVIEW2_SETUP ?? path.join(tmpdir(), 'minivault-MicrosoftEdgeWebview2Setup.exe');
+  if (!existsSync(webview2)) {
+    const r = await fetch('https://go.microsoft.com/fwlink/p/?LinkId=2124703');
+    if (!r.ok) throw new Error(`could not download the WebView2 bootstrapper: HTTP ${r.status}`);
+    writeFileSync(webview2, Buffer.from(await r.arrayBuffer()));
+  }
   const iscc = process.env.ISCC ?? path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Inno Setup 6', 'ISCC.exe');
-  execFileSync(iscc, ['/Q', `/DAppVersion=${version}`, `/DFileVersion=${version.split('-')[0]}`, `/DArch=${arch}`, `/DAppFiles=${folder}`, `/DOutputDir=${out}`, path.join(root, 'build/installer/minivault.iss')], { stdio: 'inherit' });
+  execFileSync(iscc, ['/Q', `/DWebView2Setup=${webview2}`, `/DAppVersion=${version}`, `/DFileVersion=${version.split('-')[0]}`, `/DArch=${arch}`, `/DAppFiles=${folder}`, `/DOutputDir=${out}`, path.join(root, 'build/installer/minivault.iss')], { stdio: 'inherit' });
   made.push(path.join(out, `MiniVault-${version}-win-${arch}-setup.exe`));
 } else {
   throw new Error('MiniVault is built for macOS and Windows only');
