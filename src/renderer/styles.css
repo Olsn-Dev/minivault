@@ -1843,3 +1843,12 @@ tr.module-gap { display: none; }
 /* Overview (D8): a figure that is 0 is quiet, so the ones that need something stand out. */
 .ov-tile.zero .fig-text b { color: var(--faint); font-weight: 500; }
 .ov-tile.zero .fig-icon { filter: saturate(0.35); opacity: 0.75; }
+
+/* A long file name is cut with … instead of pushing the other columns out of the window
+   (seen on Windows with long PDF names). max-width: 0 lets the cell shrink below its text; the
+   column still takes the room the other columns leave. */
+td.name-col { max-width: 0; width: 50%; }
+td.name-col .filename { min-width: 0; }
+td.name-col .fname { min-width: 0; flex: 0 1 auto; }
+/* The right-click menu never runs out of the window: in a low window it scrolls. */
+.menu.ctx { max-height: calc(100vh - 8px); overflow-y: auto; overscroll-behavior: contain; }

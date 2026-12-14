@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Icon, TileIcon } from './icons.tsx';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
@@ -1830,7 +1831,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                         <td className="check" onClick={(e) => e.stopPropagation()}>
                           <input type="checkbox" checked={selected.has(f.path)} onChange={() => toggle(f.path, true)} aria-label={f.path} />
                         </td>
-                        <td>
+                        <td className="name-col">
                           <div className="filename">
                             <button className={`star${favorites.has(f.path) ? ' on' : ''}`} aria-pressed={favorites.has(f.path)}
                               title={t(favorites.has(f.path) ? 'fav.remove' : 'fav.add')} aria-label={t(favorites.has(f.path) ? 'fav.remove' : 'fav.add')}
@@ -2028,8 +2029,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 /** A file name with its extension muted, so the name itself reads first. */
 function FileName({ name }: { name: string }) {
   const i = name.lastIndexOf('.');
-  if (i <= 0) return <span className="fname">{name}</span>;
-  return <span className="fname">{name.slice(0, i)}<span className="ext">{name.slice(i)}</span></span>;
+  if (i <= 0) return <span className="fname" title={name}>{name}</span>;
+  return <span className="fname" title={name}>{name.slice(0, i)}<span className="ext">{name.slice(i)}</span></span>;
 }
 
 /**
@@ -2894,14 +2895,17 @@ function ContextMenu<T extends { id: string; label: string; enabled: boolean; da
     const { width, height } = el.getBoundingClientRect();
     setPos({ left: Math.max(4, Math.min(x, window.innerWidth - width - 4)), top: Math.max(4, Math.min(y, window.innerHeight - height - 4)) });
   }, [x, y]);
-  return (
+  // In <body>: a blurred or transformed parent would make `position: fixed` follow that parent
+  // instead of the window, and the menu could end up partly outside it.
+  return createPortal(
     <div ref={ref} className="menu ctx" role="menu" style={pos} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       <div className="ctx-head muted small">{title}</div>
       {items.map((a, i) => (
         <button key={a.id} role="menuitem" disabled={!a.enabled} className={`${a.danger ? 'danger' : ''}${i > 0 && items[i - 1].group !== a.group ? ' sep' : ''}`}
           onClick={() => onPick(a)}>{a.label}</button>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
