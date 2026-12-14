@@ -77,6 +77,31 @@ export function GlassPicker() {
   );
 }
 
+const MODULES_KEY = 'mv.modules';
+/** Floating glass modules for the lists (wish 18): on unless turned off in Settings. */
+export const loadModules = (): boolean => localStorage.getItem(MODULES_KEY) !== 'off';
+export function applyModules(on: boolean): void {
+  document.documentElement.dataset.modules = on ? 'on' : 'off';
+}
+
+/** Floating modules or one plain list, chosen in Settings (this computer only). */
+export function ModulesPicker() {
+  const { t } = useI18n();
+  const [on, setOn] = useState(loadModules);
+  const change = (next: boolean) => {
+    setOn(next);
+    applyModules(next);
+    localStorage.setItem(MODULES_KEY, next ? 'on' : 'off');
+  };
+  return (
+    <div className="seg fit" role="radiogroup" aria-label={t('modules.title')}>
+      {([true, false] as const).map((k) => (
+        <button key={String(k)} role="radio" aria-checked={on === k} className={on === k ? 'on' : ''} onClick={() => change(k)}>{t(k ? 'modules.on' : 'modules.off')}</button>
+      ))}
+    </div>
+  );
+}
+
 const DENSITY_KEY = 'mv.density';
 export type Density = 'comfortable' | 'compact';
 export const loadDensity = (): Density => (localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable');

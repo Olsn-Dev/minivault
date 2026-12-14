@@ -1419,28 +1419,30 @@ tr.file.selected td { background: color-mix(in srgb, var(--blue) 13%, transparen
  * a soft darker rim along the bottom, a sheen from the upper left, and a lift on hover.
  * Lists and tables stay solid, so text in them reads the same everywhere. */
 :root {
-  --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.30));
-  --lg-sheen: radial-gradient(140% 90% at 18% -10%, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 55%);
-  --lg-rim: rgba(255, 255, 255, 0.75);
+  /* Clear glass: almost no fill and only a hint of blur, so the colour behind stays sharp; the
+     shape comes from the bright rims (top and left lit, bottom and right catching light). */
+  --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.06));
+  --lg-sheen: radial-gradient(120% 70% at 20% -15%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 50%);
+  --lg-rim: rgba(255, 255, 255, 0.85);
   --lg-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.95), inset 0 -1px 1px rgba(15, 20, 40, 0.07),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.35), 0 1px 2px rgba(15, 20, 40, 0.06), 0 6px 18px rgba(15, 20, 40, 0.08);
+    inset 1px 1.5px 0.5px rgba(255, 255, 255, 0.95), inset -1px -1.5px 1px rgba(255, 255, 255, 0.45),
+    inset 0 -6px 10px -8px rgba(15, 20, 40, 0.12), 0 1px 2px rgba(15, 20, 40, 0.06), 0 6px 16px rgba(15, 20, 40, 0.07);
   --lg-shadow-hover:
-    inset 0 1px 0.5px rgba(255, 255, 255, 1), inset 0 -1px 1px rgba(15, 20, 40, 0.08),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.45), 0 2px 4px rgba(15, 20, 40, 0.07), 0 10px 26px rgba(15, 20, 40, 0.11);
-  --lg-blur: blur(10px) saturate(190%);
+    inset 1px 1.5px 0.5px rgba(255, 255, 255, 1), inset -1px -1.5px 1px rgba(255, 255, 255, 0.6),
+    inset 0 -6px 10px -8px rgba(15, 20, 40, 0.14), 0 2px 4px rgba(15, 20, 40, 0.07), 0 10px 24px rgba(15, 20, 40, 0.1);
+  --lg-blur: blur(1.5px) saturate(170%);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
-    --lg-sheen: radial-gradient(140% 90% at 18% -10%, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 55%);
-    --lg-rim: rgba(255, 255, 255, 0.16);
+    --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015));
+    --lg-sheen: radial-gradient(120% 70% at 20% -15%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 50%);
+    --lg-rim: rgba(255, 255, 255, 0.2);
     --lg-shadow:
-      inset 0 1px 0.5px rgba(255, 255, 255, 0.26), inset 0 -1px 1px rgba(0, 0, 0, 0.35),
-      inset 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 22px rgba(0, 0, 0, 0.28);
+      inset 1px 1.5px 0.5px rgba(255, 255, 255, 0.32), inset -1px -1.5px 1px rgba(255, 255, 255, 0.1),
+      inset 0 -6px 10px -8px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.26);
     --lg-shadow-hover:
-      inset 0 1px 0.5px rgba(255, 255, 255, 0.34), inset 0 -1px 1px rgba(0, 0, 0, 0.4),
-      inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.32), 0 12px 28px rgba(0, 0, 0, 0.34);
+      inset 1px 1.5px 0.5px rgba(255, 255, 255, 0.42), inset -1px -1.5px 1px rgba(255, 255, 255, 0.14),
+      inset 0 -6px 10px -8px rgba(0, 0, 0, 0.45), 0 2px 4px rgba(0, 0, 0, 0.32), 0 12px 26px rgba(0, 0, 0, 0.32);
   }
 }
 .toolbar button:not(.primary), .toolbar input[type=search], .structure-bar .menu-wrap > button, .page-head .menu-wrap > button,
@@ -1491,4 +1493,107 @@ button.primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: i
 }
 @media (prefers-reduced-motion: reduce) {
   .toolbar button, .structure-bar .menu-wrap > button, .page-head .menu-wrap > button, .modal footer button, button.primary, .figure { transform: none !important; }
+}
+
+/* ===== Floating modules (v2, wish 18) =====
+ * With modules on (Settings → Floating modules), each folder or group in a list is its own
+ * floating glass card over the colour field, with air between the cards. The file list stays one
+ * table so the columns line up across cards: the cards are drawn on the cells, and an empty row
+ * makes the gap. Off gives today's plain list. */
+:root {
+  --mod-fill: rgba(255, 255, 255, 0.78);
+  --mod-head: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.7));
+  --mod-rim: rgba(255, 255, 255, 0.9);
+  --mod-line: rgba(15, 20, 40, 0.06);
+  --mod-radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mod-fill: rgba(30, 30, 36, 0.74);
+    --mod-head: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04)), rgba(30, 30, 36, 0.8);
+    --mod-rim: rgba(255, 255, 255, 0.12);
+    --mod-line: rgba(255, 255, 255, 0.06);
+  }
+}
+tr.module-gap { display: none; }
+:root[data-modules="on"] tr.module-gap { display: table-row; }
+:root[data-modules="on"] tr.module-gap td { height: 14px; padding: 0; border: none; background: transparent; }
+
+:root[data-modules="on"] .table-wrap:has(> table) {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+:root[data-modules="on"] .table-wrap:has(> table) > table { border-collapse: separate; border-spacing: 0; }
+/* The column names: a slim glass bar of their own. */
+:root[data-modules="on"] .table-wrap:has(> table) th {
+  background: var(--lg-sheen), var(--lg-fill); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
+  border-top: 1px solid var(--lg-rim); border-bottom: 1px solid var(--lg-rim);
+}
+:root[data-modules="on"] .table-wrap:has(> table) th:first-child { border-left: 1px solid var(--lg-rim); border-radius: 12px 0 0 12px; }
+:root[data-modules="on"] .table-wrap:has(> table) th:last-child { border-right: 1px solid var(--lg-rim); border-radius: 0 12px 12px 0; }
+:root[data-modules="on"] .table-wrap:has(> table) thead tr::after { content: none; }
+
+/* The cards: the cells carry the fill, the outer cells the rim and the corners. */
+:root[data-modules="on"] .table-wrap tr.file td { background: var(--mod-fill); border-bottom: 1px solid var(--mod-line); }
+:root[data-modules="on"] .table-wrap tr.folder td { background: var(--mod-head); border-top: 1px solid var(--mod-rim); border-bottom: 1px solid var(--mod-line); }
+:root[data-modules="on"] .table-wrap tr.file td:first-child, :root[data-modules="on"] .table-wrap tr.folder td:first-child { border-left: 1px solid var(--mod-rim); }
+:root[data-modules="on"] .table-wrap tr.file td:last-child, :root[data-modules="on"] .table-wrap tr.folder td:last-child { border-right: 1px solid var(--mod-rim); }
+:root[data-modules="on"] .table-wrap tr.folder td:first-child { border-top-left-radius: var(--mod-radius); }
+:root[data-modules="on"] .table-wrap tr.folder td:last-child { border-top-right-radius: var(--mod-radius); }
+:root[data-modules="on"] .table-wrap tr.folder td { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.9); }
+:root[data-modules="on"] .table-wrap tr.group-end td { border-bottom: 1px solid var(--mod-rim); box-shadow: 0 12px 18px -14px rgba(15, 20, 40, 0.28); }
+:root[data-modules="on"] .table-wrap tr.group-end td:first-child { border-bottom-left-radius: var(--mod-radius); }
+:root[data-modules="on"] .table-wrap tr.group-end td:last-child { border-bottom-right-radius: var(--mod-radius); }
+:root[data-modules="on"] .table-wrap tr.file:hover td { background: color-mix(in srgb, var(--text) 4%, var(--mod-fill)); }
+:root[data-modules="on"] .table-wrap tr.file.selected td { background: color-mix(in srgb, var(--blue) 14%, var(--mod-fill)); }
+@media (prefers-color-scheme: dark) {
+  :root[data-modules="on"] .table-wrap tr.folder td { box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.14); }
+  :root[data-modules="on"] .table-wrap tr.group-end td { box-shadow: 0 12px 18px -14px rgba(0, 0, 0, 0.6); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-modules="on"] .table-wrap tr.file td, :root[data-modules="on"] .table-wrap tr.folder td { background: var(--surface); }
+}
+
+/* ===== All glass clear (v2, wish 17, the user's choice 2026-12-14) =====
+ * Panels over the colour field (sidebar, figures, cards) are clear: little fill, almost no blur,
+ * bright rims. Glass that floats over text (menus, the action bar, the sticky bars of a list)
+ * keeps a stronger blur, or the text under it would read through the text on it. */
+:root {
+  --glass: rgba(255, 255, 255, 0.2);
+  --glass-blur: blur(2px) saturate(170%);
+  --glass-line: rgba(255, 255, 255, 0.8);
+  --glass-over-text: rgba(255, 255, 255, 0.5);
+  --glass-over-text-blur: blur(16px) saturate(180%);
+  --mod-fill: rgba(255, 255, 255, 0.42);
+  --mod-head: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.3));
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass: rgba(255, 255, 255, 0.045);
+    --glass-line: rgba(255, 255, 255, 0.16);
+    --glass-over-text: rgba(30, 30, 36, 0.55);
+    --mod-fill: rgba(255, 255, 255, 0.04);
+    --mod-head: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
+  }
+}
+.sidebar { box-shadow: var(--lg-shadow); }
+.menu, .actionbar {
+  background: var(--lg-sheen), var(--glass-over-text);
+  -webkit-backdrop-filter: var(--glass-over-text-blur); backdrop-filter: var(--glass-over-text-blur);
+  border-color: var(--lg-rim); box-shadow: var(--lg-shadow);
+}
+:root[data-modules="on"] .table-wrap .structure-bar {
+  background: transparent; border-bottom: none;
+}
+:root[data-modules="on"] .table-wrap .structure-bar {
+  -webkit-backdrop-filter: var(--glass-over-text-blur); backdrop-filter: var(--glass-over-text-blur);
+}
+/* The column bar: one even tone (a blur per cell would show seams between the cells). */
+:root[data-modules="on"] .table-wrap:has(> table) th {
+  background: var(--th-glass); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+:root { --th-glass: rgba(255, 255, 255, 0.82); }
+@media (prefers-color-scheme: dark) { :root { --th-glass: rgba(40, 38, 48, 0.92); } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .sidebar, .menu, .actionbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root[data-modules="on"] .table-wrap .structure-bar, :root[data-modules="on"] .table-wrap:has(> table) th { background: var(--surface); }
 }

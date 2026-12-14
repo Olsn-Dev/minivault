@@ -1782,15 +1782,19 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                 </tr>
               </thead>
               <tbody>
-                {listing.map(({ f, header, pinned }) => {
+                {listing.map(({ f, header, pinned }, i) => {
+                  // Floating modules (wish 18): a gap before each group, and the
+                  // last row of a group rounds the module's bottom corners.
+                  const groupEnd = i === listing.length - 1 || listing[i + 1].header !== null;
                   const dir = dirname(f.path);
                   const keep = isKeep(f.path);
                   // A folder that holds nothing but its placeholder is empty and can be deleted.
                   const empty = keep && !files.some((x) => x.path !== f.path && x.path.startsWith(`${dir}/`));
                   return (
                     <Fragment key={pinned ? `★${f.path}` : f.path}>
+                      {header && <tr className="module-gap" aria-hidden="true"><td colSpan={columns.count} /></tr>}
                       {header && (
-                        <tr className={`folder${pinned ? ' fav' : ''}${dragging && !pinned && groupBy === 'folder' && dropDir === header.dir ? ' drop-target' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
+                        <tr className={`folder${pinned ? ' fav' : ''}${groupEnd && keep ? ' group-end' : ''}${dragging && !pinned && groupBy === 'folder' && dropDir === header.dir ? ' drop-target' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
                           <td colSpan={columns.count}>
                             <div className="row">
                               {header.assembly && <span className="kind-tile" data-kind="asm" aria-hidden="true">ASM</span>}
@@ -1806,7 +1810,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                         </tr>
                       )}
                       {!keep && <tr
-                        className={`file ${selected.has(f.path) ? 'selected' : ''}`}
+                        className={`file${selected.has(f.path) ? ' selected' : ''}${groupEnd ? ' group-end' : ''}`}
                         onClick={(e) => toggle(f.path, e.ctrlKey || e.metaKey || e.shiftKey)}
                         onDoubleClick={() => f.inWorkspace && open(f)}
                         onContextMenu={(e) => contextMenu(f.path, e)}

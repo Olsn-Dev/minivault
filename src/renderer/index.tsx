@@ -12,10 +12,11 @@ import { Appear, Brand, Toast } from './ui.tsx';
 import { UpdateProvider } from './Update.tsx';
 import { setBeta } from './beta.ts';
 import { setUpScrollbars } from './scrollbars.ts';
-import { PrefsProvider, applyDensity, applyGlass, loadDensity, loadGlass } from './Prefs.tsx';
+import { PrefsProvider, applyDensity, applyGlass, applyModules, loadDensity, loadGlass, loadModules } from './Prefs.tsx';
 
 applyGlass(loadGlass());
 applyDensity(loadDensity());
+applyModules(loadModules());
 
 type Screen =
   | { kind: 'loading' }
