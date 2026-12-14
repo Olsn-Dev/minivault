@@ -347,7 +347,7 @@ function rememberError(e: ErrorInfo | string) {
 
 function checkinView(r: CheckinResult): CheckinView {
   return r.status === 'done'
-    ? { status: 'done', propertyProblems: r.propertyProblems }
+    ? { status: 'done', propertyProblems: r.propertyProblems, changedAgain: r.changedAgain }
     : { status: 'pending', uploaded: r.uploaded, error: toErrorInfo(r.error) };
 }
 

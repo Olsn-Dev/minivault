@@ -4,6 +4,12 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [1.2.9] - 2026-12-11
+
+### Fixed
+- **An upload no longer waits forever when a file was changed again after it was checked in** (#11). If SolidWorks saved a file once more (for example when it was closed), Git LFS refused to release its lock, and the upload stayed "Waiting for upload" with "Cannot unlock file with uncommitted changes". The upload now finishes; such files simply stay checked out by you with their newer changes, and a message lists them so you can check them in again or undo the check-out.
+- **New files put straight into a folder that is not downloaded on this computer can be checked in** (#10). With only some folders downloaded, Git refused to add them ("updated in the index … Use the --sparse option"). That folder is now downloaded too from then on.
+
 ## [1.2.8] - 2026-12-11
 
 ### Added
