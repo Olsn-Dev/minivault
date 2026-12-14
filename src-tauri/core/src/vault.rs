@@ -2308,6 +2308,31 @@ impl Vault {
         })
     }
 
+    /// Parts and assemblies that SolidWorks files among `paths` use but that are not in the vault
+    /// (wish 3): referenced from outside it, for example from another project folder. `here`:
+    /// the file is on this computer where SolidWorks found it, so it can be brought in.
+    pub fn outside_references(&self, paths: &[String]) -> Res<Vec<Value>> {
+        let mut names: HashSet<String> = split_z(&self.g(&["ls-tree", "-r", "--name-only", "-z", self.upstream_or_head()])?.stdout)
+            .into_iter()
+            .chain(self.dirty_files()?.1)
+            .map(|p| p.rsplit('/').next().unwrap_or(&p).to_lowercase())
+            .collect();
+        let mut out = Vec::new();
+        for p in paths.iter().filter(|p| matches!(crate::structure::kind_of(p), Some("assembly" | "drawing"))) {
+            let Ok(bytes) = std::fs::read(self.dir.join(p)) else { continue };
+            let base = p.rsplit('/').next().unwrap_or(p);
+            for r in crate::solidworks::read_solidworks(&bytes, base).references {
+                if r.kind == "drawing" || !names.insert(r.name.to_lowercase()) {
+                    continue;
+                }
+                let stored = PathBuf::from(&r.stored_path);
+                let here = stored.is_absolute() && stored.is_file() && !stored.starts_with(&self.dir);
+                out.push(json!({ "from": p, "name": r.name, "storedPath": r.stored_path, "kind": r.kind, "here": here }));
+            }
+        }
+        Ok(out)
+    }
+
     /// Copies files of the vault into a folder of it as new files, to be checked in (wish 8).
     /// Never overwrites: a name that is taken gets " (copy)", " (copy 2)" and so on. Returns the
     /// new files.

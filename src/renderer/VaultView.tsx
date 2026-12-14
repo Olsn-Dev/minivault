@@ -5,7 +5,7 @@ import { descendants, groupByAssembly, type StructureIndex } from '../core/struc
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
-import type { ErrorInfo, FileLink, GoogleStatus, MenuCommand, MyStatus, MyStatusChoice, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
+import type { ErrorInfo, FileLink, GoogleStatus, OutsideReference, MenuCommand, MyStatus, MyStatusChoice, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
 import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
@@ -2071,6 +2071,69 @@ function HistoryPanel({ path, mode, onClose, lang, mine, onRestored, onError, no
   );
 }
 
+/**
+ * Parts that the assemblies and drawings being checked in use but that are not in the vault
+ * (wish 3): the team would not find them. Those on this computer can be brought in next to the
+ * file that uses them, and are then checked in with it.
+ */
+function OutsideRefs({ paths, onBrought }: { paths: string[]; onBrought(added: string[]): void }) {
+  const { t, tErr } = useI18n();
+  const [refs, setRefs] = useState<OutsideReference[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+  const key = paths.filter((p) => SOLIDWORKS.test(p)).join('\n');
+  useEffect(() => {
+    let live = true;
+    if (!key) return setRefs([]);
+    void mv.outsideReferences(key.split('\n')).then((r) => live && r.ok && setRefs(r.value));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  if (refs.length === 0) return null;
+  const here = refs.filter((r) => r.here);
+  async function bringIn() {
+    setBusy(true);
+    setError(null);
+    const added: string[] = [];
+    // Next to the file that uses them.
+    for (const dir of new Set(here.map((r) => dirname(r.from)))) {
+      const r = await mv.addFiles(here.filter((x) => dirname(x.from) === dir).map((x) => x.storedPath), dir);
+      if (!r.ok) {
+        setError(r.error);
+        break;
+      }
+      added.push(...r.value);
+    }
+    setBusy(false);
+    if (added.length) {
+      onBrought(added);
+      setRefs((list) => list.filter((x) => !x.here || !added.some((a) => basename(a).toLowerCase() === x.name.toLowerCase())));
+    }
+  }
+  return (
+    <div className="warnbox small stack" style={{ gap: 6 }} role="status">
+      <b>{t('outside.title', { count: refs.length })}</b>
+      <span>{t('outside.text')}</span>
+      <ul className="outside-list">
+        {refs.map((r) => (
+          <li key={r.name}>
+            <code>{r.name}</code> <span className="muted">{t('outside.usedBy', { file: basename(r.from) })}</span>
+            <div className="muted small path-line" title={r.storedPath}>{r.here ? r.storedPath : t('outside.notHere', { path: r.storedPath })}</div>
+          </li>
+        ))}
+      </ul>
+      {here.length > 0 && (
+        <div className="row">
+          <button onClick={bringIn} disabled={busy}>{busy ? <span className="spinner" /> : t('outside.bringIn', { count: here.length })}</button>
+          <span className="muted small grow">{t('outside.bringInHint')}</span>
+        </div>
+      )}
+      {error && <div role="alert">{tErr(error)}</div>}
+    </div>
+  );
+}
+
 function Dialogs(props: {
   dialog: Dialog;
   close(): void;
@@ -2106,6 +2169,8 @@ function Dialogs(props: {
   const [newFolder, setNewFolder] = useState('');
   const [folderSel, setFolderSel] = useState<Set<string>>(d.kind === 'folders' ? new Set(d.selected ?? topLevel(d.all)) : new Set());
   const [allFolders, setAllFolders] = useState(d.kind === 'folders' ? d.selected === null : true);
+  // Parts brought into the vault from the check-in dialog (wish 3): checked in with the rest.
+  const [brought, setBrought] = useState<string[]>([]);
   const cancel = <button onClick={close}>{t('common.cancel')}</button>;
   const fileList = (paths: string[]) => (
     <ul>{paths.map((p) => <li key={p}><code>{p}</code></li>)}</ul>
@@ -2176,7 +2241,7 @@ function Dialogs(props: {
 
   switch (d.kind) {
     case 'checkin': {
-      const all = withPicked(d.paths);
+      const all = [...withPicked(d.paths), ...brought.filter((p) => !d.paths.includes(p))];
       const changed = (p: string) => { const f = fileOf(p); return Boolean(f && (f.modified || !f.tracked)); };
       const upload = all.filter(changed).reduce((sum, p) => sum + (fileOf(p)?.size ?? 0), 0);
       const nothing = all.every((p) => !changed(p));
@@ -2194,7 +2259,12 @@ function Dialogs(props: {
               </li>
             ))}
           </ul>
+          {brought.length > 0 && <>
+            <b>{t('outside.brought')}</b>
+            {fileList(brought)}
+          </>}
           {picker(t('dlg.checkinAlso'))}
+          <OutsideRefs paths={all} onBrought={(added) => setBrought((b) => [...b, ...added])} />
           {nothing && <p>{t('checkin.allUnchanged')}</p>}
           {!nothing && <p className="small">{t('checkin.total', { size: bytes(upload) })}</p>}
           {notes.map((n, i) => <p key={i} className={n!.level === 'large' ? 'muted small' : 'warnbox small'}>{n!.text}</p>)}

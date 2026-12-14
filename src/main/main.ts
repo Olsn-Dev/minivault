@@ -694,6 +694,7 @@ const api: MiniVaultApi = {
     }),
   createFolder: (folder) => wrap(async () => checkinView(await requireVault().createFolder(folder))),
   moveFiles: (paths, dest) => wrap(async () => checkinView(await requireVault().moveFiles(paths, dest))),
+  outsideReferences: () => Promise.resolve({ ok: true, value: [] }),
   copyFiles: () => Promise.resolve({ ok: false, error: { key: 'err.unexpected', params: { details: 'Copying is in MiniVault 2' } } }),
   deleteFiles: (paths, message) =>
     wrap(async () => {

@@ -29,7 +29,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "takeLink", "copyLink", "currentUser", "startSignIn", "waitSignIn", "cancelSignIn", "openSignInPage",
     "openInstallPage", "signOut", "listRepos", "listOrgs", "knownVaults", "chooseFolder", "folderWarning", "vaultTarget",
     "setupVault", "openVault", "closeVault", "forgetVault", "status", "getLatest", "setMenuState", "newerOf",
-    "history", "versionInfo", "exportRevisions", "exportList", "exportBom", "structure", "preview", "activity",
+    "outsideReferences", "history", "versionInfo", "exportRevisions", "exportList", "exportBom", "structure", "preview", "activity",
     "storage", "snapshots", "notes", "presence", "board", "googleStatus", "cancelGoogleSignIn", "driveProgress", "names", "team",
     "folders", "openFile", "showInFolder", "openBackup", "updateProgress", "openUpdatePage",
 ];
@@ -76,6 +76,7 @@ pub const PORTED: &[&str] = &[
     "createFolder",
     "moveFiles",
     "copyFiles",
+    "outsideReferences",
     "deleteFiles",
     "folders",
     "setFolders",
@@ -543,6 +544,7 @@ impl App {
             "addFiles" => self.wrap(|| self.add_files(&arg(0), &arg(1))),
             "createFolder" => self.wrap(|| Ok(self.require_vault()?.create_folder(&str_arg(&arg(0)))?.to_json())),
             "moveFiles" => self.wrap(|| Ok(self.require_vault()?.move_files(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json())),
+            "outsideReferences" => self.wrap(|| Ok(json!(self.require_vault()?.outside_references(&strings(&arg(0)))?))),
             "copyFiles" => self.wrap(|| Ok(json!(self.require_vault()?.copy_files(&strings(&arg(0)), &str_arg(&arg(1)))?))),
             "deleteFiles" => self.wrap(|| {
                 let (r, backup) = self.require_vault()?.delete_files(&strings(&arg(0)), &str_arg(&arg(1)))?;

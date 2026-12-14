@@ -60,7 +60,7 @@ export function swFile(self: string, type: FixtureRef['type'], refs: FixtureRef[
   for (const r of refs) {
     const fileId = ++id;
     const modelId = ++id;
-    files.push(`<swFile id="${fileId}" swDocType="${r.type}" swCreationTime="1" swPath="C:\\Work\\Old &amp; folder\\${r.file}"/>`);
+    files.push(`<swFile id="${fileId}" swDocType="${r.type}" swCreationTime="1" swPath="${/^([A-Za-z]:\\|\/)/.test(r.file) ? r.file.replace(/&/g, '&amp;') : `C:\\Work\\Old &amp; folder\\${r.file}`}"/>`);
     models.push(`<swModel id="${modelId}" swName="${r.file}" swFileRef="${fileId}"/>`);
     for (let i = 0; i < (r.count ?? 0) + (r.suppressed ?? 0); i++) {
       const sup = i >= (r.count ?? 0) ? 'YES' : 'NO';

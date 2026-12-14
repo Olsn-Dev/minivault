@@ -46,3 +46,44 @@ fn copies_are_new_files_and_never_overwrite() {
     assert!(v.copy_files(&["Parts/none.SLDPRT".into()], "").is_err());
     assert!(v.copy_files(&files[..1], "../out").is_err());
 }
+
+#[test]
+fn parts_used_from_outside_the_vault_are_found() {
+    // Wish 3: an assembly checked in from here uses a part kept in another project folder.
+    let mut gh = FakeGitHub::start();
+    let t = TempDir::new("mv2-outside");
+    let r = t.path().to_path_buf();
+    let fx = gh.cmd(json!({ "cmd": "vault-fixture", "root": r }));
+    let opts = VaultOptions {
+        me: "bertil".into(),
+        token: Arc::new(Mutex::new("tok-bertil".into())),
+        auth_prefix: gh.lfs.clone(),
+        identity: Some(GitIdentity { name: "bertil".into(), email: "bertil@example.com".into() }),
+        global_config_path: Some(r.join("bertil.gitconfig")),
+        lfs_url: Some(format!("{}vault.git/info/lfs", gh.lfs)),
+        retry_delay: Duration::from_millis(20),
+    };
+    let v = Vault::clone_vault(fx["bare"].as_str().unwrap(), &r.join("rs"), opts, None, false).unwrap();
+    let elsewhere = r.join("Other project");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let bolt = elsewhere.join("Bolt M8.SLDPRT");
+    gh.cmd(json!({ "cmd": "sw-write", "file": bolt, "type": "PART" }));
+    let gone = r.join("Gone/Washer.SLDPRT");
+    let asm = v.dir.join("Asm/top.SLDASM");
+    gh.cmd(json!({ "cmd": "sw-write", "file": asm, "type": "ASSEMBLY", "refs": [
+        { "file": "C:\\Work\\shaft.SLDPRT", "type": "PART", "count": 2 },
+        { "file": bolt, "type": "PART", "count": 4 },
+        { "file": gone, "type": "PART", "count": 1 },
+    ] }));
+
+    let found = v.outside_references(&["Asm/top.SLDASM".into(), "Parts/shaft.SLDPRT".into()]).unwrap();
+    let view: Vec<(String, bool)> = found.iter().map(|f| (f["name"].as_str().unwrap().to_string(), f["here"].as_bool().unwrap())).collect();
+    assert_eq!(view, vec![("Bolt M8.SLDPRT".to_string(), true), ("Washer.SLDPRT".to_string(), false)], "shaft is in the vault: {found:?}");
+    assert_eq!(found[0]["from"], "Asm/top.SLDASM");
+    assert_eq!(found[0]["storedPath"], bolt.to_string_lossy().as_ref());
+
+    // Brought in next to the assembly, it is no longer outside.
+    v.add_files(&[bolt], "Asm").unwrap();
+    let found = v.outside_references(&["Asm/top.SLDASM".into()]).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+}

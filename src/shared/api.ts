@@ -251,6 +251,8 @@ export interface MiniVaultApi {
   moveFiles(paths: string[], destFolder: string): Promise<Result<CheckinView>>;
   /** Copies files into a folder as new files, to be checked in; returns the new files (wish 8). */
   copyFiles(paths: string[], destFolder: string): Promise<Result<string[]>>;
+  /** Parts that SolidWorks files among `paths` use but that are not in the vault (v2, wish 3). */
+  outsideReferences(paths: string[]): Promise<Result<OutsideReference[]>>;
   deleteFiles(paths: string[], message: string): Promise<Result<CheckinView & { backupDir?: string }>>;
   history(path: string): Promise<Result<HistoryEntry[]>>;
   saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
@@ -350,6 +352,18 @@ export interface MiniVaultApi {
   openUpdatePage(url: string): Promise<void>;
 }
 
+/** A part an assembly or drawing uses that is not in the vault (wish 3). */
+export interface OutsideReference {
+  /** The vault file that uses it. */
+  from: string;
+  name: string;
+  /** Where SolidWorks found it, e.g. "E:\\Project\\Bolt.SLDPRT". */
+  storedPath: string;
+  kind: 'part' | 'assembly';
+  /** It is on this computer at storedPath, so it can be brought into the vault. */
+  here: boolean;
+}
+
 /** Where connecting puts a vault (wish 1): `reuse` when the chosen folder already is a copy of it. */
 export interface VaultTarget {
   dir: string;
@@ -365,7 +379,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'vaultTarget', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
-  'createFolder', 'moveFiles', 'copyFiles', 'deleteFiles',
+  'createFolder', 'moveFiles', 'copyFiles', 'outsideReferences', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',

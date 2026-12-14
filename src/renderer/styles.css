@@ -1163,3 +1163,8 @@ button { transition: background 140ms ease-out, color 140ms ease-out, border-col
 button:active:not(:disabled):not(.link):not(.ov-tile):not(.menu button) { transform: scale(0.98); }
 /* Dragging files over the list: the folder row they would land in lights up. */
 tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(--surface)); color: var(--text); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--blue) 55%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--blue) 55%, transparent); }
+
+/* Parts used from outside the vault (check-in dialog, wish 3). */
+.outside-list { margin: 0; padding-left: 18px; }
+.outside-list li { margin: 2px 0; }
+.outside-list .path-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
