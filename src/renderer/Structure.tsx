@@ -85,6 +85,36 @@ export function Thumb({ file, onShow }: { file: FileEntry | undefined; onShow?(p
 const PEEK = 280;
 
 /** The large preview shown in a dialog. */
+/**
+ * A PDF in the vault, shown by the window's own PDF viewer (wish 4). The file comes as base64 and
+ * is shown from a blob address, so nothing is written anywhere.
+ */
+export function PdfPreview({ path }: { path: string }) {
+  const { t } = useI18n();
+  const [url, setUrl] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    let made: string | null = null;
+    setUrl(undefined);
+    void mv.pdfData(path).then((r) => {
+      if (!live) return;
+      if (!r.ok || !r.value) return setUrl(null);
+      const bin = atob(r.value);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      made = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      setUrl(made);
+    });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [path]);
+  if (url === undefined) return <div className="pdf-frame loading"><span className="spinner" /></div>;
+  if (!url) return <EmptyState icon="file" text={t('pdf.cannotShow')} />;
+  return <iframe className="pdf-frame" src={url} title={basename(path)} />;
+}
+
 export function BigPreview({ path }: { path: string }) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   useEffect(() => {

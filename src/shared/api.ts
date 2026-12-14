@@ -23,7 +23,7 @@ export type MenuCommand =
   | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity' | 'tab:check'
   | 'getSelected' | 'favorite' | 'copyLink' | 'requestFile'
   | 'open' | 'showInFolder' | 'checkout' | 'checkin' | 'undo' | 'snapshot' | 'comments' | 'history' | 'release'
-  | 'move' | 'copy' | 'delete' | 'forceUnlock';
+  | 'move' | 'copy' | 'showPdf' | 'delete' | 'forceUnlock';
 
 /** Which menu commands can be used right now (sent by the UI when it changes). */
 export interface MenuState {
@@ -251,6 +251,8 @@ export interface MiniVaultApi {
   moveFiles(paths: string[], destFolder: string): Promise<Result<CheckinView>>;
   /** Copies files into a folder as new files, to be checked in; returns the new files (wish 8). */
   copyFiles(paths: string[], destFolder: string): Promise<Result<string[]>>;
+  /** A PDF in the vault as base64, for showing it; null when it cannot be shown (v2, wish 4). */
+  pdfData(path: string): Promise<Result<string | null>>;
   /** Parts that SolidWorks files among `paths` use but that are not in the vault (v2, wish 3). */
   outsideReferences(paths: string[]): Promise<Result<OutsideReference[]>>;
   deleteFiles(paths: string[], message: string): Promise<Result<CheckinView & { backupDir?: string }>>;
@@ -379,7 +381,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'vaultTarget', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
-  'createFolder', 'moveFiles', 'copyFiles', 'outsideReferences', 'deleteFiles',
+  'createFolder', 'moveFiles', 'copyFiles', 'outsideReferences', 'pdfData', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',

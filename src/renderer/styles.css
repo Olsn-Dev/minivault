@@ -1168,3 +1168,12 @@ tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(-
 .outside-list { margin: 0; padding-left: 18px; }
 .outside-list li { margin: 2px 0; }
 .outside-list .path-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+/* PDF preview (wish 4): the window's own PDF viewer, as tall as the dialog allows. */
+.pdf-frame { display: block; width: 100%; height: min(72vh, 900px); border: 0; border-radius: 8px; background: var(--surface-2); }
+.pdf-frame.loading { display: grid; place-items: center; }
+.thumb.pdf {
+  display: inline-grid; place-items: center; font-size: 9px; font-weight: 700; letter-spacing: 0.02em;
+  color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); border: 0; padding: 0; cursor: pointer; min-height: 0;
+}
+.thumb.pdf:hover, .thumb.pdf:focus-visible { background: color-mix(in srgb, var(--red) 20%, transparent); }

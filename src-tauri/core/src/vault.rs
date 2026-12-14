@@ -2308,6 +2308,37 @@ impl Vault {
         })
     }
 
+    /// A PDF in the vault, for showing it (wish 4): the file on this computer, or else the version
+    /// on the server. None when it is not a PDF or bigger than 60 MB.
+    pub fn pdf_data(&self, p: &str) -> Res<Option<Vec<u8>>> {
+        const MAX: u64 = 60 * 1024 * 1024;
+        if !p.to_lowercase().ends_with(".pdf") || p.contains("..") {
+            return Ok(None);
+        }
+        let f = self.dir.join(p);
+        if let Ok(m) = std::fs::metadata(&f) {
+            return Ok((m.len() <= MAX).then(|| std::fs::read(&f)).transpose()?);
+        }
+        // Not downloaded here: the server's version, through Git LFS, into a file of our own.
+        let spec = format!("{}:{p}", self.upstream_or_head());
+        let pointer = self.g_soft(&["cat-file", "-p", &spec])?;
+        if pointer.exit_code != 0 {
+            return Ok(None);
+        }
+        let size = pointer.stdout.lines().find_map(|l| l.strip_prefix("size ").and_then(|n| n.trim().parse::<u64>().ok()));
+        if size.is_some_and(|n| n > MAX) {
+            return Ok(None);
+        }
+        let tmp = self.dir.join(".git").join("minivault").join("pdf-preview.pdf");
+        std::fs::create_dir_all(tmp.parent().unwrap())?;
+        let _ = std::fs::remove_file(&tmp);
+        let commit = self.g(&["rev-parse", self.upstream_or_head()])?.stdout.trim().to_string();
+        self.extract(p, &commit, &tmp, true)?;
+        let bytes = std::fs::read(&tmp)?;
+        let _ = std::fs::remove_file(&tmp);
+        Ok((bytes.len() as u64 <= MAX).then_some(bytes))
+    }
+
     /// Parts and assemblies that SolidWorks files among `paths` use but that are not in the vault
     /// (wish 3): referenced from outside it, for example from another project folder. `here`:
     /// the file is on this computer where SolidWorks found it, so it can be brought in.

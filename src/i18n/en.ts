@@ -300,6 +300,8 @@ export const en = {
   'action.newFolder': 'New folder',
   'action.move': 'Move…',
   'action.copy': 'Copy to…',
+  'action.showPdf': 'Show PDF',
+  'pdf.cannotShow': 'This PDF cannot be shown here (it may be bigger than 60 MB). Open it instead.',
   'action.delete': 'Delete…',
   'dlg.newFolderTitle': 'New folder',
   'dlg.newFolderParent': 'Inside',

@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
 import { descendants, groupByAssembly, type StructureIndex } from '../core/structure.ts';
 import { ActivityTab } from './Activity.tsx';
-import { BigPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
+import { BigPreview, PdfPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
 import type { GitHubUser } from '../core/github.ts';
 import type { ErrorInfo, FileLink, GoogleStatus, OutsideReference, MenuCommand, MyStatus, MyStatusChoice, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
 import type { StorageSetting } from '../core/drive.ts';
@@ -43,6 +43,7 @@ const FETCH_MS = 2 * 60_000;
 /** Below this window width the sidebar shows only icons, unless the person chose otherwise. */
 const NARROW_WINDOW = 1100;
 const SOLIDWORKS = /\.(sldprt|sldasm|slddrw)$/i;
+const PDF = /\.pdf$/i;
 /** Hidden placeholder that keeps an empty folder on the server (see Vault.createFolder). */
 const KEEP = '.keep';
 const isKeep = (p: string) => basename(p) === KEEP;
@@ -82,6 +83,7 @@ type Dialog =
   | { kind: 'asmCheckout'; paths: string[]; candidates: string[]; released: string[] }
   | { kind: 'export'; paths: string[]; bomRoot: string | null }
   | { kind: 'preview'; path: string }
+  | { kind: 'pdf'; path: string }
   | { kind: 'add'; paths?: string[] }
   | { kind: 'duplicates'; paths: string[]; dest: string; dups: { name: string; existing: string[] }[] }
   | { kind: 'newFolder' }
@@ -858,6 +860,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     { id: 'favorite', group: 0, label: t(sel.length && sel.every((f) => favorites.has(f.path)) ? 'fav.remove' : 'fav.add'), enabled: sel.length > 0, run: () => toggleFavorite(sel.map((f) => f.path)) },
     { id: 'copyLink', group: 0, label: t('action.copyLink'), enabled: Boolean(single), run: () => single && void copyLink(single.path) },
     { id: 'requestFile', group: 1, label: t('action.requestFile'), enabled: !viewOnly && online && single?.lockState === 'locked-by-other', run: () => single && void requestFile(single.path) },
+    { id: 'showPdf', group: 2, label: t('action.showPdf'), enabled: Boolean(single && PDF.test(single.path)), run: () => single && setDialog({ kind: 'pdf', path: single.path }) },
     { id: 'comments', group: 2, label: t('action.comments'), enabled: Boolean(single), run: () => single && showSide(single.path, 'comments') },
     { id: 'history', group: 2, label: t('action.history'), enabled: canHistory, run: () => single && showSide(single.path, 'history') },
     { id: 'release', group: 2, label: t('action.release'), enabled: !viewOnly && canRelease, run: () => openRelease() },
@@ -1766,7 +1769,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                             <button className={`star${favorites.has(f.path) ? ' on' : ''}`} aria-pressed={favorites.has(f.path)}
                               title={t(favorites.has(f.path) ? 'fav.remove' : 'fav.add')} aria-label={t(favorites.has(f.path) ? 'fav.remove' : 'fav.add')}
                               onClick={(e) => { e.stopPropagation(); toggleFavorite([f.path]); }}>{favorites.has(f.path) ? '★' : '☆'}</button>
-                            <Thumb file={f} onShow={(p) => setDialog({ kind: 'preview', path: p })} />
+                            {PDF.test(f.path)
+                              ? <button className="thumb pdf" title={t('action.showPdf')} aria-label={t('action.showPdf')}
+                                  onClick={(e) => { e.stopPropagation(); setDialog({ kind: 'pdf', path: f.path }); }}>PDF</button>
+                              : <Thumb file={f} onShow={(p) => setDialog({ kind: 'preview', path: p })} />}
                             <span>{basename(f.path)}</span>
                             <UnreadDot count={unread.count(f.path)} />
                           </div>
@@ -2387,6 +2393,12 @@ function Dialogs(props: {
         </Modal>
       );
     }
+    case 'pdf':
+      return (
+        <Modal title={basename(d.path)} onClose={close} wide footer={<button onClick={close}>{t('common.close')}</button>}>
+          <PdfPreview path={d.path} />
+        </Modal>
+      );
     case 'preview':
       return (
         <Modal title={basename(d.path)} onClose={close} wide footer={<button onClick={close}>{t('common.close')}</button>}>

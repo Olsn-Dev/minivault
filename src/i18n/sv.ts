@@ -290,6 +290,8 @@ export const sv: Record<MessageKey, string> = {
   'action.newFolder': 'Ny mapp',
   'action.move': 'Flytta…',
   'action.copy': 'Kopiera till…',
+  'action.showPdf': 'Visa PDF',
+  'pdf.cannotShow': 'Den här PDF:en kan inte visas här (den kan vara större än 60 MB). Öppna den i stället.',
   'action.delete': 'Ta bort…',
   'dlg.newFolderTitle': 'Ny mapp',
   'dlg.newFolderParent': 'Inuti',

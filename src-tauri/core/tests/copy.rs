@@ -87,3 +87,34 @@ fn parts_used_from_outside_the_vault_are_found() {
     let found = v.outside_references(&["Asm/top.SLDASM".into()]).unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
 }
+
+#[test]
+fn a_pdf_is_read_for_showing_also_when_not_downloaded() {
+    // Wish 4.
+    let mut gh = FakeGitHub::start();
+    let t = TempDir::new("mv2-pdf");
+    let r = t.path().to_path_buf();
+    let fx = gh.cmd(json!({ "cmd": "vault-fixture", "root": r }));
+    let opts = |me: &str| VaultOptions {
+        me: me.into(),
+        token: Arc::new(Mutex::new(format!("tok-{me}"))),
+        auth_prefix: gh.lfs.clone(),
+        identity: Some(GitIdentity { name: me.into(), email: format!("{me}@example.com") }),
+        global_config_path: Some(r.join(format!("{me}.gitconfig"))),
+        lfs_url: Some(format!("{}vault.git/info/lfs", gh.lfs)),
+        retry_delay: Duration::from_millis(20),
+    };
+    let bare = fx["bare"].as_str().unwrap();
+    let anna = Vault::clone_vault(bare, &r.join("anna-rs"), opts("anna"), None, false).unwrap();
+    let pdf: Vec<u8> = b"%PDF-1.4\n".iter().copied().chain((0..30_000u32).map(|i| (i % 251) as u8)).collect();
+    std::fs::create_dir_all(anna.dir.join("Manuals")).unwrap();
+    std::fs::write(anna.dir.join("Manuals/manual.pdf"), &pdf).unwrap();
+    assert_eq!(anna.checkin(&["Manuals/manual.pdf".into()], "Manual").unwrap().to_json(), json!({ "status": "done" }));
+    assert_eq!(anna.pdf_data("Manuals/manual.pdf").unwrap().as_deref(), Some(pdf.as_slice()), "downloaded");
+
+    let bertil = Vault::clone_vault(bare, &r.join("bertil-rs"), opts("bertil"), Some(&["Drawings".to_string()]), false).unwrap();
+    assert!(!bertil.dir.join("Manuals/manual.pdf").exists());
+    assert_eq!(bertil.pdf_data("Manuals/manual.pdf").unwrap().as_deref(), Some(pdf.as_slice()), "from the server");
+    assert_eq!(bertil.pdf_data("Parts/shaft.SLDPRT").unwrap(), None, "not a PDF");
+    assert_eq!(bertil.pdf_data("Manuals/none.pdf").unwrap(), None);
+}

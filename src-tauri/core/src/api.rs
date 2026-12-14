@@ -29,7 +29,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "takeLink", "copyLink", "currentUser", "startSignIn", "waitSignIn", "cancelSignIn", "openSignInPage",
     "openInstallPage", "signOut", "listRepos", "listOrgs", "knownVaults", "chooseFolder", "folderWarning", "vaultTarget",
     "setupVault", "openVault", "closeVault", "forgetVault", "status", "getLatest", "setMenuState", "newerOf",
-    "outsideReferences", "history", "versionInfo", "exportRevisions", "exportList", "exportBom", "structure", "preview", "activity",
+    "outsideReferences", "pdfData", "history", "versionInfo", "exportRevisions", "exportList", "exportBom", "structure", "preview", "activity",
     "storage", "snapshots", "notes", "presence", "board", "googleStatus", "cancelGoogleSignIn", "driveProgress", "names", "team",
     "folders", "openFile", "showInFolder", "openBackup", "updateProgress", "openUpdatePage",
 ];
@@ -77,6 +77,7 @@ pub const PORTED: &[&str] = &[
     "moveFiles",
     "copyFiles",
     "outsideReferences",
+    "pdfData",
     "deleteFiles",
     "folders",
     "setFolders",
@@ -606,6 +607,10 @@ impl App {
                 m.insert("size".into(), size);
                 Ok(info)
             }),
+            "pdfData" => self.wrap(|| Ok(self.require_vault()?.pdf_data(&str_arg(&arg(0)))?.map_or(Value::Null, |b| {
+                use base64::Engine;
+                Value::String(base64::engine::general_purpose::STANDARD.encode(b))
+            }))),
             "preview" => self.wrap(|| {
                 let png = self.require_vault()?.preview(&str_arg(&arg(0)))?;
                 let size = arg(1).as_f64().filter(|s| s.is_finite() && *s >= 1.0).unwrap_or(1.0) as u32;
