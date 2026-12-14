@@ -1587,12 +1587,23 @@ tr.module-gap { display: none; }
 :root[data-modules="on"] .table-wrap .structure-bar {
   -webkit-backdrop-filter: var(--glass-over-text-blur); backdrop-filter: var(--glass-over-text-blur);
 }
-/* The column bar: one even tone (a blur per cell would show seams between the cells). */
+/* The column bar: one piece of glass behind the whole row, drawn by the first cell and as wide as
+   the list (a blur per cell would show seams between the cells). */
+:root[data-modules="on"] .table-wrap:has(> table) { container-type: inline-size; }
 :root[data-modules="on"] .table-wrap:has(> table) th {
-  background: var(--th-glass); -webkit-backdrop-filter: none; backdrop-filter: none;
+  background: transparent; border: none; border-radius: 0; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-:root { --th-glass: rgba(255, 255, 255, 0.82); }
-@media (prefers-color-scheme: dark) { :root { --th-glass: rgba(40, 38, 48, 0.92); } }
+:root[data-modules="on"] .table-wrap:has(> table) th:first-child::before {
+  content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; left: 0; width: 100cqw; pointer-events: none;
+  border: 1px solid var(--lg-rim); border-radius: 12px;
+  background: var(--lg-sheen), var(--th-glass); box-shadow: var(--lg-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(180%); backdrop-filter: blur(14px) saturate(180%);
+}
+:root { --th-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.28)); }
+@media (prefers-color-scheme: dark) { :root { --th-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)); } }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-modules="on"] .table-wrap:has(> table) th:first-child::before { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .sidebar, .menu, .actionbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
   :root[data-modules="on"] .table-wrap .structure-bar, :root[data-modules="on"] .table-wrap:has(> table) th { background: var(--surface); }
