@@ -283,6 +283,9 @@ screenshots (light and dark) before it is pushed.
     marked, coloured blocks per day, a small month calendar beside it), in MiniVault's own colours
     and glass. To-dos with a due date appear on their day; dragging one to another day changes its
     due date; overdue ones are red. Optionally also reviews, changes and long check-outs.
+    **Only MiniVault's own to-dos**: no Google or Outlook sync (decided by the user 2026-12-14). Its
+    own tab in the sidebar under To-do, and on **Overview** a card "Due today" (and overdue) so
+    what must be done today is seen first.
 
 ## Review: security, bugs, speed and design (2026-12-14, findings only, nothing changed)
 
