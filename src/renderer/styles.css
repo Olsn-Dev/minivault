@@ -84,9 +84,10 @@ h3 { font-size: 17px; }
 p { margin: 0; line-height: 1.55; }
 code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 ::selection { background: color-mix(in srgb, var(--brand) 40%, transparent); }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-track { background: transparent; }
+/* Scroll bars only while scrolling (wish 11). macOS: the system's overlay bars, unstyled. Windows:
+   thin bars, transparent until the area is scrolled or the pointer is at its edge (scrollbars.ts). */
+[data-os="windows"] * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+[data-os="windows"] .is-scrolling { scrollbar-color: color-mix(in srgb, var(--text) 32%, transparent) transparent; }
 
 /* ----- Controls ----- */
 button {
