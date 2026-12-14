@@ -122,7 +122,7 @@ Name: "{autodesktop}\MiniVault"; Filename: "{app}\MiniVault.exe"; Tasks: desktop
 [Run]
 #ifdef WebView2Setup
 ; WebView2 first, only when it is missing; MiniVault starts after it.
-Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2…"; Flags: waituntilterminated; Check: NeedsWebView2
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2..."; Flags: waituntilterminated; Check: NeedsWebView2
 #endif
 Filename: "{app}\MiniVault.exe"; Description: "{cm:LaunchProgram,MiniVault}"; Flags: nowait postinstall skipifsilent
 ; In-app update (/update=1): start MiniVault again when the new version is installed.
