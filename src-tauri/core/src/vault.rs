@@ -31,7 +31,7 @@ use base64::Engine;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -950,7 +950,7 @@ impl Vault {
                 std::fs::rename(self.dir.join(from), self.dir.join(to))?;
             }
             if committed.is_empty() {
-                return Ok(CheckinResult::Done { commit: None, property_problems: vec![] });
+                return Ok(CheckinResult::Done { commit: None, property_problems: vec![], changed_again: vec![] });
             }
 
             let unlock: Vec<String> = committed.iter().filter(|(f, _)| lock_by_path.get(f.as_str()).is_some_and(|l| l.owner == self.opts.me)).map(|(f, _)| f.clone()).collect();
@@ -995,7 +995,7 @@ impl Vault {
                 return Err(e);
             }
             Ok(match self.push_and_unlock()? {
-                CheckinResult::Done { .. } => CheckinResult::Done { commit: Some(self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string()), property_problems: vec![] },
+                CheckinResult::Done { changed_again, .. } => CheckinResult::Done { commit: Some(self.g(&["rev-parse", "HEAD"])?.stdout.trim().to_string()), property_problems: vec![], changed_again },
                 pending => pending,
             })
         })
@@ -1035,7 +1035,7 @@ impl Vault {
                 let _ = if abs.is_dir() { std::fs::remove_dir_all(&abs) } else { std::fs::remove_file(&abs) };
             }
             if committed.is_empty() {
-                return Ok((CheckinResult::Done { commit: None, property_problems: vec![] }, backup_dir));
+                return Ok((CheckinResult::Done { commit: None, property_problems: vec![], changed_again: vec![] }, backup_dir));
             }
 
             let unlock: Vec<String> = committed.iter().filter(|p| lock_by_path.get(p.as_str()).is_some_and(|l| l.owner == self.opts.me)).cloned().collect();
@@ -1818,6 +1818,12 @@ impl Vault {
 
             let abs: Vec<PathBuf> = to_commit.iter().map(|p| self.dir.join(p)).collect();
             check_sizes(&abs, &to_commit)?;
+            // New files put straight into a folder outside the downloaded folders (selective
+            // download): Git refuses to add them there, so that folder is downloaded too from now on (#10).
+            let new_dirs: BTreeSet<&str> = to_commit.iter().filter(|p| untracked.contains(*p)).filter_map(|p| p.rsplit_once('/').map(|(d, _)| d)).collect();
+            for d in new_dirs {
+                self.include_in_sparse(d)?;
+            }
 
             // Version and revision into the SolidWorks files, before they are added.
             let mut property_problems = vec![];
@@ -1862,7 +1868,7 @@ impl Vault {
                 }
             }
             Ok(match self.push_and_unlock()? {
-                CheckinResult::Done { .. } => CheckinResult::Done { commit, property_problems },
+                CheckinResult::Done { changed_again, .. } => CheckinResult::Done { commit, property_problems, changed_again },
                 pending => pending,
             })
         })
@@ -2058,12 +2064,15 @@ impl Vault {
         }
 
         // 2. Only now: unlock.
+        let mut changed_again = Vec::new();
         if journal.is_some() {
             static GONE: OnceLock<Regex> = OnceLock::new();
             let gone = GONE.get_or_init(|| Regex::new(r"(?i)no matching locks|lock .* not found|not locked").unwrap());
             let mut remaining = Vec::new();
             let mut last_err = String::new();
             let mut current: Option<Option<Vec<LockInfo>>> = None;
+            static AGAIN: OnceLock<Regex> = OnceLock::new();
+            let again = AGAIN.get_or_init(|| Regex::new(r"(?i)uncommitted changes").unwrap());
             for p in unlock.drain(..) {
                 let mut r = self.lfs_lock(&["lfs", "unlock", &p])?;
                 if r.exit_code != 0 && !self.dir.join(&p).exists() {
@@ -2080,6 +2089,14 @@ impl Vault {
                 if r.exit_code == 0 || gone.is_match(&r.stderr) {
                     continue;
                 }
+                // Git LFS keeps the lock of a file that differs from what was checked in: it was
+                // changed again after the upload (for example saved by SolidWorks when it was
+                // closed). Releasing it would strand those changes, so the file stays checked out
+                // by me and is no longer part of this upload, which is done (#11).
+                if again.is_match(&r.stderr) {
+                    changed_again.push(p);
+                    continue;
+                }
                 remaining.push(p);
                 last_err = r.stderr.trim().to_string();
             }
@@ -2089,7 +2106,7 @@ impl Vault {
             }
         }
         let _ = self.enforce_read_only(None);
-        Ok(CheckinResult::Done { commit: None, property_problems: vec![] })
+        Ok(CheckinResult::Done { commit: None, property_problems: vec![], changed_again })
     }
 
     // ----- Undo check-out -----
@@ -2557,7 +2574,8 @@ impl CheckoutResult {
 #[derive(Clone, Debug)]
 pub enum CheckinResult {
     /// `property_problems`: SolidWorks files whose version could not be written (path, error).
-    Done { commit: Option<String>, property_problems: Vec<(String, String)> },
+    /// `changed_again`: uploaded, but changed again here afterwards, so still checked out by me (#11).
+    Done { commit: Option<String>, property_problems: Vec<(String, String)>, changed_again: Vec<String> },
     /// Checked in here but not finished: uploading (`uploaded` false) or unlocking failed.
     Pending { uploaded: bool, error: Error },
 }
@@ -2566,10 +2584,16 @@ impl CheckinResult {
     /// The view the UI gets (checkinView in 1.x).
     pub fn to_json(&self) -> Value {
         match self {
-            Self::Done { property_problems, .. } if !property_problems.is_empty() => {
-                json!({ "status": "done", "propertyProblems": problems_json(property_problems) })
+            Self::Done { property_problems, changed_again, .. } => {
+                let mut v = json!({ "status": "done" });
+                if !property_problems.is_empty() {
+                    v["propertyProblems"] = problems_json(property_problems);
+                }
+                if !changed_again.is_empty() {
+                    v["changedAgain"] = json!(changed_again);
+                }
+                v
             }
-            Self::Done { .. } => json!({ "status": "done" }),
             Self::Pending { uploaded, error } => json!({ "status": "pending", "uploaded": uploaded, "error": error.info() }),
         }
     }
