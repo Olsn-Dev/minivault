@@ -765,7 +765,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   };
   /** The rows of the file list, each with the group header to show above it (if it starts a group). */
   const listing = useMemo(() => {
-    const out: { f: FileEntry; header: { label: string; dir?: string } | null; pinned?: boolean }[] = [];
+    const out: { f: FileEntry; header: { label: string; dir?: string; count?: number; assembly?: boolean } | null; pinned?: boolean }[] = [];
     // Favorites first, as a group of their own (they also stay in their usual place).
     const pinFavorites = (list: FileEntry[]) => {
       if (statusFilter === 'favorites') return;
@@ -780,7 +780,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         const label = g.kind === 'assembly' ? g.trail.map(basename).join(' / ')
           : t(g.kind === 'shared' ? 'group.shared' : g.kind === 'loose' ? 'group.loose' : 'group.other');
         const list = sort ? [...g.files].sort((a, b) => compareFiles(by.get(a)!, by.get(b)!, sort, structure)) : g.files;
-        list.forEach((p, i) => out.push({ f: by.get(p)!, header: i === 0 ? { label } : null }));
+        list.forEach((p, i) => out.push({ f: by.get(p)!, header: i === 0 ? { label, count: list.length, assembly: g.kind === 'assembly' } : null }));
       }
       return out;
     }
@@ -1728,7 +1728,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                   <button className="tag-x" aria-label={t('filter.clear')} title={t('filter.clear')} onClick={() => setStatusFilter('all')}>✕</button>
                 </span>
               )}
-              {groupBy === 'assembly' ? <span className="grow muted small">{t('group.assemblyHint')}</span> : <span className="grow" />}
+              {groupBy === 'assembly' && (
+                <span className="chip" title={t('group.assemblyHint')}>
+                  {t('group.assemblyChip')}
+                  <button className="tag-x" aria-label={t('group.clear')} title={t('group.clear')} onClick={() => setGroupBy('folder')}>✕</button>
+                </span>
+              )}
+              <span className="grow" />
               <MenuButton align="right" label={<>{t('view.button')} <span aria-hidden="true">▾</span></>}>
                 {(close) => <>
                   <div className="menu-head">{t('group.by')}</div>
@@ -1787,7 +1793,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                         <tr className={`folder${pinned ? ' fav' : ''}${dragging && !pinned && groupBy === 'folder' && dropDir === header.dir ? ' drop-target' : ''}`} data-dir={!pinned && groupBy === 'folder' ? header.dir : undefined}>
                           <td colSpan={columns.count}>
                             <div className="row">
+                              {header.assembly && <span className="kind-tile" data-kind="asm" aria-hidden="true">ASM</span>}
                               <span>{header.label}</span>
+                              {(header.count ?? 0) > 1 && <span className="group-count">{t('group.files', { count: header.count ?? 0 })}</span>}
                               {empty && <span className="muted small">({t('vault.emptyFolder')})</span>}
                               <span className="spacer" />
                               {empty && online && f.tracked && f.inWorkspace && (
@@ -1816,15 +1824,13 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                               ? <button className="thumb pdf" title={t('action.showPdf')} aria-label={t('action.showPdf')}
                                   onClick={(e) => { e.stopPropagation(); setDialog({ kind: 'pdf', path: f.path }); }}>PDF</button>
                               : <Thumb file={f} onShow={(p) => setDialog({ kind: 'preview', path: p })} />}
-                            <span>{basename(f.path)}</span>
+                            <FileName name={basename(f.path)} />
                             <UnreadDot count={unread.count(f.path)} />
                           </div>
                         </td>
                         {columns.shown('part') && <td><PartCell properties={structure?.nodes[f.path]?.properties} /></td>}
                         {columns.shown('status') && <td>{renderStatus(f)}</td>}
-                        {columns.shown('version') && <td>{f.tracked && f.version !== undefined
-                          ? <span className={f.revision && f.version === 0 ? 'rev' : 'rev work'} title={t('col.versionHint')}>{versionLabel(f.revision, f.version)}</span>
-                          : f.revision ? <span className="rev">{f.revision}</span> : <span className="muted">–</span>}</td>}
+                        {columns.shown('version') && <td><VersionCell revision={f.revision} version={f.tracked ? f.version : undefined} /></td>}
                         {columns.shown('info') && <td>
                           {!f.tracked && <span className="tag warn">{t('tag.new')}</span>}
                           {f.tracked && f.modified && <span className="tag warn">{t('tag.modified')}</span>}
@@ -1855,7 +1861,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                             );
                           })()}
                           {structure?.staleDrawings[f.path] && <span className="tag warn" title={structure.staleDrawings[f.path].join('\n')}>{t('structure.drawingStale')}</span>}
-                          {(structure?.usedIn[f.path]?.length ?? 0) > 0 && (
+                          {(structure?.usedIn[f.path]?.length ?? 0) > 1 && (
                             <button className="tag link-tag" onClick={(e) => { e.stopPropagation(); setSelected(new Set([f.path])); setTab('structure'); }}>
                               {t('tag.usedIn', { count: structure!.usedIn[f.path].length })}
                             </button>
@@ -2004,6 +2010,29 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   );
 }
 
+/** A file name with its extension muted, so the name itself reads first. */
+function FileName({ name }: { name: string }) {
+  const i = name.lastIndexOf('.');
+  if (i <= 0) return <span className="fname">{name}</span>;
+  return <span className="fname">{name.slice(0, i)}<span className="ext">{name.slice(i)}</span></span>;
+}
+
+/**
+ * The version as a letter badge for a released revision and "v3" for work versions, instead of
+ * the title-block form "A.3" / "–.1" (still shown as the hover text).
+ */
+function VersionCell({ revision, version }: { revision?: string; version?: number }) {
+  const { t } = useI18n();
+  if (version === undefined && !revision) return <span className="muted">–</span>;
+  const title = `${t('col.versionHint')} (${versionLabel(revision, version)})`;
+  return (
+    <span className="version-cell" title={title}>
+      {revision && <span className="rev-badge">{revision}</span>}
+      {version !== undefined && (version > 0 || !revision) && <span className="work-version">v{version}</span>}
+    </span>
+  );
+}
+
 function StatePill({ file, online, name, ownerOnline }: { file: FileEntry; online: boolean; name(login: string): string; ownerOnline?: boolean }) {
   const { t } = useI18n();
   // Which pill this is. When it changes (e.g. right after a check out) the new pill blinks once,
@@ -2034,7 +2063,8 @@ function StatePill({ file, online, name, ownerOnline }: { file: FileEntry; onlin
       </span>
     );
   }
-  return <span key={kind} className={cls('available')}>{dot}{t('state.available')}</span>;
+  // Available is the normal state: said quietly, so the rows that need attention stand out.
+  return <span key={kind} className={cls('available quiet')}>{dot}{t('state.available')}</span>;
 }
 
 function HistoryPanel({ path, mode, onClose, lang, mine, onRestored, onError, notes, tracked }: {

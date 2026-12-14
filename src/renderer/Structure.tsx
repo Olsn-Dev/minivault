@@ -39,6 +39,14 @@ function loadPreview(path: string, size: number): Promise<string | null> {
 }
 
 /** A small preview of a SolidWorks file; click it to see it large. */
+/** A short kind for a file without a picture: ASM, PRT, DRW, STEP, DXF and so on. */
+export function fileKind(path: string): string {
+  const ext = path.toLowerCase().match(/\.([a-z0-9]{1,6})$/)?.[1];
+  if (!ext) return '';
+  const named: Record<string, string> = { sldasm: 'ASM', sldprt: 'PRT', slddrw: 'DRW', stp: 'STEP', step: 'STEP', igs: 'IGES', iges: 'IGES', x_t: 'X_T', jpeg: 'JPG' };
+  return named[ext] ?? ext.slice(0, 4).toUpperCase();
+}
+
 export function Thumb({ file, onShow }: { file: FileEntry | undefined; onShow?(path: string): void }) {
   // Files that are not downloaded may still have a shared summary with a picture.
   const can = Boolean(file && (file.inWorkspace || file.tracked) && /\.(sldprt|sldasm|slddrw)$/i.test(file.path));
@@ -56,7 +64,10 @@ export function Thumb({ file, onShow }: { file: FileEntry | undefined; onShow?(p
   const [peek, setPeek] = useState<{ url: string; x: number; y: number; below: boolean } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  if (!url) return <span className="thumb none" aria-hidden="true" />;
+  if (!url) {
+    const k = fileKind(file?.path ?? '');
+    return k ? <span className="thumb kind-tile" data-kind={k.toLowerCase()} aria-hidden="true">{k}</span> : <span className="thumb none" aria-hidden="true" />;
+  }
   const enter = (e: React.MouseEvent<HTMLImageElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     window.clearTimeout(timer.current);
@@ -95,6 +106,11 @@ export function PdfPreview({ path }: { path: string }) {
   useEffect(() => {
     let live = true;
     let made: string | null = null;
+    // v2: the window loads the PDF straight from the core (no base64 through the API).
+    if (window.minivaultPdf) {
+      setUrl(window.minivaultPdf.url(path));
+      return;
+    }
     setUrl(undefined);
     void mv.pdfData(path).then((r) => {
       if (!live) return;
