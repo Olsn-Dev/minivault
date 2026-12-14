@@ -23,6 +23,14 @@ const PATHS: Record<string, ReactNode> = {
 
 export type IconName = keyof typeof PATHS;
 
+/**
+ * A sidebar icon on a small coloured tile (wish 12), like the sidebar of System Settings: a white
+ * glyph on a colour of its own per place. The colour comes from CSS (.tile[data-tile]).
+ */
+export function TileIcon({ name }: { name: IconName }) {
+  return <span className="tile" data-tile={name} aria-hidden="true"><Icon name={name} size={14} /></span>;
+}
+
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return (
     <svg className="icon-svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"

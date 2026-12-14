@@ -1178,3 +1178,37 @@ tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(-
   color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); border: 0; padding: 0; cursor: pointer; min-height: 0;
 }
 .thumb.pdf:hover, .thumb.pdf:focus-visible { background: color-mix(in srgb, var(--red) 20%, transparent); }
+
+/* ----- Coloured icon tiles in the sidebar (wish 12) -----
+   One colour per place, white glyph, a faint highlight on top so the tile sits well on the glass
+   sidebar (the tile itself is not glass). Hues are kept apart from the status colours used in
+   the file list (green fine, orange attention, red problem, blue mine) by being lighter or
+   shifted, and the tile is never the only sign of anything: the label is always there or in the
+   tooltip. */
+.tile {
+  --tile: #8e8e93;
+  display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px;
+  color: #ffffff; background-color: var(--tile);
+  background-image: linear-gradient(to bottom, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0) 60%);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 1px 1.5px rgb(0 0 0 / 0.10);
+}
+.tile .icon-svg { stroke-width: 2; }
+.tile[data-tile="overview"] { --tile: #5e5ce6; }
+.tile[data-tile="files"] { --tile: #2f7cf6; }
+.tile[data-tile="structure"] { --tile: #2aa5b8; }
+.tile[data-tile="todo"] { --tile: #f2890b; }
+.tile[data-tile="comments"] { --tile: #a25ae6; }
+.tile[data-tile="changes"] { --tile: #e9446a; }
+.tile[data-tile="activity"] { --tile: #9a7b55; }
+.tile[data-tile="check"] { --tile: #2fb457; }
+.tile[data-tile="team"] { --tile: #4a9ff0; }
+.tile[data-tile="settings"] { --tile: #7c7c84; }
+.tile[data-tile="guide"] { --tile: #d49a06; }
+.tile[data-tile="switch"] { --tile: #5b6170; }
+@media (prefers-color-scheme: dark) {
+  .tile { box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.10), 0 1px 1.5px rgb(0 0 0 / 0.35); }
+}
+.vault-tabs .tab:not(.on) .tile, .nav-btn .tile { filter: saturate(0.92); }
+@media (prefers-contrast: more) {
+  .tile { background-image: none; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35); }
+}

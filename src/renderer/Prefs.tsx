@@ -1,5 +1,5 @@
 // Theme choice and the getting-started guide, available on every screen.
-import { Icon } from './icons.tsx';
+import { Icon, TileIcon } from './icons.tsx';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import type { MessageKey } from '../i18n/index.ts';
 import type { Theme } from '../shared/api.ts';
@@ -120,7 +120,7 @@ export function ThemePicker() {
 export function GuideButton() {
   const { t } = useI18n();
   const { openGuide } = usePrefs();
-  return <button className="nav-btn" onClick={openGuide} title={t('guide.title')}><Icon name="guide" /> <span className="nav-label">{t('guide.button')}</span></button>;
+  return <button className="nav-btn" onClick={openGuide} title={t('guide.title')}><TileIcon name="guide" /> <span className="nav-label">{t('guide.button')}</span></button>;
 }
 
 // ----- The guide -----

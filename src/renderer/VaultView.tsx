@@ -1,4 +1,4 @@
-import { Icon } from './icons.tsx';
+import { Icon, TileIcon } from './icons.tsx';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../core/vault.ts';
 import { descendants, groupByAssembly, type StructureIndex } from '../core/structure.ts';
@@ -1439,7 +1439,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <nav className="vault-tabs" role="tablist" aria-orientation="vertical">
           {(['overview', 'files', 'structure', 'todo', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={narrowSide ? t(`tab.${k}`) : undefined}>
-              <Icon name={k} />
+              <TileIcon name={k} />
               <span className="tab-label">{t(`tab.${k}`)}</span>
               {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
               {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
@@ -1453,10 +1453,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <div className="spacer" />
         <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
         <div className="side-nav">
-          <button className="nav-btn" onClick={() => setPanel({ kind: 'team' })} title={narrowSide ? t('action.team') : undefined}><Icon name="team" /> <span className="nav-label">{t('action.team')}</span></button>
-          <button className="nav-btn" onClick={() => setPanel({ kind: 'settings' })} title={narrowSide ? t('action.settings') : undefined}><Icon name="settings" /> <span className="nav-label">{t('action.settings')}</span></button>
+          <button className="nav-btn" onClick={() => setPanel({ kind: 'team' })} title={narrowSide ? t('action.team') : undefined}><TileIcon name="team" /> <span className="nav-label">{t('action.team')}</span></button>
+          <button className="nav-btn" onClick={() => setPanel({ kind: 'settings' })} title={narrowSide ? t('action.settings') : undefined}><TileIcon name="settings" /> <span className="nav-label">{t('action.settings')}</span></button>
           <GuideButton />
-          <button className="nav-btn" onClick={onClose} title={narrowSide ? t('common.switchVault') : undefined}><Icon name="switch" /> <span className="nav-label">{t('common.switchVault')}</span></button>
+          <button className="nav-btn" onClick={onClose} title={narrowSide ? t('common.switchVault') : undefined}><TileIcon name="switch" /> <span className="nav-label">{t('common.switchVault')}</span></button>
         </div>
         <div className="side-prefs">
           <ThemePicker />
