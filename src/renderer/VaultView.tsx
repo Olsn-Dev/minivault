@@ -1092,7 +1092,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
   async function launch(paths: string[]) {
     for (const p of paths) {
-      const r = await mv.openFile(p);
+      let r = await mv.openFile(p);
+      // A program or script: it would run, so only after a clear yes for this one file.
+      if (!r.ok && r.error.key === 'err.isProgram') {
+        if (!window.confirm(t('open.programConfirm', { file: basename(p) }))) continue;
+        r = await mv.openFile(p, true);
+      }
       if (!r.ok) return setDialog({ kind: 'error', error: r.error });
     }
   }

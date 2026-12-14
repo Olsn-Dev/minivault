@@ -2,6 +2,7 @@
 //! .git/minivault/solidworks.json), previews, the product structure, and file summaries on the
 //! board for computers that do not have the files. Ported from src/core/vault.ts.
 
+use crate::Lk;
 use super::{latest_letter, split_z, Res, Vault};
 use crate::picture;
 use crate::solidworks::{read_solidworks, SwReference};
@@ -173,12 +174,12 @@ impl Vault {
     /// Summaries of these blobs, from memory or the last downloaded board.
     fn summaries(&self, blobs: &[String]) -> HashMap<String, Value> {
         let want: Vec<String> = {
-            let cache = self.summary_cache.lock().unwrap();
+            let cache = self.summary_cache.lk();
             let mut seen = HashSet::new();
             blobs.iter().filter(|b| !cache.contains_key(*b) && seen.insert((*b).clone())).cloned().collect()
         };
         if !want.is_empty() {
-            let mut at = self.summary_fetched_at.lock().unwrap();
+            let mut at = self.summary_fetched_at.lk();
             if crate::now_ms() - *at > 30_000 {
                 // Some are missing: someone may have shared them since the last download.
                 *at = crate::now_ms();
@@ -186,9 +187,9 @@ impl Vault {
                 self.summary_blobs(true);
             }
             let found = self.read_summaries(&want);
-            self.summary_cache.lock().unwrap().extend(found);
+            self.summary_cache.lk().extend(found);
         }
-        let cache = self.summary_cache.lock().unwrap();
+        let cache = self.summary_cache.lk();
         blobs.iter().filter_map(|b| cache.get(b).map(|s| (b.clone(), s.clone()))).collect()
     }
 
@@ -257,7 +258,7 @@ impl Vault {
             let have = self.summary_blobs(false);
             list.iter().any(|(b, d)| !have.contains(b) || d["kind"] == "assembly")
         })?;
-        self.summary_cache.lock().unwrap().extend(list.iter().cloned());
+        self.summary_cache.lk().extend(list.iter().cloned());
         Ok(list.len())
     }
 
@@ -384,7 +385,7 @@ impl Vault {
             return Ok(Some(b));
         }
         // The picture is gone: read the file again.
-        if let Some(c) = self.sw_cache.lock().unwrap().as_mut() {
+        if let Some(c) = self.sw_cache.lk().as_mut() {
             c.shift_remove(p);
         }
         let Some(again) = self.read_sw(p).filter(|a| a["preview"] == json!(true)) else { return Ok(None) };

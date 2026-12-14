@@ -4,6 +4,7 @@
 //! the object's SHA-256 (its LFS oid). GitHub keeps history, locks, the board and access; only
 //! the large file contents move to Drive. Only the Drive v3 REST API is used.
 
+use crate::Lk;
 use crate::error::Error;
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -181,7 +182,7 @@ impl DriveClient {
     fn request(&self, method: &str, url: &str, headers: &[(&str, String)], body: Option<&[u8]>) -> DRes<Answer> {
         for attempt in 0..2 {
             let token = {
-                let mut t = self.token.lock().unwrap();
+                let mut t = self.token.lk();
                 match t.as_ref() {
                     Some(t) => t.clone(),
                     None => {
@@ -212,7 +213,7 @@ impl DriveClient {
             .map_err(|e| DriveError::new(DriveErrorCode::Network, format!("Could not reach Google Drive: {e}"), 0))?;
             let status = res.status().as_u16();
             if status == 401 && attempt == 0 {
-                *self.token.lock().unwrap() = None;
+                *self.token.lk() = None;
                 continue;
             }
             let headers = res.headers().iter().map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string())).collect();

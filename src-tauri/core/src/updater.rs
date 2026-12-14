@@ -4,6 +4,7 @@
 //! Only the real MiniVault (feature real-id) installs updates: development builds count as
 //! development builds (`update.blockedDev`) unless MINIVAULT_UPDATE_ALLOW_DEV=1 is set for a test.
 
+use crate::Lk;
 use crate::update::{self, update_err, UpdateErrorCode, UpdatePlan};
 use crate::error::Error;
 use serde_json::{json, Value};
@@ -110,23 +111,23 @@ impl Updater {
         let installer = platform == "win32" && installed_with_setup(exe().parent().unwrap_or(Path::new(".")));
         let plan = update::check_for_update(&update::CheckOptions { api_base: &self.api, current, platform, arch, installer, beta, token })?;
         let v = plan.as_ref().map_or(Value::Null, |p| self.view(p));
-        *self.plan.lock().unwrap() = plan;
+        *self.plan.lk() = plan;
         Ok(v)
     }
 
     pub fn progress(&self) -> Value {
-        let (phase, received, total) = *self.progress.lock().unwrap();
+        let (phase, received, total) = *self.progress.lk();
         json!({ "phase": phase, "received": received, "total": total })
     }
 
     /// Downloads, verifies and unpacks the update and starts the install script. Answers true
     /// when the app should quit now so the script (or installer) can take over.
     pub fn install(&self) -> Result<bool, Error> {
-        let plan = self.plan.lock().unwrap().clone();
+        let plan = self.plan.lk().clone();
         let Some((asset, checksums)) = plan.as_ref().and_then(|p| Some((p.asset.clone()?, p.checksums.clone()?))) else {
             return Err(update_err(UpdateErrorCode::NoAsset, "no update for this system").into());
         };
-        if matches!(self.progress.lock().unwrap().0, "downloading" | "installing") {
+        if matches!(self.progress.lk().0, "downloading" | "installing") {
             return Ok(false);
         }
         let (platform, _) = update::this_system();
@@ -136,21 +137,21 @@ impl Updater {
         };
         let r = self.install_inner(&asset, &checksums, &dir, kind);
         if r.is_err() {
-            *self.progress.lock().unwrap() = ("error", 0, 0);
+            *self.progress.lk() = ("error", 0, 0);
         }
         r.map(|_| true)
     }
 
     fn install_inner(&self, asset: &update::ReleaseAsset, checksums: &update::ReleaseAsset, dir: &Path, kind: &str) -> Result<(), Error> {
-        *self.progress.lock().unwrap() = ("downloading", 0, asset.size);
+        *self.progress.lk() = ("downloading", 0, asset.size);
         let sums = update::parse_checksums(&update::fetch_text(&checksums.url)?);
         let Some((_, expected)) = sums.iter().find(|(n, _)| *n == asset.name) else {
             return Err(update_err(UpdateErrorCode::Checksum, format!("{} missing in SHA256SUMS", asset.name)).into());
         };
         let updates = self.user_data.join("updates");
         let zip = updates.join(&asset.name);
-        update::download_verified(asset, expected, &zip, &mut |received, total| *self.progress.lock().unwrap() = ("downloading", received, total))?;
-        self.progress.lock().unwrap().0 = "installing";
+        update::download_verified(asset, expected, &zip, &mut |received, total| *self.progress.lk() = ("downloading", received, total))?;
+        self.progress.lk().0 = "installing";
         let unpack = |e: String| -> Error { update_err(UpdateErrorCode::Unpack, e).into() };
         let pid = std::process::id().to_string();
         match kind {
@@ -219,7 +220,7 @@ impl Updater {
 
     /// Removes installers and logs left in the updates folder by an earlier update.
     pub fn clean(&self) {
-        if matches!(self.progress.lock().unwrap().0, "downloading" | "installing") {
+        if matches!(self.progress.lk().0, "downloading" | "installing") {
             return;
         }
         let dir = self.user_data.join("updates");

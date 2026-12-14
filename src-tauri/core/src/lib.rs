@@ -84,3 +84,15 @@ pub fn iso_time(ms: i64) -> String {
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{milli:03}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
+
+/// `mutex.lk()`: the lock, also after a panic in another call poisoned it. Calls are caught at the
+/// `mv` command (src-tauri/src/main.rs), so one failed call must not make every later one fail.
+pub trait Lk<T> {
+    fn lk(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> Lk<T> for std::sync::Mutex<T> {
+    fn lk(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}

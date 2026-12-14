@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use minivault_core::Lk;
 use minivault_core::api::{App, Host, PORTED};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ impl TauriHost {
     /// A file dialog attached to the main window.
     fn dialog(&self) -> Option<tauri_plugin_dialog::FileDialogBuilder<tauri::Wry>> {
         use tauri_plugin_dialog::DialogExt;
-        let handle = self.handle.lock().unwrap().clone()?;
+        let handle = self.handle.lk().clone()?;
         let d = handle.dialog().file();
         Some(match handle.get_webview_window("main") {
             Some(w) => d.set_parent(&w),
@@ -51,8 +52,8 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 
 impl Host for TauriHost {
     fn open_url(&self, url: &str) {
-        // Only web pages (shell.openExternal in 1.x is called with GitHub URLs only).
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
+        // Only secure web pages (shell.openExternal in 1.x is called with GitHub URLs only).
+        if !url.starts_with("https://") {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -84,7 +85,7 @@ impl Host for TauriHost {
     }
 
     fn set_theme(&self, theme: &str) {
-        let Some(handle) = self.handle.lock().unwrap().clone() else { return };
+        let Some(handle) = self.handle.lk().clone() else { return };
         let Some(win) = handle.get_webview_window("main") else { return };
         let _ = win.set_theme(match theme {
             "light" => Some(tauri::Theme::Light),
@@ -152,7 +153,7 @@ impl Host for TauriHost {
     }
 
     fn focus_window(&self) {
-        let Some(handle) = self.handle.lock().unwrap().clone() else { return };
+        let Some(handle) = self.handle.lk().clone() else { return };
         let Some(win) = handle.get_webview_window("main") else { return };
         if win.is_minimized().unwrap_or(false) {
             let _ = win.unminimize();
@@ -163,7 +164,7 @@ impl Host for TauriHost {
 
     fn set_menu(&self, lang: &str, vault: bool, enabled: &serde_json::Map<String, Value>) {
         #[cfg(target_os = "macos")]
-        if let Some(handle) = self.handle.lock().unwrap().clone() {
+        if let Some(handle) = self.handle.lk().clone() {
             let (lang, enabled) = (lang.to_string(), enabled.clone());
             let h = handle.clone();
             // Menus are built on the main thread.
@@ -179,7 +180,7 @@ impl Host for TauriHost {
     }
 
     fn quit(&self) {
-        let Some(handle) = self.handle.lock().unwrap().clone() else { return };
+        let Some(handle) = self.handle.lk().clone() else { return };
         // Give the UI a moment to show "restarting"; the update script takes over.
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(600));
@@ -226,7 +227,12 @@ async fn mv(app: tauri::State<'_, Arc<App>>, method: String, args: Vec<Value>) -
     let app = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let t = std::time::Instant::now();
-        let r = app.call(&method, &args);
+        // A bug in one call answers that call with an error; the app and the other calls go on.
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.call(&method, &args))).unwrap_or_else(|p| {
+            let what = p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default();
+            eprintln!("[v2] {method} failed unexpectedly: {what}");
+            serde_json::json!({ "ok": false, "error": { "key": "err.unexpected", "params": { "details": what } } })
+        });
         if std::env::var_os("MINIVAULT_V2_TRACE").is_some() {
             let outcome = match r.get("ok") {
                 Some(Value::Bool(false)) => format!("error {}", r["error"]["key"]),
@@ -411,7 +417,7 @@ fn main() {
                     window_state::save(&dir, &win);
                 }
             });
-            *host.handle.lock().unwrap() = Some(app.handle().clone());
+            *host.handle.lk() = Some(app.handle().clone());
             if let Some(listener) = listener.take() {
                 let (handle, core) = (app.handle().clone(), core.clone());
                 instance::serve(listener, move |link| deliver_link(&handle, &core, link.as_deref()));

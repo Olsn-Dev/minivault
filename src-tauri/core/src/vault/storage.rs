@@ -2,6 +2,7 @@
 //! transfer agent (a standalone agent, so GitHub's LFS batch API is never called). Locks still
 //! go to GitHub. Ported from the storage parts of src/core/vault.ts.
 
+use crate::Lk;
 use super::{app_err, split_z, Res, Vault, REMOTE};
 use crate::drive::{self, DriveClient, AGENT_FULL, AGENT_NAME, AGENT_NOT_SIGNED_IN};
 use crate::error::Error;
@@ -36,7 +37,7 @@ impl Vault {
     pub(super) fn configure_storage(&self) -> Res<()> {
         let cfg_file = self.dir.join(".git").join(DRIVE_CONFIG_FILE);
         let key = format!("lfs.customtransfer.{AGENT_NAME}");
-        let drive = self.drive.lock().unwrap().clone();
+        let drive = self.drive.lk().clone();
         let Some(drive) = drive else {
             if !cfg_file.exists() {
                 return Ok(());
@@ -73,7 +74,7 @@ impl Vault {
     /// read (offline: the last download). True when this computer's setting changed.
     pub fn follow_storage(&self, storage: Option<&Value>) -> Res<bool> {
         let want = {
-            let sf = self.storage_for.lock().unwrap();
+            let sf = self.storage_for.lk();
             let Some(f) = sf.as_ref() else { return Ok(false) };
             let s = match storage {
                 Some(s) => s.clone(),
@@ -81,7 +82,7 @@ impl Vault {
             };
             if s["kind"] == "google-drive" { f(&s) } else { None }
         };
-        if want == *self.drive.lock().unwrap() {
+        if want == *self.drive.lk() {
             return Ok(false);
         }
         self.use_storage(want)?;
@@ -89,17 +90,17 @@ impl Vault {
     }
 
     pub fn set_storage_for(&self, f: Option<StorageFor>) {
-        *self.storage_for.lock().unwrap() = f;
+        *self.storage_for.lk() = f;
     }
 
     /// "google-drive" or "github-lfs": where this computer stores file contents now.
     pub fn storage_kind(&self) -> &'static str {
-        if self.drive.lock().unwrap().is_some() { "google-drive" } else { "github-lfs" }
+        if self.drive.lk().is_some() { "google-drive" } else { "github-lfs" }
     }
 
     /// Switches this computer to the vault's storage (None = GitHub LFS).
     pub fn use_storage(&self, drive: Option<Value>) -> Res<()> {
-        *self.drive.lock().unwrap() = drive;
+        *self.drive.lk() = drive;
         self.serial(|| self.configure_storage())
     }
 
@@ -121,7 +122,7 @@ impl Vault {
     /// The way back: copies every version of every file from the Drive folder to GitHub LFS.
     pub fn copy_to_github(&self) -> Res<usize> {
         self.serial(|| {
-            if self.drive.lock().unwrap().is_none() {
+            if self.drive.lk().is_none() {
                 return Err(Error::app("err.driveNotUsed"));
             }
             let fetch = ["lfs", "fetch", "--all", REMOTE];

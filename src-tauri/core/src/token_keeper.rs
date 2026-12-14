@@ -6,6 +6,7 @@
 //! once, so two at once would sign the user out. Callers that come while a renewal runs wait for
 //! it and take its outcome, like the shared promise in 1.x.
 
+use crate::Lk;
 use crate::github::{GitHubClient, GitHubErrorCode, TokenSet};
 use std::sync::Mutex;
 
@@ -78,17 +79,17 @@ impl<R: Refresher> TokenKeeper<R> {
     }
 
     pub fn tokens(&self) -> Option<TokenSet> {
-        self.state.lock().unwrap().current.clone()
+        self.state.lk().current.clone()
     }
 
     pub fn set(&self, tokens: Option<TokenSet>) {
-        self.state.lock().unwrap().current = tokens;
+        self.state.lk().current = tokens;
     }
 
     /// Renews the token if it expires soon. Network errors are left for the next try.
     pub fn ensure_fresh(&self) -> Freshness {
         let (t, seen) = {
-            let s = self.state.lock().unwrap();
+            let s = self.state.lk();
             (s.current.clone(), s.renewals)
         };
         let Some(t) = t else { return Freshness::Unchanged };
@@ -98,16 +99,16 @@ impl<R: Refresher> TokenKeeper<R> {
         if expires_at - (self.now)() > REFRESH_MARGIN_MS {
             return Freshness::Unchanged;
         }
-        let _running = self.running.lock().unwrap();
+        let _running = self.running.lk();
         {
-            let s = self.state.lock().unwrap();
+            let s = self.state.lk();
             // Another caller renewed (or tried) while this one waited: that was the renewal.
             if s.renewals != seen || s.current.as_ref() != Some(&t) {
                 return Freshness::Unchanged;
             }
         }
         let result = self.client.refresh(&refresh_token);
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lk();
         s.renewals += 1;
         if s.current.as_ref() != Some(&t) {
             return Freshness::Unchanged; // signed out or in again meanwhile

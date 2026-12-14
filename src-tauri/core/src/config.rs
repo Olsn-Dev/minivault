@@ -54,8 +54,13 @@ pub fn load_endpoints(env: impl Fn(&str) -> Option<String>) -> Endpoints {
     }
 }
 
-/// The endpoints from the process environment.
+/// The endpoints from the process environment. The real MiniVault (`real-id`) ignores the test
+/// variables: someone who can set environment variables for the user must not be able to send the
+/// sign-in to another server.
 pub fn from_process_env() -> Endpoints {
+    if crate::REAL_ID {
+        return load_endpoints(|_| None);
+    }
     load_endpoints(|k| std::env::var(k).ok())
 }
 

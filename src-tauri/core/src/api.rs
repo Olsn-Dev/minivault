@@ -3,6 +3,7 @@
 //! (src-tauri/src/main.rs) passes calls in and gives the few things that need the operating
 //! system (opening a URL, the clipboard, the window theme) as `Host`.
 
+use crate::Lk;
 use crate::config::{self, Endpoints};
 use crate::error::Error;
 use crate::github::{is_valid_repo_name, DeviceCode, GitHubClient, GitHubError, GitHubErrorCode, GitHubUser, TokenSet};
@@ -196,6 +197,67 @@ pub trait Host: Send + Sync {
     }
 }
 
+/// Methods and the argument positions that hold paths inside the vault (a string or a list).
+const VAULT_PATH_ARGS: &[(&str, &[usize])] = &[
+    ("copyLink", &[0]),
+    ("getLatest", &[0]),
+    ("newerOf", &[0]),
+    ("updateFiles", &[0]),
+    ("checkout", &[0, 1]),
+    ("checkin", &[0]),
+    ("undoCheckout", &[0]),
+    ("forceUnlock", &[0]),
+    ("addFiles", &[1]),
+    ("createFolder", &[0]),
+    ("moveFiles", &[0, 1]),
+    ("copyFiles", &[0, 1]),
+    ("writeFileProperties", &[0]),
+    ("pdfData", &[0]),
+    ("outsideReferences", &[0]),
+    ("deleteFiles", &[0]),
+    ("history", &[0]),
+    ("saveVersion", &[0]),
+    ("release", &[0]),
+    ("exportRevisions", &[0]),
+    ("versionInfo", &[0]),
+    ("exportBom", &[0]),
+    ("preview", &[0]),
+    ("saveSnapshot", &[0]),
+    ("restoreSnapshot", &[1]),
+    ("addNote", &[0]),
+    ("requestFile", &[0]),
+    ("addLink", &[0, 1]),
+    ("setFolders", &[0]),
+    ("openFile", &[0]),
+    ("showInFolder", &[0]),
+];
+
+/// Files the system runs as programs or scripts when they are opened.
+pub fn is_program(p: &str) -> bool {
+    const KINDS: &[&str] = &[
+        "exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp", "scr", "pif", "lnk", "url", "hta", "cpl", "jar",
+        "reg", "app", "command", "sh", "tool", "pkg", "dmg", "workflow", "scpt", "applescript",
+    ];
+    let name = p.rsplit(['/', '\\']).next().unwrap_or(p).trim_end_matches(['.', ' ']);
+    name.rsplit_once('.').is_some_and(|(_, ext)| KINDS.iter().any(|k| ext.eq_ignore_ascii_case(k)))
+}
+
+fn path_strings(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(String::from).collect(),
+        _ => vec![],
+    }
+}
+
+/// A path inside the vault as Git writes it: relative, with `/`, no `..`, no drive letter.
+/// An empty path (the vault's top folder) is fine.
+pub fn is_vault_relative(p: &str) -> bool {
+    let b = p.as_bytes();
+    !(p.starts_with('/') || p.starts_with('\\') || p.contains('\0') || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()))
+        && p.split(['/', '\\']).all(|c| c != "..")
+}
+
 /// `p` is inside `dir` (path.resolve(p).startsWith(path.resolve(dir) + sep) in 1.x); with
 /// `or_same`, `dir` itself counts too.
 fn inside(p: &Path, dir: &Path, or_same: bool) -> bool {
@@ -233,7 +295,7 @@ fn remember_error(e: &Value) {
         }
     };
     let text = crate::report::utf16_prefix(&crate::report::redact(&text), 500);
-    let mut list = RECENT_ERRORS.lock().unwrap();
+    let mut list = RECENT_ERRORS.lk();
     list.insert(0, (crate::iso_now(), text));
     list.truncate(20);
 }
@@ -379,7 +441,7 @@ impl App {
             pending_link: Mutex::new(None),
             menu_state: Mutex::new((false, serde_json::Map::new())),
             last_menu: Mutex::new(String::new()),
-            updater: crate::updater::Updater::new(std::env::var("MINIVAULT_UPDATE_API").ok(), user_data.clone()),
+            updater: crate::updater::Updater::new(std::env::var("MINIVAULT_UPDATE_API").ok().filter(|_| !crate::REAL_ID), user_data.clone()),
             user: Mutex::new(None),
             pending: Mutex::new(None),
             platform: if cfg!(windows) { "win32" } else { "darwin" },
@@ -398,6 +460,14 @@ impl App {
     pub fn call(&self, method: &str, args: &[Value]) -> Value {
         let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
         let unit = Value::Null;
+        // Paths inside the vault, checked once here for every method that takes them: never
+        // absolute, never "..", so nothing outside the vault folder can be reached through them.
+        if let Some((_, idx)) = VAULT_PATH_ARGS.iter().find(|(m, _)| *m == method) {
+            if let Some(bad) = idx.iter().flat_map(|&i| path_strings(args.get(i))).find(|p| !is_vault_relative(p)) {
+                eprintln!("{method}: refused path {bad:?}");
+                return json!({ "ok": false, "error": { "key": "err.badPath", "params": { "path": bad } } });
+            }
+        }
         if crate::read_only() {
             // No updates in the Beta: an update for 1.x must never be installed over it.
             if method == "checkUpdate" {
@@ -443,7 +513,7 @@ impl App {
             "setWriteProperties" => {
                 let on = arg(0) == Value::Bool(true);
                 self.update_settings(|s| s.write_properties = on);
-                if let Some((v, _)) = self.vault.lock().unwrap().as_ref() {
+                if let Some((v, _)) = self.vault.lk().as_ref() {
                     v.set_property_writer(self.property_writer());
                 }
                 unit
@@ -451,7 +521,7 @@ impl App {
             "setPropertyNames" => {
                 let names = crate::settings::clean_property_names(Some(&arg(0)));
                 self.update_settings(|s| s.property_names = names.clone());
-                if let Some((v, _)) = self.vault.lock().unwrap().as_ref() {
+                if let Some((v, _)) = self.vault.lk().as_ref() {
                     v.set_property_names(crate::vault::PropertyNames::from_json(&names));
                 }
                 unit
@@ -473,13 +543,13 @@ impl App {
             "startSignIn" => self.wrap(|| self.start_sign_in()),
             "waitSignIn" => self.wrap(|| self.wait_sign_in(arg(0) != Value::Bool(false))),
             "cancelSignIn" => {
-                if let Some(p) = self.pending.lock().unwrap().take() {
+                if let Some(p) = self.pending.lk().take() {
                     p.cancelled.store(true, Ordering::SeqCst);
                 }
                 unit
             }
             "openSignInPage" => {
-                if let Some(p) = self.pending.lock().unwrap().as_ref() {
+                if let Some(p) = self.pending.lk().as_ref() {
                     self.host.open_url(&p.code.verification_uri);
                 }
                 unit
@@ -491,7 +561,7 @@ impl App {
             "signOut" => {
                 self.leave_presence();
                 self.forget_sign_in();
-                *self.vault.lock().unwrap() = None;
+                *self.vault.lk() = None;
                 unit
             }
             "listRepos" => self.wrap(|| Ok(json!(self.github.list_repos(&self.require_token()?)?))),
@@ -505,7 +575,7 @@ impl App {
                 Ok(json!(self.github.create_repo(&self.require_token()?, org.as_deref(), &name, "MiniVault: SolidWorks files")?))
             }),
             "knownVaults" => {
-                let s = self.settings.lock().unwrap();
+                let s = self.settings.lk();
                 Value::Array(
                     s.vaults
                         .iter()
@@ -523,7 +593,7 @@ impl App {
             "openVault" => self.wrap(|| self.open_vault(&str_arg(&arg(0)))),
             "closeVault" => {
                 self.leave_presence();
-                *self.vault.lock().unwrap() = None;
+                *self.vault.lk() = None;
                 self.update_settings(|s| s.last_vault = None);
                 unit
             }
@@ -646,7 +716,7 @@ impl App {
             "testConnection" => self.wrap(|| Ok(self.test_connection())),
             "setMenuState" => {
                 let st = arg(0);
-                *self.menu_state.lock().unwrap() = (st["vault"] == Value::Bool(true), st["enabled"].as_object().cloned().unwrap_or_default());
+                *self.menu_state.lk() = (st["vault"] == Value::Bool(true), st["enabled"].as_object().cloned().unwrap_or_default());
                 self.refresh_menu();
                 unit
             }
@@ -670,7 +740,7 @@ impl App {
                 self.host.focus_window();
                 unit
             }
-            "takeLink" => self.pending_link.lock().unwrap().take().map_or(Value::Null, |(owner, repo, file)| json!({ "owner": owner, "repo": repo, "file": file })),
+            "takeLink" => self.pending_link.lk().take().map_or(Value::Null, |(owner, repo, file)| json!({ "owner": owner, "repo": repo, "file": file })),
             "copyLink" => self.wrap(|| {
                 let (owner, repo) = self.vault_ref()?;
                 let link = crate::report::make_link(&owner, &repo, &to_str(&arg(0)));
@@ -687,7 +757,12 @@ impl App {
             "openFile" => self.wrap(|| {
                 let v = self.require_vault()?;
                 let p = to_str(&arg(0));
-                self.presence.lock().unwrap().last_opened = Some(p.clone());
+                // A program (checked in by anyone, or by a stolen account) would start: only after
+                // the person said yes to that file (second argument).
+                if is_program(&p) && arg(1) != Value::Bool(true) {
+                    return Err(crate::vault::app_err("err.isProgram", json!({ "file": p.rsplit('/').next().unwrap_or(&p) })));
+                }
+                self.presence.lk().last_opened = Some(p.clone());
                 self.host.open_path(&v.dir.join(&p)).map_err(|e| crate::vault::app_err("err.openFailed", json!({ "details": e })))?;
                 Ok(Value::Null)
             }),
@@ -709,7 +784,7 @@ impl App {
             // ----- Updates -----
             "checkUpdate" => self.wrap(|| {
                 let token = self.keeper.tokens().map(|t| t.token);
-                let beta = self.settings.lock().unwrap().beta_updates;
+                let beta = self.settings.lk().beta_updates;
                 self.updater.check(&self.version, token.as_deref(), beta)
             }),
             "installUpdate" => self.wrap(|| {
@@ -729,24 +804,24 @@ impl App {
             // ----- Google Drive storage -----
             "googleStatus" => self.wrap(|| self.google_status()),
             "startGoogleSignIn" => self.wrap(|| {
-                if let Some(p) = self.pending_google.lock().unwrap().take() {
+                if let Some(p) = self.pending_google.lk().take() {
                     p.cancelled.store(true, Ordering::SeqCst);
                 }
                 let code = self.google_keeper.client().request_device_code()?;
                 self.host.copy_text(&code.user_code);
                 let v = json!({ "userCode": code.user_code, "verificationUri": code.verification_uri, "expiresIn": code.expires_in });
-                *self.pending_google.lock().unwrap() = Some(Pending { code, cancelled: Arc::new(AtomicBool::new(false)) });
+                *self.pending_google.lk() = Some(Pending { code, cancelled: Arc::new(AtomicBool::new(false)) });
                 Ok(v)
             }),
             "waitGoogleSignIn" => self.wrap(|| self.wait_google_sign_in()),
             "cancelGoogleSignIn" => {
-                if let Some(p) = self.pending_google.lock().unwrap().take() {
+                if let Some(p) = self.pending_google.lk().take() {
                     p.cancelled.store(true, Ordering::SeqCst);
                 }
                 unit
             }
             "openGoogleSignInPage" => {
-                if let Some(p) = self.pending_google.lock().unwrap().as_ref() {
+                if let Some(p) = self.pending_google.lk().as_ref() {
                     self.host.open_url(&p.code.verification_uri);
                 }
                 unit
@@ -758,7 +833,7 @@ impl App {
             "switchToDrive" => self.wrap(|| self.switch_to_drive()),
             "switchToGitHub" => self.wrap(|| self.switch_to_github()),
             "driveProgress" => {
-                let (running, done, total) = *self.drive_copy.lock().unwrap();
+                let (running, done, total) = *self.drive_copy.lk();
                 json!({ "running": running, "done": done, "total": total })
             }
             "shareDriveFolder" => self.wrap(|| {
@@ -908,16 +983,16 @@ impl App {
     }
 
     pub fn settings(&self) -> Settings {
-        self.settings.lock().unwrap().clone()
+        self.settings.lk().clone()
     }
 
     /// The token Git and Git LFS send (empty when signed out).
     pub fn git_token(&self) -> String {
-        self.git_token.lock().unwrap().clone()
+        self.git_token.lk().clone()
     }
 
     fn update_settings(&self, change: impl FnOnce(&mut Settings)) {
-        let mut s = self.settings.lock().unwrap();
+        let mut s = self.settings.lk();
         change(&mut s);
         if let Err(e) = settings::save(&self.user_data, &s) {
             eprintln!("could not save settings: {e}");
@@ -925,7 +1000,7 @@ impl App {
     }
 
     fn app_info(&self) -> Value {
-        let s = self.settings.lock().unwrap();
+        let s = self.settings.lk();
         let mut v = json!({
             "platform": self.platform,
             "version": self.version,
@@ -978,7 +1053,7 @@ impl App {
         }
         match self.keeper.ensure_fresh() {
             Freshness::Renewed(t) => {
-                *self.git_token.lock().unwrap() = t.token.clone();
+                *self.git_token.lk() = t.token.clone();
                 if let Err(e) = token_store::save_session(&self.user_data, &t, self.remember.load(Ordering::SeqCst)) {
                     eprintln!("could not save the sign-in: {e}");
                 }
@@ -990,15 +1065,15 @@ impl App {
     }
 
     fn set_tokens(&self, t: TokenSet) {
-        *self.git_token.lock().unwrap() = t.token.clone();
+        *self.git_token.lk() = t.token.clone();
         self.keeper.set(Some(t));
     }
 
     fn forget_sign_in(&self) {
         token_store::delete_token(&self.user_data);
         self.keeper.set(None);
-        self.git_token.lock().unwrap().clear();
-        *self.user.lock().unwrap() = None;
+        self.git_token.lk().clear();
+        *self.user.lk() = None;
     }
 
     fn require_token(&self) -> Res<String> {
@@ -1024,7 +1099,7 @@ impl App {
         let token = self.require_token()?;
         match self.github.get_user(&token) {
             Ok(u) => {
-                *self.user.lock().unwrap() = Some(u.clone());
+                *self.user.lk() = Some(u.clone());
                 Ok(json!({ "user": u, "configured": configured }))
             }
             Err(e) if e.code == GitHubErrorCode::Unauthorized => {
@@ -1036,18 +1111,18 @@ impl App {
     }
 
     fn start_sign_in(&self) -> Res<Value> {
-        if let Some(p) = self.pending.lock().unwrap().take() {
+        if let Some(p) = self.pending.lk().take() {
             p.cancelled.store(true, Ordering::SeqCst); // restarted
         }
         let code = self.github.request_device_code()?;
         self.host.copy_text(&code.user_code);
         let v = json!({ "userCode": code.user_code, "verificationUri": code.verification_uri, "expiresIn": code.expires_in });
-        *self.pending.lock().unwrap() = Some(Pending { code, cancelled: Arc::new(AtomicBool::new(false)) });
+        *self.pending.lk() = Some(Pending { code, cancelled: Arc::new(AtomicBool::new(false)) });
         Ok(v)
     }
 
     fn wait_sign_in(&self, remember: bool) -> Res<Value> {
-        let (code, cancelled) = match self.pending.lock().unwrap().as_ref() {
+        let (code, cancelled) = match self.pending.lk().as_ref() {
             Some(p) => (p.code.clone(), p.cancelled.clone()),
             None => return Err(Error::app("err.notSignedIn")),
         };
@@ -1067,10 +1142,10 @@ impl App {
         let got = self.github.poll_for_token(&code, &mut sleep)?;
         let u = self.github.get_user(&got.token)?;
         self.set_tokens(got.clone());
-        *self.user.lock().unwrap() = Some(u.clone());
+        *self.user.lk() = Some(u.clone());
         self.remember.store(remember, Ordering::SeqCst);
         token_store::save_session(&self.user_data, &got, remember)?;
-        *self.pending.lock().unwrap() = None;
+        *self.pending.lk() = None;
         Ok(json!(u))
     }
 }
@@ -1078,7 +1153,7 @@ impl App {
 impl App {
     /// The open vault's options for the signed-in user (vaultOptions() in main.ts).
     fn vault_options(&self, owner: &str, repo: &str) -> Res<VaultOptions> {
-        let user = self.user.lock().unwrap().clone();
+        let user = self.user.lk().clone();
         let (Some(user), Some(_)) = (user, self.keeper.tokens()) else { return Err(Error::app("err.notSignedIn")) };
         Ok(VaultOptions {
             me: user.login.clone(),
@@ -1153,18 +1228,18 @@ impl App {
             v
         };
         v.set_property_writer(self.property_writer());
-        v.set_property_names(crate::vault::PropertyNames::from_json(&self.settings.lock().unwrap().property_names));
+        v.set_property_names(crate::vault::PropertyNames::from_json(&self.settings.lk().property_names));
         let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
-        *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
+        *self.vault.lk() = Some((Arc::new(v), r.clone()));
         self.remember_vault(&r);
-        self.presence.lock().unwrap().due_at = crate::now_ms() + 3_000;
+        self.presence.lk().due_at = crate::now_ms() + 3_000;
         self.share_summaries_soon(15_000);
         Ok(r)
     }
 
     /// Where connecting `owner/repo` with the chosen folder puts the vault (wish 1).
     fn vault_target(&self, chosen: &str, owner: &str, repo: &str) -> crate::paths::VaultTarget {
-        let known: Vec<PathBuf> = self.settings.lock().unwrap().vaults.iter().filter_map(|v| v.get("dir").and_then(Value::as_str)).map(PathBuf::from).collect();
+        let known: Vec<PathBuf> = self.settings.lk().vaults.iter().filter_map(|v| v.get("dir").and_then(Value::as_str)).map(PathBuf::from).collect();
         let remote = config::fill(&self.endpoints.remote_template, owner, repo);
         crate::paths::vault_target(&PathBuf::from(chosen), owner, repo, Some(&remote), &known)
     }
@@ -1196,7 +1271,7 @@ impl App {
             .ok_or_else(|| Error::App { key: "err.notAVault".into(), params: json!({ "dir": dir }).as_object().cloned().unwrap_or_default() })?;
         // Already open (e.g. the window was reloaded): keep it. Opening it again would rewrite the
         // Git settings while the earlier window's last refresh may still be running.
-        let already = self.vault.lock().unwrap().as_ref().map_or(false, |(v, _)| v.dir == PathBuf::from(dir));
+        let already = self.vault.lk().as_ref().map_or(false, |(v, _)| v.dir == PathBuf::from(dir));
         if crate::read_only() && !crate::paths::is_beta_clone(&PathBuf::from(dir)) {
             return Err(Error::App { key: "err.betaNotOwnClone".into(), params: json!({ "dir": dir }).as_object().cloned().unwrap_or_default() });
         }
@@ -1207,22 +1282,22 @@ impl App {
             self.restore_google();
             v.set_storage_for(Some(self.storage_for()));
             v.set_property_writer(self.property_writer());
-            v.set_property_names(crate::vault::PropertyNames::from_json(&self.settings.lock().unwrap().property_names));
+            v.set_property_names(crate::vault::PropertyNames::from_json(&self.settings.lk().property_names));
             if let Err(e) = v.follow_storage(None) {
                 eprintln!("following the vault storage failed: {e}");
             }
-            *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
-        } else if let Some(open) = self.vault.lock().unwrap().as_mut() {
+            *self.vault.lk() = Some((Arc::new(v), r.clone()));
+        } else if let Some(open) = self.vault.lk().as_mut() {
             open.1 = r.clone();
         }
         self.remember_vault(&r);
-        self.presence.lock().unwrap().due_at = crate::now_ms() + 3_000;
+        self.presence.lk().due_at = crate::now_ms() + 3_000;
         self.share_summaries_soon(15_000);
         Ok(r)
     }
 
     fn require_vault(&self) -> Res<Arc<Vault>> {
-        self.vault.lock().unwrap().as_ref().map(|(v, _)| v.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))
+        self.vault.lk().as_ref().map(|(v, _)| v.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))
     }
 
     fn status(&self, fetch: bool) -> Res<Value> {
@@ -1232,18 +1307,18 @@ impl App {
         owners.sort();
         owners.dedup();
         let missing: Vec<String> = {
-            let names = self.display_names.lock().unwrap();
+            let names = self.display_names.lk();
             owners.iter().filter(|o| !names.contains_key(*o)).cloned().collect()
         };
         if !missing.is_empty() {
             let token = self.require_token()?;
             for o in missing {
                 let name = self.github.get_display_name(&token, &o);
-                self.display_names.lock().unwrap().insert(o, name);
+                self.display_names.lk().insert(o, name);
             }
         }
-        let names = self.display_names.lock().unwrap();
-        self.presence.lock().unwrap().my_checkouts = s.files.iter().filter(|f| f.lock_state == "locked-by-me").count();
+        let names = self.display_names.lk();
+        self.presence.lk().my_checkouts = s.files.iter().filter(|f| f.lock_state == "locked-by-me").count();
         let mut out = crate::vault::status_json(&s);
         out.insert("names".into(), Value::Object(owners.iter().map(|o| (o.clone(), json!(names.get(o).unwrap_or(o)))).collect()));
         out.insert("checkedAt".into(), json!(crate::iso_now()));
@@ -1320,7 +1395,7 @@ impl App {
             steps.push(s);
         };
         step("signIn", &|| self.github.get_user(&self.require_token()?).map(|_| ()).map_err(Into::into));
-        if self.vault.lock().unwrap().is_some() {
+        if self.vault.lk().is_some() {
             step("repo", &|| {
                 let (o, r) = self.vault_ref()?;
                 self.github.team(&self.require_token()?, &o, &r).map(|_| ()).map_err(Into::into)
@@ -1355,13 +1430,13 @@ impl App {
         let list: Vec<String> = logins.as_array().map(|a| a.iter().map(to_str).filter(|l| re.is_match(l)).take(100).collect()).unwrap_or_default();
         let token = self.require_token().ok();
         for l in &list {
-            if self.display_names.lock().unwrap().contains_key(l) {
+            if self.display_names.lk().contains_key(l) {
                 continue;
             }
             let name = token.as_deref().map(|t| self.github.get_display_name(t, l)).unwrap_or_else(|| l.clone());
-            self.display_names.lock().unwrap().insert(l.clone(), name);
+            self.display_names.lk().insert(l.clone(), name);
         }
-        let names = self.display_names.lock().unwrap();
+        let names = self.display_names.lk();
         Value::Object(list.iter().map(|l| (l.clone(), json!(names.get(l).unwrap_or(l)))).collect())
     }
 
@@ -1456,7 +1531,7 @@ impl App {
         let Some(target) = self.host.save_file(&self.documents().join(format!("{vault_name} files {}.csv", &crate::iso_now()[..10])), true) else { return Ok(Value::Null) };
         // status({ fetch: false }) in 1.x: locks from the server, no download.
         let s = v.status(true, false)?;
-        let names = self.display_names.lock().unwrap().clone();
+        let names = self.display_names.lk().clone();
         let rows: Vec<Vec<String>> = s
             .files
             .iter()
@@ -1495,11 +1570,11 @@ impl App {
 
     /// Builds the menu again when the language or the state changed.
     pub fn refresh_menu(&self) {
-        let lang = self.settings.lock().unwrap().language.clone();
-        let (vault, enabled) = self.menu_state.lock().unwrap().clone();
+        let lang = self.settings.lk().language.clone();
+        let (vault, enabled) = self.menu_state.lk().clone();
         let key = json!([lang, vault, enabled]).to_string();
         {
-            let mut last = self.last_menu.lock().unwrap();
+            let mut last = self.last_menu.lk();
             if *last == key {
                 return;
             }
@@ -1513,7 +1588,7 @@ impl App {
     pub fn handle_link(&self, url: &str) -> bool {
         match crate::report::parse_link(url) {
             Some(l) => {
-                *self.pending_link.lock().unwrap() = Some(l);
+                *self.pending_link.lk() = Some(l);
                 true
             }
             None => false,
@@ -1523,7 +1598,7 @@ impl App {
     /// "Copy diagnostics": what helps finding a problem, without secrets.
     pub fn diagnostics_text(&self) -> String {
         let yes = |b: bool| if b { "yes" } else { "no" };
-        let s = self.settings.lock().unwrap().clone();
+        let s = self.settings.lk().clone();
         let (platform, arch) = crate::update::this_system();
         let mut lines = vec![
             format!("MiniVault {}", self.version),
@@ -1531,12 +1606,12 @@ impl App {
             format!("Language: {}, theme: {}", s.language, s.theme),
             format!("Signed in to GitHub: {}", yes(self.keeper.tokens().is_some())),
         ];
-        let open = self.vault.lock().unwrap().clone();
+        let open = self.vault.lk().clone();
         match open {
             Some((v, r)) => {
                 let storage = if v.storage_kind() == "google-drive" { "Google Drive (beta)" } else { "GitHub LFS" };
                 lines.push(format!("Vault: {}/{}, storage: {storage}, view only: {}", r["owner"].as_str().unwrap_or(""), r["repo"].as_str().unwrap_or(""), yes(v.is_view_only())));
-                lines.push(format!("Files checked out by me: {}", self.presence.lock().unwrap().my_checkouts));
+                lines.push(format!("Files checked out by me: {}", self.presence.lk().my_checkouts));
             }
             None => lines.push("Vault: none open".into()),
         }
@@ -1546,11 +1621,11 @@ impl App {
             Some(true) => "on",
             Some(false) => "off",
         }));
-        let p = self.presence.lock().unwrap();
+        let p = self.presence.lk();
         let away = if s.away { ", away (by choice)" } else if p.auto_away { ", away (idle)" } else { "" };
         lines.push(format!("Presence: {}{away}, last shared: {}", s.presence.clone().unwrap_or("not chosen".into()), p.shared_at.clone().unwrap_or("never".into())));
         drop(p);
-        let errors = RECENT_ERRORS.lock().unwrap().clone();
+        let errors = RECENT_ERRORS.lk().clone();
         lines.push(String::new());
         lines.push(if errors.is_empty() { "No errors since MiniVault started." } else { "Recent errors (newest first):" }.into());
         for (at, text) in errors {
@@ -1568,7 +1643,7 @@ impl App {
 
     /// The property writer for vaults, when the user turned it on and SolidWorks can be used.
     fn property_writer(&self) -> Option<crate::vault::PropertyWriter> {
-        if !cfg!(windows) || !self.settings.lock().unwrap().write_properties {
+        if !cfg!(windows) || !self.settings.lk().write_properties {
             return None;
         }
         Some(Arc::new(|files| remember_solidworks("write properties", crate::sw_bridge::write_properties(files))))
@@ -1601,7 +1676,7 @@ impl App {
     fn forget_google(&self) {
         google_store::delete_google_session(&self.user_data, false);
         self.google_keeper.set(None);
-        *self.google_account.lock().unwrap() = None;
+        *self.google_account.lk() = None;
     }
 
     /// Picks up a remembered Google sign-in (renewed at once: the stored access token may be old).
@@ -1621,16 +1696,16 @@ impl App {
         let signed_in = self.google_keeper.tokens().is_some();
         if signed_in {
             let c = self.drive_client()?;
-            if self.google_account.lock().unwrap().is_none() {
-                *self.google_account.lock().unwrap() = c.me().ok();
+            if self.google_account.lk().is_none() {
+                *self.google_account.lk() = c.me().ok();
             }
             // The quota matters only where uploads go to Drive.
-            let on_drive = self.vault.lock().unwrap().as_ref().is_some_and(|(v, _)| v.storage_kind() == "google-drive");
+            let on_drive = self.vault.lk().as_ref().is_some_and(|(v, _)| v.storage_kind() == "google-drive");
             if on_drive {
                 quota = c.quota().ok();
             }
         }
-        let account = self.google_account.lock().unwrap().clone().unwrap_or_default();
+        let account = self.google_account.lk().clone().unwrap_or_default();
         let mut v = json!({
             "configured": self.google_keeper.client().configured(),
             "clientFolder": crate::google::client_file_hint(),
@@ -1639,12 +1714,12 @@ impl App {
         if let Some(q) = quota {
             v["quota"] = q;
         }
-        v["storage"] = self.vault.lock().unwrap().as_ref().map_or(Value::Null, |(v, _)| json!(v.storage_kind()));
+        v["storage"] = self.vault.lk().as_ref().map_or(Value::Null, |(v, _)| json!(v.storage_kind()));
         Ok(v)
     }
 
     fn wait_google_sign_in(&self) -> Res<Value> {
-        let (code, cancelled) = match self.pending_google.lock().unwrap().as_ref() {
+        let (code, cancelled) = match self.pending_google.lk().as_ref() {
             Some(p) => (p.code.clone(), p.cancelled.clone()),
             None => return Err(Error::app("err.driveNotSignedIn")),
         };
@@ -1659,11 +1734,11 @@ impl App {
             !cancelled.load(Ordering::SeqCst)
         };
         let got = self.google_keeper.client().poll_for_token(&code, &mut sleep)?;
-        *self.pending_google.lock().unwrap() = None;
+        *self.pending_google.lk() = None;
         self.google_keeper.set(Some(got.clone()));
         google_store::save_google_session(&self.user_data, &got, self.remember.load(Ordering::SeqCst))?;
         let me = self.drive_client()?.me().unwrap_or_default();
-        *self.google_account.lock().unwrap() = Some(me.clone());
+        *self.google_account.lk() = Some(me.clone());
         Ok(json!({ "email": me.0, "name": me.1 }))
     }
 
@@ -1686,19 +1761,19 @@ impl App {
         if board.storage["kind"] == "google-drive" {
             return Err(Error::app("err.driveAlready"));
         }
-        if self.drive_copy.lock().unwrap().0 {
+        if self.drive_copy.lk().0 {
             return Err(Error::app("err.driveBusy"));
         }
         let client = self.drive_client()?;
-        *self.drive_copy.lock().unwrap() = (true, 0, 0);
+        *self.drive_copy.lk() = (true, 0, 0);
         let r = (|| {
             let folder = client.create_folder(&format!("MiniVault – {owner}/{repo}"), None)?;
-            let (uploaded, skipped) = v.copy_to_drive(&client, &folder.id, &mut |done, total| *self.drive_copy.lock().unwrap() = (true, done, total))?;
+            let (uploaded, skipped) = v.copy_to_drive(&client, &folder.id, &mut |done, total| *self.drive_copy.lk() = (true, done, total))?;
             v.set_storage(&json!({ "kind": "google-drive", "folderId": folder.id }))?;
             v.follow_storage(None)?;
             Ok(json!({ "folderId": folder.id, "uploaded": uploaded, "skipped": skipped }))
         })();
-        self.drive_copy.lock().unwrap().0 = false;
+        self.drive_copy.lk().0 = false;
         r
     }
 
@@ -1712,11 +1787,11 @@ impl App {
         if board.storage["kind"] != "google-drive" {
             return Err(Error::app("err.driveNotUsed"));
         }
-        if self.drive_copy.lock().unwrap().0 {
+        if self.drive_copy.lk().0 {
             return Err(Error::app("err.driveBusy"));
         }
         v.follow_storage(Some(&board.storage))?; // make sure this computer reads from Drive
-        *self.drive_copy.lock().unwrap() = (true, 0, 0);
+        *self.drive_copy.lk() = (true, 0, 0);
         let r = (|| {
             let objects = v.copy_to_github()?;
             let gh = json!({ "kind": "github-lfs" });
@@ -1724,15 +1799,15 @@ impl App {
             v.follow_storage(Some(&gh))?;
             Ok(json!({ "objects": objects }))
         })();
-        self.drive_copy.lock().unwrap().0 = false;
+        self.drive_copy.lk().0 = false;
         r
     }
 
     // ----- Presence: who in the team is online -----
 
     fn my_status(&self) -> Value {
-        let s = self.settings.lock().unwrap();
-        let p = self.presence.lock().unwrap();
+        let s = self.settings.lk();
+        let p = self.presence.lk();
         let mut v = json!({});
         if let Some(m) = &s.presence {
             v["mode"] = json!(m);
@@ -1755,15 +1830,15 @@ impl App {
         if crate::read_only() {
             return;
         }
-        let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
+        let Some((v, _)) = self.vault.lk().clone() else { return };
         let (mode, away) = {
-            let s = self.settings.lock().unwrap();
+            let s = self.settings.lk();
             (s.presence.clone(), s.away)
         };
         let Some(mode) = mode else { return };
-        let name = self.user.lock().unwrap().as_ref().and_then(|u| u.name.clone()).filter(|n| !n.is_empty());
+        let name = self.user.lk().as_ref().and_then(|u| u.name.clone()).filter(|n| !n.is_empty());
         let data = {
-            let mut p = self.presence.lock().unwrap();
+            let mut p = self.presence.lk();
             p.due_at = crate::now_ms() + PRESENCE_EVERY_MS;
             if mode == "off" {
                 // Turned off: say once that they are gone, then nothing more.
@@ -1791,7 +1866,7 @@ impl App {
             data
         };
         let r = v.set_presence(data.as_object().unwrap());
-        let mut p = self.presence.lock().unwrap();
+        let mut p = self.presence.lk();
         match r {
             Ok(()) => {
                 p.shared = true;
@@ -1807,13 +1882,13 @@ impl App {
 
     /// Called by the shell every few seconds: shares presence and file summaries when due.
     pub fn tick(&self) {
-        let due = self.presence.lock().unwrap().due_at;
+        let due = self.presence.lk().due_at;
         if due != 0 && crate::now_ms() >= due {
             self.share_presence();
         }
-        let due = *self.summaries_due.lock().unwrap();
+        let due = *self.summaries_due.lk();
         if due != 0 && crate::now_ms() >= due {
-            *self.summaries_due.lock().unwrap() = 0;
+            *self.summaries_due.lk() = 0;
             self.share_summaries();
         }
     }
@@ -1821,7 +1896,7 @@ impl App {
     /// Shares summaries of the files on this computer a little later, so that computers that
     /// only view the vault can show the structure (shareSummariesSoon in main.ts).
     fn share_summaries_soon(&self, delay_ms: i64) {
-        *self.summaries_due.lock().unwrap() = crate::now_ms() + delay_ms;
+        *self.summaries_due.lk() = crate::now_ms() + delay_ms;
     }
 
     /// Up to 200 per round; keeps going while there are more. Errors are only logged: it is
@@ -1830,12 +1905,12 @@ impl App {
         if crate::read_only() {
             return;
         }
-        let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
+        let Some((v, _)) = self.vault.lk().clone() else { return };
         if self.summaries_running.swap(true, Ordering::SeqCst) {
             return;
         }
         loop {
-            let still_open = self.vault.lock().unwrap().as_ref().is_some_and(|(o, _)| Arc::ptr_eq(o, &v));
+            let still_open = self.vault.lk().as_ref().is_some_and(|(o, _)| Arc::ptr_eq(o, &v));
             if !still_open {
                 break;
             }
@@ -1862,7 +1937,7 @@ impl App {
     /// Away because the computer is locked, asleep or idle (the shell knows); tells the team on a change.
     pub fn set_auto_away(&self, on: bool) {
         let changed = {
-            let mut p = self.presence.lock().unwrap();
+            let mut p = self.presence.lk();
             std::mem::replace(&mut p.auto_away, on) != on
         };
         if changed {
@@ -1875,9 +1950,9 @@ impl App {
         if crate::read_only() {
             return;
         }
-        let Some((v, _)) = self.vault.lock().unwrap().clone() else { return };
+        let Some((v, _)) = self.vault.lk().clone() else { return };
         let was = {
-            let mut p = self.presence.lock().unwrap();
+            let mut p = self.presence.lk();
             p.due_at = 0;
             std::mem::replace(&mut p.shared, false)
         };
@@ -1888,7 +1963,7 @@ impl App {
 
     /// The open vault's owner and repository.
     fn vault_ref(&self) -> Res<(String, String)> {
-        let g = self.vault.lock().unwrap();
+        let g = self.vault.lk();
         let r = g.as_ref().map(|(_, r)| r.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))?;
         Ok((r["owner"].as_str().unwrap_or("").to_string(), r["repo"].as_str().unwrap_or("").to_string()))
     }

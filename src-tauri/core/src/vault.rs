@@ -52,6 +52,7 @@ pub const PROP_VERSION: &str = "Version";
 pub use board::BoardData;
 pub use crate::structure::kind_of;
 
+use crate::Lk;
 use crate::error::Error;
 use crate::git::{git, retry_ref_race, GitAuth, GitContext, GitError, GitIdentity, RunOptions, RunResult};
 use base64::Engine;
@@ -424,7 +425,7 @@ impl Vault {
     }
 
     fn ctx(&self) -> GitContext {
-        let token = self.opts.token.lock().unwrap().clone();
+        let token = self.opts.token.lk().clone();
         GitContext {
             auth: if token.is_empty() { None } else { Some(GitAuth { token, url_prefix: self.opts.auth_prefix.clone() }) },
             identity: self.opts.identity.clone(),
@@ -466,7 +467,7 @@ impl Vault {
     /// make every file wrongly look available).
     pub fn locks(&self) -> Res<Vec<LockInfo>> {
         let endpoint = self.lfs_endpoint()?;
-        let token = self.opts.token.lock().unwrap().clone();
+        let token = self.opts.token.lk().clone();
         let basic = (!token.is_empty())
             .then(|| format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"))));
         let mut out = Vec::new();
@@ -775,7 +776,7 @@ impl Vault {
             .collect();
         stop.sort();
         let key = format!("{head}{stop:?}");
-        if let Some((k, counts)) = self.version_cache.lock().unwrap().as_ref() {
+        if let Some((k, counts)) = self.version_cache.lk().as_ref() {
             if *k == key {
                 return Ok(counts.clone());
             }
@@ -820,7 +821,7 @@ impl Vault {
                 }
             }
         }
-        *self.version_cache.lock().unwrap() = Some((key, counts.clone()));
+        *self.version_cache.lk() = Some((key, counts.clone()));
         Ok(counts)
     }
 
@@ -1549,7 +1550,7 @@ impl Vault {
             if r.exit_code != 0 {
                 // A download that fails half-way leaves the changed files removed from the working
                 // folder while HEAD stays: put this computer's versions back before reporting it.
-                if self.drive.lock().unwrap().is_some() {
+                if self.drive.lk().is_some() {
                     self.restore_from_head(&changed)?;
                 }
                 if let Some(e) = drive_error(&r.stderr) {
@@ -1959,10 +1960,10 @@ impl Vault {
             // Version and revision into the SolidWorks files, before they are added.
             let mut property_problems = vec![];
             let sw: Vec<&String> = to_commit.iter().filter(|p| kind_of(p).is_some()).collect();
-            if self.property_writer.lock().unwrap().is_some() && !sw.is_empty() {
+            if self.property_writer.lk().is_some() && !sw.is_empty() {
                 let revs = self.revisions()?;
                 let counts = self.version_counts(self.upstream_or_head(), &revs)?;
-                let names = self.property_names.lock().unwrap().clone();
+                let names = self.property_names.lk().clone();
                 let list = sw
                     .iter()
                     .map(|p| {
@@ -2010,11 +2011,11 @@ impl Vault {
     }
 
     pub fn set_property_writer(&self, w: Option<PropertyWriter>) {
-        *self.property_writer.lock().unwrap() = w;
+        *self.property_writer.lk() = w;
     }
 
     pub fn set_property_names(&self, n: PropertyNames) {
-        *self.property_names.lock().unwrap() = n;
+        *self.property_names.lk() = n;
     }
 
     /// Writes custom properties into one SolidWorks file that is checked out by me (right-click →
@@ -2023,7 +2024,7 @@ impl Vault {
     pub fn write_file_properties(&self, path: &str, props: Map<String, Value>) -> Res<Vec<(String, String)>> {
         self.serial(|| {
             self.assert_writable()?;
-            if self.property_writer.lock().unwrap().is_none() {
+            if self.property_writer.lk().is_none() {
                 return Err(app_err("err.propertiesNeedWindows", json!({})));
             }
             if kind_of(path).is_none() {
@@ -2039,7 +2040,7 @@ impl Vault {
 
     /// Runs the property writer; files it does not answer for are reported as problems.
     fn write_props(&self, list: &[(String, Map<String, Value>)]) -> Vec<(String, String)> {
-        let Some(writer) = self.property_writer.lock().unwrap().clone() else { return vec![] };
+        let Some(writer) = self.property_writer.lk().clone() else { return vec![] };
         if list.is_empty() {
             return vec![];
         }
@@ -2059,7 +2060,7 @@ impl Vault {
     /// new commit. Files checked out by someone else stop the release; files not downloaded are
     /// skipped.
     fn write_revision_props(&self, tags: &mut [(String, String, String, String)], message: &str) -> Res<Vec<(String, String)>> {
-        if self.property_writer.lock().unwrap().is_none() {
+        if self.property_writer.lk().is_none() {
             return Ok(vec![]);
         }
         let sw: Vec<(String, String)> = tags.iter().filter(|t| kind_of(&t.0).is_some() && self.dir.join(&t.0).exists()).map(|t| (t.0.clone(), t.1.clone())).collect();
@@ -2084,7 +2085,7 @@ impl Vault {
             locked_now.push(p.clone());
         }
         self.enforce_read_only(None)?;
-        let names = self.property_names.lock().unwrap().clone();
+        let names = self.property_names.lk().clone();
         let list: Vec<(String, Map<String, Value>)> = sw
             .iter()
             .map(|(p, letter)| {
@@ -2546,12 +2547,12 @@ impl Vault {
             let refs = self.g_soft(&["for-each-ref", "--format=%(objectname)"])?.stdout;
             let head = self.g_soft(&["rev-parse", "--verify", "--quiet", "HEAD"])?.stdout;
             let key = format!("{refs}{head}");
-            let cached = self.storage_cache.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
+            let cached = self.storage_cache.lk().as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
             let mut value = match cached {
                 Some(v) => v,
                 None => {
                     let v = if head.trim().is_empty() { json!({ "lfsBytes": 0, "versions": 0, "files": [] }) } else { self.count_lfs()? };
-                    *self.storage_cache.lock().unwrap() = Some((key, v.clone()));
+                    *self.storage_cache.lk() = Some((key, v.clone()));
                     v
                 }
             };
@@ -2737,16 +2738,16 @@ impl Vault {
             } else {
                 self.g_soft(&["config", "--local", "--unset", "minivault.viewOnly"])?;
                 self.g(&["sparse-checkout", "disable"])?;
-                *self.view_only.lock().unwrap() = Some(false);
+                *self.view_only.lk() = Some(false);
                 self.enforce_read_only(None)?;
             }
-            *self.view_only.lock().unwrap() = Some(on);
+            *self.view_only.lk() = Some(on);
             Ok(())
         })
     }
 
     pub fn is_view_only(&self) -> bool {
-        let mut flag = self.view_only.lock().unwrap();
+        let mut flag = self.view_only.lk();
         if flag.is_none() {
             let r = self.g_soft(&["config", "--bool", "minivault.viewOnly"]);
             *flag = Some(r.map_or(false, |r| r.stdout.trim() == "true"));

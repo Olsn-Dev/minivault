@@ -2,6 +2,7 @@
 //! says which of them can be used right now; this builds the menu and passes the clicks on.
 
 #[cfg(target_os = "macos")]
+use minivault_core::Lk;
 use serde_json::Map;
 use serde_json::Value;
 #[cfg(target_os = "macos")]
@@ -125,7 +126,7 @@ pub fn on_event(app: &AppHandle, id: &str) {
         _ => None,
     };
     if let Some(step) = zoom {
-        let mut level = ZOOM_LEVEL.lock().unwrap();
+        let mut level = ZOOM_LEVEL.lk();
         *level = if step == 0 { 0 } else { (*level + step).clamp(-5, 9) };
         let _ = win.set_zoom(1.2f64.powi(*level));
         return;

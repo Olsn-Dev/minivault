@@ -349,7 +349,8 @@ export interface MiniVaultApi {
   setFolders(folders: string[] | null): Promise<Result<void>>;
   /** This computer only views the vault: removes the files here (on) or downloads them again (off). */
   setViewOnly(on: boolean): Promise<Result<void>>;
-  openFile(path: string): Promise<Result<void>>;
+  /** `allowProgram`: the person said yes to opening a program or script (err.isProgram otherwise). */
+  openFile(path: string, allowProgram?: boolean): Promise<Result<void>>;
   showInFolder(path: string): Promise<void>;
   openBackup(dir: string): Promise<void>;
 

@@ -23,14 +23,19 @@ fn file(user_data: &Path) -> PathBuf {
     user_data.join("instance.json")
 }
 
+/// 128 bits from the system's random source (a hash of the time as a fallback if it fails).
 fn random_token() -> String {
-    let mut h = RandomState::new().build_hasher();
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-    h.write_u32(std::process::id());
-    let a = h.finish();
-    let mut h2 = RandomState::new().build_hasher();
-    h2.write_u64(a);
-    format!("{a:016x}{:016x}", h2.finish())
+    let mut b = [0u8; 16];
+    if getrandom::fill(&mut b).is_err() {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u32(std::process::id());
+        b[..8].copy_from_slice(&h.finish().to_le_bytes());
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(u64::from_le_bytes(b[..8].try_into().unwrap_or_default()));
+        b[8..].copy_from_slice(&h2.finish().to_le_bytes());
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 /// Hands `link` to a running MiniVault. True when one took it.
@@ -83,20 +88,26 @@ static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Takes links from later starts, for as long as the app runs: `on_start(link)` for each (an
 /// empty link = just show the window).
-pub fn serve(listener: TcpListener, on_start: impl Fn(Option<String>) + Send + 'static) {
+pub fn serve(listener: TcpListener, on_start: impl Fn(Option<String>) + Send + Sync + 'static) {
     let token = TOKEN.get().cloned().unwrap_or_default();
+    let on_start = std::sync::Arc::new(on_start);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut reader = BufReader::new(&stream);
-            let (mut got, mut link) = (String::new(), String::new());
-            if reader.read_line(&mut got).is_err() || got.trim() != token || token.is_empty() {
-                continue;
-            }
-            let _ = reader.read_line(&mut link);
-            let _ = (&stream).write_all(b"ok\n");
-            let link = link.trim();
-            on_start((!link.is_empty()).then(|| link.to_string()));
+            // Each start on its own thread, so a connection that waits holds back no other.
+            let (token, on_start) = (token.clone(), on_start.clone());
+            std::thread::spawn(move || {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                // A token and a link: never more than 8 kB, whatever is sent.
+                let mut reader = BufReader::new(std::io::Read::take(&stream, 8 * 1024));
+                let (mut got, mut link) = (String::new(), String::new());
+                if reader.read_line(&mut got).is_err() || got.trim() != token || token.is_empty() {
+                    return;
+                }
+                let _ = reader.read_line(&mut link);
+                let _ = (&stream).write_all(b"ok\n");
+                let link = link.trim();
+                on_start((!link.is_empty()).then(|| link.to_string()));
+            });
         }
     });
 }
