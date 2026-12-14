@@ -10,9 +10,9 @@ import type { ConnectionStep, ErrorInfo, PresenceMode, VersionView } from '../sh
 import { mv } from './api.ts';
 import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
-import { EmptyState, Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
+import { EmptyState, LanguagePicker, Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
-import { DensityPicker, GlassPicker } from './Prefs.tsx';
+import { DensityPicker, GlassPicker, ThemePicker } from './Prefs.tsx';
 import { isBeta } from './beta.ts';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
 import { BetaChoice } from './Update.tsx';
@@ -578,6 +578,13 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           </select>
         </label>
         <p className="muted small">{t('settings.presenceHint')}</p>
+        <hr />
+        {/* Moved here from the bottom of the sidebar (wish 14). */}
+        <b>{t('settings.appearance')}</b>
+        <div className="row settings-prefs">
+          <ThemePicker />
+          <LanguagePicker />
+        </div>
         <hr />
         <b>{t('glass.title')}</b>
         <GlassPicker />

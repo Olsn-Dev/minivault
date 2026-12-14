@@ -19,6 +19,8 @@ const PATHS: Record<string, ReactNode> = {
   download: <><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" /></>,
   sidebar: <><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M9.5 4.5v15M6 8.5h1M6 11.5h1" /></>,
   refresh: <><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4" /></>,
+  upload: <><path d="M12 15.5v-11M7.5 9 12 4.5 16.5 9M5 19.5h14" /></>,
+  search: <><circle cx="10.5" cy="10.5" r="6" /><path d="m15 15 4.5 4.5" /></>,
 };
 
 export type IconName = keyof typeof PATHS;

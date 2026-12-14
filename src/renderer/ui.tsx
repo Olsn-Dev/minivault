@@ -226,3 +226,69 @@ export function useHeightVar(name: string) {
     ro.current.observe(el);
   }, [name]);
 }
+
+/**
+ * A button that opens a small menu under it (or above it with `up`). Closes on a click outside,
+ * on Escape (focus back to the button) and when an item calls `close`.
+ */
+export function MenuButton({ label, children, className, disabled, title, up, align = 'left', ariaLabel }: {
+  label: ReactNode;
+  children(close: () => void): ReactNode;
+  className?: string;
+  disabled?: boolean;
+  title?: string;
+  up?: boolean;
+  align?: 'left' | 'right';
+  ariaLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      wrap.current?.querySelector<HTMLButtonElement>(':scope > button')?.focus();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <div className="menu-wrap" ref={wrap}>
+      <button className={className} aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel} disabled={disabled} title={title}
+        onClick={() => setOpen(!open)}>{label}</button>
+      {open && <div className={`menu drop ${up ? 'up' : 'down'} ${align}`} role="menu">{children(() => setOpen(false))}</div>}
+    </div>
+  );
+}
+
+/**
+ * Search as an icon until it is needed (wish 14): a click on the icon, or Cmd/Ctrl+F (which
+ * focuses `inputRef`), opens the field; it stays open while it holds text and closes again when it
+ * is left empty.
+ */
+export function SearchField({ value, onChange, placeholder, inputRef }: {
+  value: string;
+  onChange(v: string): void;
+  placeholder: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const [focused, setFocused] = useState(false);
+  const open = focused || value !== '';
+  return (
+    <div className={`search-field${open ? ' open' : ''}`}>
+      <button className="icon search-icon" aria-label={placeholder} title={placeholder} tabIndex={open ? -1 : 0}
+        onClick={() => inputRef.current?.focus()}><Icon name="search" /></button>
+      <input ref={inputRef} type="search" placeholder={placeholder} value={value} aria-label={placeholder} tabIndex={open ? 0 : -1}
+        onChange={(e) => onChange(e.target.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { onChange(''); e.currentTarget.blur(); } }} />
+    </div>
+  );
+}

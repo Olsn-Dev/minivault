@@ -110,11 +110,13 @@ export function statusChoice(s: MyStatus | null): MyStatusChoice | null {
  * Me, at the bottom of the sidebar: my picture with how the team sees me (online, away or
  * hidden). A click opens a menu to change it; a problem telling the team shows here too.
  */
-export function MyStatusButton({ name, status, onChoose, onSettings }: {
+export function MyStatusButton({ name, status, onChoose, onSettings, more }: {
   name: string;
   status: MyStatus | null;
   onChoose(choice: MyStatusChoice): void;
   onSettings(): void;
+  /** More places, under the status choices (Team, Guide, Switch vault; wish 14). */
+  more?: { label: string; run(): void }[];
 }) {
   const { t, tErr } = useI18n();
   const [open, setOpen] = useState(false);
@@ -161,6 +163,9 @@ export function MyStatusButton({ name, status, onChoose, onSettings }: {
           {choice === 'online' && status?.autoAway && <div className="muted small menu-note">{t('status.autoAwayHint')}</div>}
           {status?.error && <div className="warnbox small menu-note">{t('status.failedText', { error: tErr(status.error) })}</div>}
           <button className="sep" onClick={() => { setOpen(false); onSettings(); }}>{t('status.settings')}</button>
+          {more?.map((m, i) => (
+            <button key={m.label} role="menuitem" className={i === 0 ? 'sep' : undefined} onClick={() => { setOpen(false); m.run(); }}>{m.label}</button>
+          ))}
         </div>
       )}
     </div>

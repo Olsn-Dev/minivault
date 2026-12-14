@@ -14,9 +14,18 @@ interface UpdateCtx {
   checkNow(): void;
   /** Quiet check, e.g. after beta versions were turned on. */
   recheck(): void;
+  /** The newer version, when there is one (null otherwise). */
+  available: string | null;
+  /** Opens "What's new" for the newer version. */
+  openUpdate(): void;
+  /**
+   * A view that shows the update as a dot of its own (the vault view, wish 14) calls this while it
+   * is on screen; the bar at the top is then left out.
+   */
+  useDot(): void;
 }
 
-const Ctx = createContext<UpdateCtx>({ version: '', checkNow: () => {}, recheck: () => {} });
+const Ctx = createContext<UpdateCtx>({ version: '', checkNow: () => {}, recheck: () => {}, available: null, openUpdate: () => {}, useDot: () => {} });
 export const useUpdate = () => useContext(Ctx);
 
 /**
@@ -97,9 +106,19 @@ export function UpdateProvider({ version, children }: { version: string; childre
     };
   }, []);
 
-  const showBar = update && dismissed !== update.version;
+  const [dots, setDots] = useState(0);
+  const useDot = () => {
+    useEffect(() => {
+      setDots((n) => n + 1);
+      return () => setDots((n) => n - 1);
+    }, []);
+  };
+  const showBar = update && dismissed !== update.version && dots === 0;
   return (
-    <Ctx.Provider value={{ version, checkNow: () => check(true), recheck: () => check(false) }}>
+    <Ctx.Provider value={{
+      version, checkNow: () => check(true), recheck: () => check(false),
+      available: update?.version ?? null, openUpdate: () => setOpen(true), useDot,
+    }}>
       <div className="shell">
         {showBar && (
           <div className="update-bar" role="status">

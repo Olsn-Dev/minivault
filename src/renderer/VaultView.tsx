@@ -10,10 +10,10 @@ import type { StorageSetting } from '../core/drive.ts';
 import { droppedPaths, mv, onLink, onMenu } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } from './Columns.tsx';
-import { Appear, Busy, EmptyState, LanguagePicker, Modal, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
+import { Appear, Busy, EmptyState, MenuButton, Modal, SearchField, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
-import { GuideButton, ThemePicker, usePrefs } from './Prefs.tsx';
+import { usePrefs } from './Prefs.tsx';
 import { Overview } from './Overview.tsx';
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
 import { isBeta } from './beta.ts';
@@ -44,6 +44,10 @@ const FETCH_MS = 2 * 60_000;
 const NARROW_WINDOW = 1100;
 const SOLIDWORKS = /\.(sldprt|sldasm|slddrw)$/i;
 const PDF = /\.pdf$/i;
+/** The colour of each status filter, the same as the state pills (wish 10). */
+const FILTER_COLOUR: Record<string, string> = {
+  all: 'var(--muted)', newer: 'var(--orange)', modified: 'var(--blue)', new: 'var(--yellow)', others: 'var(--red)', unread: 'var(--brand)',
+};
 /** Hidden placeholder that keeps an empty folder on the server (see Vault.createFolder). */
 const KEEP = '.keep';
 const isKeep = (p: string) => basename(p) === KEEP;
@@ -108,6 +112,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 }) {
   const { t, tErr, lang } = useI18n();
   const update = useUpdate();
+  update.useDot();
   const [status, setStatus] = useState<StatusView | null>(null);
   const [offline, setOffline] = useState<ErrorInfo | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -1198,10 +1203,10 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         {f.lockState === 'locked-by-other' && online && !viewOnly && (
           asked
             ? <span className="muted small">{t('request.asked')}</span>
-            : <button className="link small" title={t('request.hint', { name: name(f.lock!.owner) })} onClick={(e) => { e.stopPropagation(); void requestFile(f.path); }}>{t('action.requestFile')}</button>
+            : <button className="link small row-action" title={t('request.hint', { name: name(f.lock!.owner) })} onClick={(e) => { e.stopPropagation(); void requestFile(f.path); }}>{t('action.requestFile')}</button>
         )}
         {f.lockState === 'locked-by-other' && online && (viewOnly || asked) && (
-          <button className="link small" onClick={(e) => {
+          <button className={watch.has(f.path) ? 'link small' : 'link small row-action'} onClick={(e) => {
             e.stopPropagation();
             const next = new Set(watch);
             if (next.has(f.path)) next.delete(f.path);
@@ -1452,18 +1457,18 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         </nav>
         <div className="spacer" />
         <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
+        {/* A shorter bottom (wish 14): Settings here; Team, Guide and Switch vault in the menu behind
+            your name; theme and language in Settings. */}
         <div className="side-nav">
-          <button className="nav-btn" onClick={() => setPanel({ kind: 'team' })} title={narrowSide ? t('action.team') : undefined}><TileIcon name="team" /> <span className="nav-label">{t('action.team')}</span></button>
           <button className="nav-btn" onClick={() => setPanel({ kind: 'settings' })} title={narrowSide ? t('action.settings') : undefined}><TileIcon name="settings" /> <span className="nav-label">{t('action.settings')}</span></button>
-          <GuideButton />
-          <button className="nav-btn" onClick={onClose} title={narrowSide ? t('common.switchVault') : undefined}><TileIcon name="switch" /> <span className="nav-label">{t('common.switchVault')}</span></button>
-        </div>
-        <div className="side-prefs">
-          <ThemePicker />
-          <LanguagePicker />
         </div>
         <div className="side-user">
-          <MyStatusButton name={user.name || user.login} status={myStatus} onChoose={chooseStatus} onSettings={() => setPanel({ kind: 'settings' })} />
+          <MyStatusButton name={user.name || user.login} status={myStatus} onChoose={chooseStatus} onSettings={() => setPanel({ kind: 'settings' })}
+            more={[
+              { label: t('action.team'), run: () => setPanel({ kind: 'team' }) },
+              { label: t('guide.button'), run: openGuide },
+              { label: t('common.switchVault'), run: onClose },
+            ]} />
           <button className="icon-btn" onClick={onSignOut} title={t('common.signOut')} aria-label={t('common.signOut')}><Icon name="signOut" /></button>
         </div>
       </aside>
@@ -1472,10 +1477,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       <header className="page-head">
         <div className="page-title">
           <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
-          <h2>{t(`tab.${tab}`)}</h2>
-          <span className="muted small page-path" title={vault.dir}>{vault.owner}/{vault.repo}</span>
+          {/* The vault's name is in the sidebar already (wish 14). */}
+          <h2 title={`${vault.owner}/${vault.repo} · ${vault.dir}`}>{t(`tab.${tab}`)}</h2>
         </div>
-        {tab !== 'overview' && <div className="figures">
+        {/* The four figures where they help: on Files (Overview has its own) (wish 14). */}
+        {tab === 'files' && <div className="figures">
           <button className="figure link-figure" onClick={resetFilters} title={t('figure.showAll')}>
             <span className="fig-icon tone-blue" aria-hidden="true"><Icon name="files" size={18} /></span>
             <div className="fig-text"><b>{fileCount}</b><span>{t('figure.files')}</span></div>
@@ -1510,29 +1516,40 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
             {t('action.getLatest')}{newer > 0 ? ` (${newer})` : ''}
           </button>
           <button onClick={() => setDialog({ kind: 'add' })}>{t('action.addFiles')}</button>
-          <button onClick={() => setDialog({ kind: 'newFolder' })} disabled={!online}>{t('action.newFolder')}</button>
-          <button onClick={openFolders} disabled={!online}>{t('action.folders')}</button>
         </>}
-        <button onClick={() => setDialog({
-          kind: 'export',
-          paths: sel.filter((f) => f.revision).map((f) => f.path),
-          bomRoot: single && structure?.nodes[single.path]?.kind === 'assembly' ? single.path : null,
-        })}>{t('action.export')}</button>
+        {/* Less used: one menu (wish 14). */}
+        <MenuButton label={<>{t('action.more')} <span aria-hidden="true">▾</span></>} title={t('action.moreHint')}>
+          {(close) => <>
+            {!viewOnly && <button role="menuitem" disabled={!online} onClick={() => { close(); setDialog({ kind: 'newFolder' }); }}>{t('action.newFolder')}</button>}
+            {!viewOnly && <button role="menuitem" disabled={!online} onClick={() => { close(); void openFolders(); }}>{t('action.folders')}</button>}
+            <button role="menuitem" onClick={() => {
+              close();
+              setDialog({
+                kind: 'export',
+                paths: sel.filter((f) => f.revision).map((f) => f.path),
+                bomRoot: single && structure?.nodes[single.path]?.kind === 'assembly' ? single.path : null,
+              });
+            }}>{t('action.export')}</button>
+          </>}
+        </MenuButton>
         <div className="spacer" />
+        {/* My check-outs and what to do with them, together and in the "mine" colour (wish 10). */}
         {(mine > 0 || myOnly) && (
-          <button className={myOnly ? 'toggle on' : 'toggle'} aria-pressed={myOnly} onClick={() => { setMyOnly(!myOnly); setTab('files'); }}>
-            {t('filter.mine', { count: mine })}
-          </button>
-        )}
-        {allToCheckin.length > 0 && !viewOnly && (
-          <button onClick={() => setDialog({ kind: 'checkin', paths: allToCheckin, extra: [] })} disabled={!online} title={t('action.checkinAllHint')}>
-            {t('action.checkinAll', { count: allToCheckin.length })}
-          </button>
-        )}
-        {unchangedMine > 0 && !viewOnly && (
-          <button onClick={releaseUnchanged} disabled={!online} title={t('action.releaseUnchangedHint')}>
-            {t('action.releaseUnchanged', { count: unchangedMine })}
-          </button>
+          <div className="my-work" role="group" aria-label={t('figure.mine')}>
+            <button className={myOnly ? 'toggle on' : 'toggle'} aria-pressed={myOnly} onClick={() => { setMyOnly(!myOnly); setTab('files'); }}>
+              <Icon name="lock" size={14} /> {t('filter.mine', { count: mine })}
+            </button>
+            {allToCheckin.length > 0 && !viewOnly && (
+              <button className="strong" onClick={() => setDialog({ kind: 'checkin', paths: allToCheckin, extra: [] })} disabled={!online} title={t('action.checkinAllHint')}>
+                <Icon name="upload" size={14} /> {t('action.checkinAll', { count: allToCheckin.length })}
+              </button>
+            )}
+            {unchangedMine > 0 && !viewOnly && (
+              <button onClick={releaseUnchanged} disabled={!online} title={t('action.releaseUnchangedHint')}>
+                {t('action.releaseUnchanged', { count: unchangedMine })}
+              </button>
+            )}
+          </div>
         )}
         {filtersOn && (
           <span className="filter-chip" role="status">
@@ -1540,7 +1557,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
             <button className="link" onClick={resetFilters}>{t('filter.reset')}</button>
           </span>
         )}
-        <input ref={searchRef} type="search" placeholder={t('vault.search')} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <SearchField inputRef={searchRef} value={filter} onChange={setFilter} placeholder={t('vault.search')} />
         <button className="icon" onClick={() => refresh(true)} title={t('action.refresh')} aria-label={t('action.refresh')}><Icon name="refresh" /></button>
       </div>
 
@@ -1683,26 +1700,43 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         {tab === 'files' && <div className="table-wrap">
           {(shown.length > 0 || statusFilter !== 'all') && (
             <StickyBar>
-              <div className="seg" role="radiogroup" aria-label={t('filter.label')}>
-                {(['all', 'favorites', 'newer', 'modified', 'new', 'others', 'unread'] as const).filter((k) => k !== 'unread' || counts.unread > 0 || statusFilter === 'unread').map((k) => (
-                  <button key={k} role="radio" aria-checked={statusFilter === k} className={statusFilter === k ? 'on' : ''} onClick={() => setStatusFilter(k)}>
-                    {t(`filter.${k}`)}{k !== 'all' && counts[k] > 0 ? ` (${counts[k]})` : ''}
-                  </button>
-                ))}
-              </div>
-              <span className="muted small">{t('group.by')}</span>
-              <div className="seg" role="radiogroup" aria-label={t('group.by')}>
-                {(['folder', 'assembly'] as const).map((k) => (
-                  <button key={k} role="radio" aria-checked={groupBy === k} className={groupBy === k ? 'on' : ''} onClick={() => setGroupBy(k)}>
-                    {t(k === 'folder' ? 'group.folder' : 'group.assembly')}
-                  </button>
-                ))}
-              </div>
+              {/* One filter menu instead of a row of buttons, and the active filter as a chip (wish 14). */}
+              <MenuButton className="filter-btn" label={<>{t('filter.label')}: <b>{t(`filter.${statusFilter}`)}</b> <span aria-hidden="true">▾</span></>}>
+                {(close) => (['all', 'favorites', 'newer', 'modified', 'new', 'others', 'unread'] as const)
+                  .filter((k) => k !== 'unread' || counts.unread > 0 || statusFilter === 'unread')
+                  .map((k) => (
+                    <button key={k} role="menuitemradio" aria-checked={statusFilter === k} onClick={() => { close(); setStatusFilter(k); }}>
+                      {k === 'favorites' ? <span className="state-star" aria-hidden="true">★</span>
+                        : <span className="state-dot" style={{ '--dot': FILTER_COLOUR[k] } as React.CSSProperties} aria-hidden="true" />}
+                      {t(`filter.${k}`)}{k !== 'all' && counts[k] > 0 ? ` (${counts[k]})` : ''}
+                      {statusFilter === k && <span className="check-mark" aria-hidden="true">✓</span>}
+                    </button>
+                  ))}
+              </MenuButton>
+              {statusFilter !== 'all' && (
+                <span className="chip">
+                  {t(`filter.${statusFilter}`)}
+                  <button className="tag-x" aria-label={t('filter.clear')} title={t('filter.clear')} onClick={() => setStatusFilter('all')}>✕</button>
+                </span>
+              )}
               {groupBy === 'assembly' ? <span className="grow muted small">{t('group.assemblyHint')}</span> : <span className="grow" />}
-              <button className="columns-btn" onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                setColumnsAt({ x: Math.min(r.left, window.innerWidth - 240), y: r.bottom + 6 });
-              }}>{t('columns.button')}</button>
+              <MenuButton align="right" label={<>{t('view.button')} <span aria-hidden="true">▾</span></>}>
+                {(close) => <>
+                  <div className="menu-head">{t('group.by')}</div>
+                  {(['folder', 'assembly'] as const).map((k) => (
+                    <button key={k} role="menuitemradio" aria-checked={groupBy === k} onClick={() => { close(); setGroupBy(k); }}>
+                      {t(k === 'folder' ? 'group.folder' : 'group.assembly')}
+                      {groupBy === k && <span className="check-mark" aria-hidden="true">✓</span>}
+                    </button>
+                  ))}
+                  <div className="menu-sep" role="separator" />
+                  <button role="menuitem" onClick={(e) => {
+                    const r = (e.currentTarget.closest('.menu-wrap') as HTMLElement).getBoundingClientRect();
+                    close();
+                    setColumnsAt({ x: Math.min(r.right - 230, window.innerWidth - 240), y: r.bottom + 6 });
+                  }}>{t('columns.button')}…</button>
+                </>}
+              </MenuButton>
             </StickyBar>
           )}
           {!status && !offline && <Skeleton rows={8} />}
@@ -1859,7 +1893,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <button disabled={!single} className={historyFor && sideMode === 'comments' ? 'toggle on' : ''} onClick={() => single && showSide(single.path, 'comments')}>{t('action.comments')}</button>
         <button disabled={!canHistory} className={historyFor && sideMode === 'history' ? 'toggle on' : ''} onClick={() => single && showSide(single.path, 'history')}>{t('action.history')}</button>
         {!viewOnly && <div className="menu-wrap">
-          <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canRelease && !canMove && !canDelete && !canForce}
+          <button aria-haspopup="menu" aria-expanded={moreOpen} disabled={!canRelease && !canMove && !canCopy && !canDelete && !canForce}
             onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}>{t('action.more')} ▴</button>
           {moreOpen && (
             <div className="menu" role="menu">
@@ -1877,8 +1911,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       <div className="statusbar">
         {status && <span>{t('vault.lastChecked', { time: new Date(status.checkedAt).toLocaleTimeString(lang === 'sv' ? 'sv-SE' : 'en-GB') })}</span>}
         <span className="spacer" />
-        <span>{t('update.appVersion', { version: update.version })}</span>
-        <button className="link" onClick={update.checkNow}>{t('update.check')}</button>
+        {update.available
+          ? <button className="link update-dot" onClick={update.openUpdate}>
+              <span className="dot" aria-hidden="true" />{t('update.dot', { version: update.available })}
+            </button>
+          : <>
+              <span>{t('update.appVersion', { version: update.version })}</span>
+              <button className="link" onClick={update.checkNow}>{t('update.check')}</button>
+            </>}
       </div>
       </div>
 
