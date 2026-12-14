@@ -5,11 +5,16 @@
 # (src-tauri/scripts/package.mjs) and makes a **draft** pre-release. A draft is seen by no one and
 # offered by no updater: it is published by hand on GitHub, after checking it.
 # 1.x releases (Electron) are made by release.yml, which skips v2 tags.
+# Dry run: pushing to the branch v2-release-test builds and checks everything, release notes
+# included, but makes no release; the files are kept as workflow artifacts for a week. (A run by
+# hand would need this file on main, which v2 work does not touch.)
+#   git push origin v2:v2-release-test
 name: Release v2
 
 on:
   push:
     tags: ['v2.*']
+    branches: [v2-release-test]
 
 permissions:
   contents: read
@@ -26,6 +31,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: The tag is the version being built
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           want="v$(node -p "require('./src-tauri/tauri.release.conf.json').version")"
           test "$GITHUB_REF_NAME" = "$want" || { echo "::error::tag $GITHUB_REF_NAME, but tauri.release.conf.json says $want"; exit 1; }
@@ -143,6 +149,7 @@ jobs:
             release/*.zip
             release/*-setup.exe
           if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: build
@@ -161,8 +168,12 @@ jobs:
       - name: Checksums and release notes
         run: |
           cd out && sha256sum *.zip *.exe > SHA256SUMS && cat SHA256SUMS && cd ..
-          node scripts/release-notes.ts "${GITHUB_REF_NAME#v}" out
+          version=$(node -p "require('./src-tauri/tauri.release.conf.json').version")
+          node scripts/release-notes.ts "$version" out
+          echo "--- release notes"; cat out/release-notes.md
+          ls -la out
       - name: Draft pre-release (published by hand after checking)
+        if: startsWith(github.ref, 'refs/tags/v2.')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

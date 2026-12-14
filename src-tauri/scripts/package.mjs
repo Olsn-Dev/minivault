@@ -65,6 +65,15 @@ if (process.platform === 'darwin') {
     if (!r.ok) throw new Error(`could not download the WebView2 bootstrapper: HTTP ${r.status}`);
     writeFileSync(webview2, Buffer.from(await r.arrayBuffer()));
   }
+  // Only a file with a valid Authenticode signature from Microsoft goes into the installer.
+  const check = `$s = Get-AuthenticodeSignature -LiteralPath $env:MV_WEBVIEW2; "$($s.Status)|$($s.SignerCertificate.Subject)"`;
+  const [status, subject = ''] = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check], { env: { ...process.env, MV_WEBVIEW2: webview2 }, encoding: 'utf8' }).trim().split('|');
+  console.log(`WebView2 bootstrapper: ${status}, ${subject}`);
+  if (status !== 'Valid' || !/(^|,\s*)O=Microsoft Corporation(,|$)/.test(subject)) {
+    // A downloaded copy is removed so the next build downloads it again; a copy named in WEBVIEW2_SETUP is left alone.
+    if (!process.env.WEBVIEW2_SETUP) rmSync(webview2, { force: true });
+    throw new Error(`the WebView2 bootstrapper is not signed by Microsoft (${status}, ${subject || 'no signer'})`);
+  }
   const iscc = process.env.ISCC ?? path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Inno Setup 6', 'ISCC.exe');
   execFileSync(iscc, ['/Q', `/DWebView2Setup=${webview2}`, `/DAppVersion=${version}`, `/DFileVersion=${version.split('-')[0]}`, `/DArch=${arch}`, `/DAppFiles=${folder}`, `/DOutputDir=${out}`, path.join(root, 'build/installer/minivault.iss')], { stdio: 'inherit' });
   made.push(path.join(out, `MiniVault-${version}-win-${arch}-setup.exe`));
