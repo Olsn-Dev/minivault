@@ -2135,6 +2135,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -92,6 +92,7 @@ impl Host for TauriHost {
             "dark" => Some(tauri::Theme::Dark),
             _ => None,
         });
+        caption_colour(&win);
     }
 
     // Dialogs: called from the IPC worker thread (never the main thread, that would deadlock);
@@ -191,6 +192,25 @@ impl Host for TauriHost {
 
 /// A link from another start or from macOS: remember it for the UI (takeLink), tell the UI, and
 /// show the window ('second-instance' in main.ts).
+/// Windows 11 (wish 15): the system title bar takes the app's background colour (--bg in
+/// styles.css), light or dark as the window is, so the window reads as one piece while Windows'
+/// own buttons and snap layouts stay. Windows 10 ignores it and keeps its own bar.
+#[cfg(windows)]
+fn caption_colour(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
+    let Ok(hwnd) = win.hwnd() else { return };
+    let dark = matches!(win.theme(), Ok(tauri::Theme::Dark));
+    // COLORREF is 0x00BBGGRR.
+    let (bar, text): (u32, u32) = if dark { (0x0018_1616, 0x00ee_eeee) } else { (0x00f5_f3f3, 0x0020_1d1d) };
+    unsafe {
+        let h = hwnd.0 as _;
+        DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, (&bar as *const u32).cast(), 4);
+        DwmSetWindowAttribute(h, DWMWA_TEXT_COLOR as u32, (&text as *const u32).cast(), 4);
+    }
+}
+#[cfg(not(windows))]
+fn caption_colour(_win: &tauri::WebviewWindow) {}
+
 /// `%XX` in a URL path back to bytes (UTF-8); a broken escape is kept as it is.
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -462,6 +482,10 @@ fn main() {
             window.on_window_event(move |e| {
                 if matches!(e, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                     window_state::save(&dir, &win);
+                }
+                // The system's light or dark changed while the app follows it.
+                if matches!(e, tauri::WindowEvent::ThemeChanged(_)) {
+                    caption_colour(&win);
                 }
             });
             *host.handle.lk() = Some(app.handle().clone());
