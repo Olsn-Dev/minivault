@@ -23,7 +23,7 @@ on in Settings, This computer, and you can go back to 1.2.9 at any time.
 - **Activity is grouped by day**, and figures on Overview that are 0 are shown quietly.
 
 ### Fixed
-- **Safer:** file paths from the window are checked to be inside the vault, a program in the vault only runs after you say yes, the window has a stricter content policy, PDFs load through MiniVault's own protocol, and only JPEG, PNG, WebP and GIF pictures are shown in comments.
+- **Safer:** file paths from the window are checked to be inside the vault, a program in the vault only runs after you say yes, the window has a stricter content policy, PDFs load through MiniVault's own protocol, and only JPEG and PNG pictures are shown in comments.
 - **One failing action no longer closes the app**; it shows an error instead.
 
 ## [2.0.0-beta.1] - 2026-12-14
