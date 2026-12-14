@@ -63,6 +63,10 @@ fn a_vault_is_never_put_inside_another() {
     let x = t.path().join("x");
     fake_clone(&x.join("nut-runner"), "https://github.com/someone/nut-runner-old.git", false);
     assert_eq!(vault_target(&x, "acme", "nut-runner", None, &[]), VaultTarget::OtherRepo(x.join("nut-runner")));
+    // A local vault on Windows: Git writes C:/… into .git/config for the address C:\….
+    let w = t.path().join("w");
+    fake_clone(&w, "C:/Users/me/vaults/vault.git", false);
+    assert_eq!(vault_target(&w, "acme", "vault", Some("C:\\Users\\me\\vaults\\vault.git"), &[]), VaultTarget::Reuse(w.clone()));
 }
 
 #[test]

@@ -131,9 +131,11 @@ pub fn clone_url(dir: &Path) -> Option<String> {
     None
 }
 
-/// An address without sign-in, a trailing slash or `.git`, in lower case, for comparing.
+/// An address without sign-in, a trailing slash or `.git`, in lower case, for comparing. Local
+/// paths compare with `/` (Git on Windows writes `C:/…` into `.git/config` for `C:\…`).
 fn plain_url(url: &str) -> String {
-    let url = url.trim().trim_end_matches('/');
+    let url = url.trim().replace('\\', "/");
+    let url = url.trim_end_matches('/');
     let url = url.strip_suffix(".git").unwrap_or(url);
     let url = match url.split_once("://") {
         Some((scheme, rest)) => format!("{scheme}://{}", rest.rsplit_once('@').map_or(rest, |(_, r)| r)),
