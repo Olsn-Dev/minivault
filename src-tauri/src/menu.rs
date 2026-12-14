@@ -1,13 +1,15 @@
 //! The menu bar on macOS (src/main/menu.ts). The commands are carried out by the UI, which also
 //! says which of them can be used right now; this builds the menu and passes the clicks on.
 
-#[cfg(target_os = "macos")]
 use minivault_core::Lk;
+#[cfg(target_os = "macos")]
 use serde_json::Map;
 use serde_json::Value;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, Wry};
+#[cfg(target_os = "macos")]
+use tauri::Wry;
+use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
 pub fn build(app: &AppHandle, lang: &str, vault: bool, enabled: &Map<String, Value>) -> tauri::Result<Menu<Wry>> {
