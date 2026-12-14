@@ -195,7 +195,7 @@ function Tile({ icon, tone, value, label, hint, onClick }: {
   icon: IconName; tone?: 'yellow' | 'green' | 'orange' | 'blue'; value: number; label: string; hint?: string; onClick: () => void;
 }) {
   return (
-    <button className="figure ov-tile" onClick={onClick}>
+    <button className={`figure ov-tile${value === 0 ? ' zero' : ''}`} onClick={onClick}>
       <span className={`fig-icon${tone ? ` tone-${tone}` : ''}`} aria-hidden="true"><Icon name={icon} size={18} /></span>
       <div className="fig-text"><b>{value}</b><span>{label}</span>{hint && <span className="ov-hint">{hint}</span>}</div>
     </button>

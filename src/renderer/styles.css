@@ -1839,3 +1839,7 @@ tr.module-gap { display: none; }
 .ov-chip.due-today { background: color-mix(in srgb, var(--yellow) 22%, transparent); color: color-mix(in srgb, var(--yellow) 60%, var(--text)); }
 @media (max-width: 1000px) { .cal-mini { display: none; } }
 @media (prefers-reduced-motion: reduce) { .cal-cell { transition: none; } }
+
+/* Overview (D8): a figure that is 0 is quiet, so the ones that need something stand out. */
+.ov-tile.zero .fig-text b { color: var(--faint); font-weight: 500; }
+.ov-tile.zero .fig-icon { filter: saturate(0.35); opacity: 0.75; }

@@ -4,6 +4,28 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0-beta.2] - 2026-12-14
+
+The second beta of MiniVault 2. Like the first, it is only offered when **Get beta versions** is
+on in Settings, This computer, and you can go back to 1.2.9 at any time.
+
+### Added
+- **A calendar for to-dos:** month, week and day, with a small month beside them. To-dos with a due date sit on their day; overdue ones are red, today's yellow and yours blue. Drag a to-do to another day to change its due date. Only MiniVault's own to-dos are shown, nothing is shared with other calendars.
+- **Due today on Overview:** a card with what must be done today and what is overdue, yours first.
+- **Recently opened:** the files you opened lately, as cards at the top of Overview, first in the command palette (Cmd/Ctrl+K) and in a small list in the sidebar. Only your own, kept on this computer.
+- **Structure in columns:** as in Finder, each assembly you choose shows its drawings, sub-assemblies and parts in the next column, and the last column shows the file's picture, facts and actions. The list and the map are still there.
+- **Floating modules:** every list (Files, To-do, Comments, Changes, Activity, Check) shows each folder or group as its own floating card. Settings, This computer turns it off.
+
+### Changed
+- **Clear glass:** buttons, chips, the selected tab, figures and the sidebar are clear glass over the coloured background instead of frosted.
+- **On macOS the grey title bar is gone:** the window buttons sit in the sidebar and the window moves by its top edge. **On Windows 11** the title bar takes the app's light or dark colour.
+- **A calmer file list:** a coloured tile for each kind of file, the file extension in grey, "Available" in a quiet tone, the revision as a badge with the version beside it, and "Used in" only when a part is used in two or more assemblies.
+- **Activity is grouped by day**, and figures on Overview that are 0 are shown quietly.
+
+### Fixed
+- **Safer:** file paths from the window are checked to be inside the vault, a program in the vault only runs after you say yes, the window has a stricter content policy, PDFs load through MiniVault's own protocol, and only JPEG, PNG, WebP and GIF pictures are shown in comments.
+- **One failing action no longer closes the app**; it shows an error instead.
+
 ## [2.0.0-beta.1] - 2026-12-14
 
 The first beta of MiniVault 2: the same app rebuilt to be smaller and faster (Tauri and Rust

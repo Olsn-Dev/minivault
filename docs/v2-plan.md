@@ -171,7 +171,7 @@ Known limits:
 Left for the release itself (needs the user's yes): a release workflow for v2 tags (today's `release.yml` builds 1.x with Electron), then a GitHub **pre-release** `v2.0.0-beta.1` with the packed files.
 
 
-## Wanted in v2 (from the user, 2026-12-11, not started)
+## Wanted in v2 (from the user, 2026-12-11; all 14 done, in 2.0.0-beta.1)
 
 UI changes need screenshots and the user's approval before they are pushed.
 
@@ -198,13 +198,13 @@ UI changes need screenshots and the user's approval before they are pushed.
     - **Updates as a dot, not a banner:** "can go back to 1.2.9" and similar notes become a dot on "Check for updates" instead of a bar across the window (real problems, like being offline, keep their banner).
     - **No repeated names:** the page title says "Files", not "Files team/demo"; the vault name is already in the sidebar.
 
-## Planned for the next beta (from the user, 2026-12-14, planned only, not started)
+## Planned for the next beta (from the user, 2026-12-14; done, in 2.0.0-beta.2)
 
 2.0.0-beta.1 is published as a pre-release and works on the user's Mac (view only). Two wishes for
 the next version; like every UI change they need screenshots in light and dark and the user's
 approval before they are pushed.
 
-### 15. A custom title bar
+### 15. A custom title bar (done: macOS as planned; on Windows the user chose to keep the system bar in the app's light or dark colour instead of a bar of our own)
 
 Today the window has the system's grey title bar with "MiniVault", and the app's own background
 starts under it, so the window looks like two pieces. The wish: the app's background and sidebar
@@ -228,7 +228,7 @@ reach the top edge, as in Finder, Notes or Linear.
 - **Done when:** screenshots on Mac (light, dark, full screen, smallest window) and Windows (light,
   dark, maximised, snapped), and CI's start and link tests still green.
 
-### 16. Better "super" glass (from frosted to clear glass)
+### 16. Better "super" glass (replaced by 17: the user rejected a see-through window)
 
 Today's glass is CSS `backdrop-filter: blur(...) saturate(...)` on the sidebar, the action bar,
 menus and the overlay (styles.css, "MiniVault 2 design, step 1"), with an extra reflection at the
@@ -256,7 +256,7 @@ backdrop-filter, solid surfaces with Reduce transparency and Increase contrast, 
 least 4.5:1 on every background (check over a light and a busy desktop when the window is see-
 through), and a check that scrolling the file list stays smooth on a slow Windows computer.
 
-### 17–21. A clearer, glassier MiniVault (from the user, 2026-12-14, planned)
+### 17–21. A clearer, glassier MiniVault (from the user, 2026-12-14; all done, in 2.0.0-beta.2)
 
 Goal: MiniVault should feel like a modern Mac app, not a table in a window. Content floats in
 glass modules, what you worked on last is one click away, what must be done by when is visible at a
@@ -291,7 +291,21 @@ screenshots (light and dark) before it is pushed.
     own tab in the sidebar under To-do, and on **Overview** a card "Due today" (and overdue) so
     what must be done today is seen first.
 
-## Review: security, bugs, speed and design (2026-12-14, findings only, nothing changed)
+## Review: security, bugs, speed and design (2026-12-14)
+
+**Status for 2.0.0-beta.2:**
+- **Fixed:** security 1–4 and 7, and from 8 the picture types, the random token and the docs note
+  (SECURITY.md and README already say what "Remember me" does); bugs 1–3; speed 1 for PDFs;
+  design 1–3 and 5–7, and from 8 the quiet zero figures on Overview.
+- **Left on purpose:** `sandbox` on the PDF frame (it turns off the built-in PDF viewer in
+  WebView2; the page policy and the `mvfile:` protocol already limit it); `content-visibility`
+  (it has no effect on table rows, so a long list needs a virtual list instead, if ever needed);
+  previews through the protocol (they are small, 96 px); design 4 (sticky assembly headers: the
+  Miller columns cover much of it, wait for feedback on beta.2) and the rest of 8.
+- **Needs the user:** signing the app and the updates (5–6): keys or a SignPath application are
+  the user's to create.
+- **Needs Windows:** the SolidWorks bridge with SolidWorks, and the installer on a computer
+  without WebView2.
 
 The user asked for a read-through so that companies dare to use MiniVault. Nothing below is fixed
 yet; each item is a task for a coming version.
@@ -396,7 +410,7 @@ screenshots (light and dark) and approved before anything is pushed:
    muted, the ones that need action in colour), the side panel header (preview large, the file's
    status and actions under it), and the empty states.
 
-## New logo and app icon (from the user, 2026-12-14, planned, not started)
+## New logo and app icon (from the user, 2026-12-14; done in the app, GitHub documentation at the v2 release)
 
 The user's new mark: a steel cube inside a riveted ring, with a warm gold edge light. Two
 versions, kept as originals in `docs/v2-assets/`: `new-logo-dark.webp` (dark tile) and
