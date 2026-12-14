@@ -234,7 +234,7 @@ fn the_vault_methods_are_reached_through_the_api_with_the_ui_argument_shapes() {
     assert_eq!(value(a.call("moveFiles", &[json!(["readme.txt"]), json!("Drawings")])), json!({ "status": "done" }));
     let d = value(a.call("deleteFiles", &[json!(["Drawings/readme.txt"]), json!("Gone")]));
     assert_eq!((d["status"].clone(), d["backupDir"].is_string()), (json!("done"), true));
-    assert_eq!(value(a.call("folders", &[])), json!({ "all": ["Drawings", "Parts"], "selected": null }));
+    assert_eq!(value(a.call("folders", &[])), json!({ "all": ["Drawings", "Parts"], "selected": null, "newBig": [] }));
     assert_eq!(value(a.call("setFolders", &[json!(["Parts"])])), Value::Null);
     assert_eq!(value(a.call("folders", &[]))["selected"], json!(["Parts"]));
     assert_eq!(value(a.call("setFolders", &[Value::Null])), Value::Null);

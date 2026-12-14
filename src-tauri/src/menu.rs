@@ -76,6 +76,7 @@ pub fn build(app: &AppHandle, lang: &str, vault: bool, enabled: &Map<String, Val
         cmd("favorite", "fav.toggle", Some("Cmd+D"))?,
         cmd("comments", "action.comments", Some("Alt+Cmd+C"))?,
         cmd("history", "action.history", Some("Alt+Cmd+H"))?,
+        cmd("properties", "action.properties", Some("Cmd+I"))?,
         sep()?,
         cmd("release", "action.release", None)?,
         sep()?,
