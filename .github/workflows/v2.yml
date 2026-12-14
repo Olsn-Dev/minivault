@@ -49,6 +49,13 @@ jobs:
       - name: Core tests
         working-directory: src-tauri
         run: cargo test -p minivault-core --locked
+      # Known vulnerabilities in the Rust packages (RustSec advisory database), once per run.
+      - name: Rust packages have no known vulnerabilities
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: |
+          cargo install cargo-audit --locked --quiet
+          cargo audit
 
   # The real MiniVault (tauri.release.conf.json, feature real-id) built and checked on a clean
   # runner: the identity of 1.x, the files 1.2.8's updater installs, and on Windows the installer

@@ -1296,6 +1296,15 @@ impl App {
         Ok(r)
     }
 
+    /// A PDF of the open vault for the window's `mvfile:` protocol (PDF preview), as bytes instead
+    /// of base64 text through `pdfData`. None for anything that is not a PDF inside the vault.
+    pub fn pdf_bytes(&self, p: &str) -> Option<Vec<u8>> {
+        if !is_vault_relative(p) {
+            return None;
+        }
+        self.require_vault().ok()?.pdf_data(p).ok().flatten()
+    }
+
     fn require_vault(&self) -> Res<Arc<Vault>> {
         self.vault.lk().as_ref().map(|(v, _)| v.clone()).ok_or_else(|| Error::app("err.noVaultOpen"))
     }

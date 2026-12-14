@@ -6,6 +6,8 @@ declare global {
     minivaultMenu?: { on(cb: (command: MenuCommand) => void): () => void };
     minivaultLink?: { on(cb: () => void): () => void };
     minivaultFiles?: { pathFor(file: File): string };
+    /** v2: a URL the window can load a vault PDF from directly (no base64 through the API). */
+    minivaultPdf?: { url(path: string): string };
   }
 }
 

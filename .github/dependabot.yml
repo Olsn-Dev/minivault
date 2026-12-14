@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: monthly
     groups:
-      alla:
+      all:
         patterns: ['*']
     open-pull-requests-limit: 3
   - package-ecosystem: github-actions
@@ -15,3 +15,22 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  # MiniVault v2: the Rust core and shell (one Cargo workspace) and the shell's own npm packages.
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    target-branch: v2
+    schedule:
+      interval: monthly
+    groups:
+      rust:
+        patterns: ['*']
+    open-pull-requests-limit: 3
+  - package-ecosystem: npm
+    directory: /src-tauri
+    target-branch: v2
+    schedule:
+      interval: monthly
+    groups:
+      tauri-cli:
+        patterns: ['*']
+    open-pull-requests-limit: 2

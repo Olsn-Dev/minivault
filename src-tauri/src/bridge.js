@@ -49,6 +49,9 @@
       return () => listeners[name].delete(cb);
     },
   });
+  // PDF preview straight from the core (main.rs, mvfile protocol): bytes, not base64 text.
+  const pdfBase = /Windows/.test(navigator.userAgent) ? 'http://mvfile.localhost/' : 'mvfile://localhost/';
+  window.minivaultPdf = { url: (path) => pdfBase + String(path).split('/').map(encodeURIComponent).join('/') };
   window.minivaultMenu = channel('menu');
   window.minivaultLink = channel('link');
   window.__mvMenu = (command) => listeners.menu.forEach((cb) => cb(command));

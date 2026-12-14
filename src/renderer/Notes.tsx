@@ -191,6 +191,9 @@ type NewImage = Omit<CommentImage, 'id'>;
  * Makes a pasted or chosen picture small enough to share: at most 1600 pixels wide or high, as
  * JPEG, lowering the quality until it fits.
  */
+/** Picture types shown in comments; any other type written by whoever posted it is not trusted. */
+const PICTURE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
 async function shrinkImage(blob: Blob): Promise<NewImage | null> {
   let bitmap: ImageBitmap;
   try {
@@ -343,7 +346,7 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
           <div className="note-images">
             {images.map((img, i) => (
               <span key={i} className="note-image pending">
-                <img src={`data:${img.type};base64,${img.data}`} alt={t('notes.picture')} />
+                <img src={`data:${PICTURE_TYPES.has(img.type) ? img.type : 'image/jpeg'};base64,${img.data}`} alt={t('notes.picture')} />
                 <button className="remove" aria-label={t('notes.removePicture')} title={t('notes.removePicture')} onClick={() => setImages((l) => l.filter((_, j) => j !== i))}>✕</button>
               </span>
             ))}

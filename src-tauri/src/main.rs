@@ -191,6 +191,25 @@ impl Host for TauriHost {
 
 /// A link from another start or from macOS: remember it for the UI (takeLink), tell the UI, and
 /// show the window ('second-instance' in main.ts).
+/// `%XX` in a URL path back to bytes (UTF-8); a broken escape is kept as it is.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            if let Some(h) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(h);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn deliver_link(handle: &tauri::AppHandle, core: &App, link: Option<&str>) {
     let Some(win) = handle.get_webview_window("main") else { return };
     if link.is_some_and(|l| core.handle_link(l)) {
@@ -394,6 +413,25 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .manage(core.clone())
+        // PDF preview: mvfile://localhost/<path> (macOS) or http://mvfile.localhost/<path>
+        // (Windows) streams the file's bytes, read on a thread of its own.
+        .register_asynchronous_uri_scheme_protocol("mvfile", {
+            let core = core.clone();
+            move |_ctx, request, responder| {
+                let core = core.clone();
+                let path = percent_decode(request.uri().path().trim_start_matches('/'));
+                std::thread::spawn(move || {
+                    let response = match core.pdf_bytes(&path) {
+                        Some(bytes) => tauri::http::Response::builder()
+                            .header("Content-Type", "application/pdf")
+                            .header("Cache-Control", "no-store")
+                            .body(bytes),
+                        None => tauri::http::Response::builder().status(404).body(Vec::new()),
+                    };
+                    responder.respond(response.unwrap_or_else(|_| tauri::http::Response::new(Vec::new())));
+                });
+            }
+        })
         .invoke_handler(tauri::generate_handler![mv, v2_log, v2_notify])
         .setup(move |app| {
             // Same size as the Electron window (main.ts) the first time; then as it was left (wish 7).
