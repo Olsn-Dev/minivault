@@ -1412,3 +1412,83 @@ tr.file.selected td { background: color-mix(in srgb, var(--blue) 13%, transparen
 /* The icon-only sidebar is just wide enough for the three window buttons. */
 :root[data-titlebar="overlay"] .sidebar.narrow { width: 78px; padding-left: 15px; padding-right: 15px; }
 :root[data-titlebar="overlay"] .sidebar.narrow .side-brand { padding-top: 30px; }
+
+/* ===== Liquid glass controls (v2, wish 17) =====
+ * The window stays solid with the colour field behind; the controls are liquid glass over it:
+ * a clear fill that lets the colour through a light blur, a bright specular rim along the top,
+ * a soft darker rim along the bottom, a sheen from the upper left, and a lift on hover.
+ * Lists and tables stay solid, so text in them reads the same everywhere. */
+:root {
+  --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.30));
+  --lg-sheen: radial-gradient(140% 90% at 18% -10%, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 55%);
+  --lg-rim: rgba(255, 255, 255, 0.75);
+  --lg-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.95), inset 0 -1px 1px rgba(15, 20, 40, 0.07),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.35), 0 1px 2px rgba(15, 20, 40, 0.06), 0 6px 18px rgba(15, 20, 40, 0.08);
+  --lg-shadow-hover:
+    inset 0 1px 0.5px rgba(255, 255, 255, 1), inset 0 -1px 1px rgba(15, 20, 40, 0.08),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.45), 0 2px 4px rgba(15, 20, 40, 0.07), 0 10px 26px rgba(15, 20, 40, 0.11);
+  --lg-blur: blur(10px) saturate(190%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.05));
+    --lg-sheen: radial-gradient(140% 90% at 18% -10%, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 55%);
+    --lg-rim: rgba(255, 255, 255, 0.16);
+    --lg-shadow:
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.26), inset 0 -1px 1px rgba(0, 0, 0, 0.35),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 22px rgba(0, 0, 0, 0.28);
+    --lg-shadow-hover:
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.34), inset 0 -1px 1px rgba(0, 0, 0, 0.4),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 2px 4px rgba(0, 0, 0, 0.32), 0 12px 28px rgba(0, 0, 0, 0.34);
+  }
+}
+.toolbar button:not(.primary), .toolbar input[type=search], .structure-bar .menu-wrap > button, .page-head .menu-wrap > button,
+.modal footer button:not(.primary):not(.danger), .empty button:not(.primary), .banner button:not(.primary),
+.chip, .figure, .figure:first-child, .figure:last-child, .vault-tabs .tab.on, .vault-tabs .tab.on:hover:not(:disabled) {
+  background: var(--lg-sheen), var(--lg-fill);
+  border: 1px solid var(--lg-rim);
+  box-shadow: var(--lg-shadow);
+  -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
+  transition: box-shadow var(--dur, 180ms) var(--ease-out, ease-out), transform var(--dur-fast, 120ms) var(--ease-out, ease-out), background-color var(--dur, 180ms);
+}
+.toolbar button:not(.primary):hover:not(:disabled), .structure-bar .menu-wrap > button:hover:not(:disabled), .page-head .menu-wrap > button:hover:not(:disabled),
+.modal footer button:not(.primary):not(.danger):hover:not(:disabled), .empty button:not(.primary):hover:not(:disabled), .banner button:not(.primary):hover:not(:disabled),
+button.figure.link-figure:hover:not(:disabled), button.figure.ov-tile:hover:not(:disabled) {
+  background: var(--lg-sheen), var(--lg-sheen), var(--lg-fill);
+  box-shadow: var(--lg-shadow-hover); transform: translateY(-1px);
+}
+.toolbar button:active:not(:disabled), .structure-bar .menu-wrap > button:active:not(:disabled), .page-head .menu-wrap > button:active:not(:disabled),
+.modal footer button:active:not(:disabled), button.primary:active:not(:disabled) { transform: scale(0.97); }
+/* The active filter and grouping chips: glass with a touch of the brand colour. */
+.chip { background: var(--lg-sheen), linear-gradient(180deg, color-mix(in srgb, var(--brand) 30%, rgba(255, 255, 255, 0.5)), color-mix(in srgb, var(--brand) 18%, transparent)); }
+/* The selected tab: glass with the brand colour inside. */
+.vault-tabs .tab.on, .vault-tabs .tab.on:hover:not(:disabled) {
+  background: var(--lg-sheen), linear-gradient(135deg, color-mix(in srgb, var(--brand) 34%, rgba(255, 255, 255, 0.55)), rgba(255, 255, 255, 0.28) 72%);
+}
+@media (prefers-color-scheme: dark) {
+  .vault-tabs .tab.on, .vault-tabs .tab.on:hover:not(:disabled) {
+    background: var(--lg-sheen), linear-gradient(135deg, color-mix(in srgb, var(--brand) 26%, rgba(255, 255, 255, 0.08)), rgba(255, 255, 255, 0.04) 72%);
+  }
+  .chip { background: var(--lg-sheen), linear-gradient(180deg, color-mix(in srgb, var(--brand) 26%, rgba(255, 255, 255, 0.08)), color-mix(in srgb, var(--brand) 14%, transparent)); }
+}
+/* Strong buttons (Get latest, Check in): tinted glass, dark with a bright rim. */
+button.primary:not(:disabled) {
+  background: radial-gradient(140% 90% at 18% -10%, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(180deg, color-mix(in srgb, var(--strong) 78%, #ffffff), var(--strong));
+  border: 1px solid color-mix(in srgb, var(--strong) 60%, #ffffff);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.35), inset 0 -1px 1px rgba(0, 0, 0, 0.25), 0 2px 4px rgba(0, 0, 0, 0.12), 0 8px 20px rgba(0, 0, 0, 0.14);
+  transition: box-shadow var(--dur, 180ms) var(--ease-out, ease-out), transform var(--dur-fast, 120ms) var(--ease-out, ease-out);
+}
+button.primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.4), inset 0 -1px 1px rgba(0, 0, 0, 0.25), 0 3px 6px rgba(0, 0, 0, 0.14), 0 12px 26px rgba(0, 0, 0, 0.18); }
+/* No glass when transparency is turned down or contrast up; no lift when motion is reduced. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .toolbar button:not(.primary), .toolbar input[type=search], .structure-bar .menu-wrap > button, .page-head .menu-wrap > button,
+  .modal footer button:not(.primary):not(.danger), .empty button:not(.primary), .banner button:not(.primary),
+  .chip, .figure, .vault-tabs .tab.on {
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; border-color: var(--line-strong);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toolbar button, .structure-bar .menu-wrap > button, .page-head .menu-wrap > button, .modal footer button, button.primary, .figure { transform: none !important; }
+}
