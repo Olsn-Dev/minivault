@@ -40,13 +40,19 @@ fn hand_over(user_data: &Path, link: Option<&str>) -> bool {
     let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str()) else { return false };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port as u16));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else { return false };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    // The port is open, so a MiniVault runs; it answers once its window is set up, which can take a
+    // while just after it started (seen in CI). A copy that is gone refuses the connection at once.
+    let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
     let link = link.unwrap_or("").replace(['\r', '\n'], "");
     if writeln!(s, "{token}\n{link}").is_err() {
         return false;
     }
     let mut answer = String::new();
-    BufReader::new(s).read_line(&mut answer).is_ok() && answer.trim() == "ok"
+    let took = BufReader::new(s).read_line(&mut answer).is_ok() && answer.trim() == "ok";
+    if !took {
+        eprintln!("the running MiniVault did not take the start (answer {:?}); starting another", answer.trim());
+    }
+    took
 }
 
 /// Becomes the running MiniVault, or hands `link` to the one already running.
@@ -109,7 +115,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mv2-instance-{}", random_token()));
         let Claim::First(Some(listener)) = claim(&dir, None) else { panic!("the first start must run") };
         let (tx, rx) = std::sync::mpsc::channel();
-        serve(listener, move |l| tx.send(l).unwrap());
+        // The first is still setting up its window and only answers after 3 s (seen in CI): the
+        // second start waits for it instead of starting a copy of its own.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            serve(listener, move |l| tx.send(l).unwrap());
+        });
         assert!(matches!(claim(&dir, Some("minivault://open?vault=a/b&file=x")), Claim::Handed));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().as_deref(), Some("minivault://open?vault=a/b&file=x"));
         assert!(matches!(claim(&dir, None), Claim::Handed));

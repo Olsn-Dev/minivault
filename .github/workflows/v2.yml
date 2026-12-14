@@ -166,9 +166,13 @@ jobs:
             $old = "$env:RUNNER_TEMP\MiniVault-1.2.8-win-${{ matrix.arch }}-setup.exe"
             $base = "https://github.com/Olsn-Dev/minivault/releases/download/v1.2.8"
             Invoke-WebRequest "$base/MiniVault-1.2.8-win-${{ matrix.arch }}-setup.exe" -OutFile $old
-            $sums = (Invoke-WebRequest "$base/SHA256SUMS").Content
-            $want = ($sums -split "`n" | Where-Object { $_ -match "MiniVault-1.2.8-win-${{ matrix.arch }}-setup.exe" }) -split '\s+' | Select-Object -First 1
-            if ((Get-FileHash $old -Algorithm SHA256).Hash -ne $want) { throw "1.2.8's installer does not match its SHA256SUMS" }
+            # SHA256SUMS is read from a file: GitHub may serve it as bytes, which .Content does not split into lines.
+            Invoke-WebRequest "$base/SHA256SUMS" -OutFile "$env:RUNNER_TEMP\SHA256SUMS-1.2.8"
+            $line = Get-Content "$env:RUNNER_TEMP\SHA256SUMS-1.2.8" | Where-Object { $_ -match "  MiniVault-1\.2\.8-win-${{ matrix.arch }}-setup\.exe$" } | Select-Object -First 1
+            $want = if ($line) { ($line -split '\s+')[0].ToLower() } else { "" }
+            $got = (Get-FileHash $old -Algorithm SHA256).Hash.ToLower()
+            Write-Host "1.2.8 installer: $got, SHA256SUMS: $want"
+            if (-not $want -or $got -ne $want) { throw "1.2.8's installer does not match its SHA256SUMS" }
             $code = Invoke-Bounded $old @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir", "/LOG=$logs\install-1.2.8.log") 300 "$logs\install-1.2.8.log"
             if ($code -ne 0) { Show-Diagnostics; throw "1.2.8's installer failed: $code" }
             Write-Host "1.2.8 installed:"; Get-ChildItem $dir | ForEach-Object { Write-Host "  $($_.Name)" }
