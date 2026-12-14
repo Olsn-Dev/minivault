@@ -4,6 +4,11 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0-beta.3] - 2026-12-14
+
+### Fixed
+- **Windows: vaults open right after the update from 1.x.** The first start after the update looked for Git in 1.x's old folder, which the update had removed, and opening a vault failed with "could not start Git" (os error 3). Starting MiniVault again also fixed it.
+
 ## [2.0.0-beta.2] - 2026-12-14
 
 The second beta of MiniVault 2. Like the first, it is only offered when **Get beta versions** is

@@ -144,12 +144,13 @@ fn build_env(ctx: &GitContext, extra: &[(String, String)]) -> Vec<(String, Strin
 pub fn git_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        for var in ["LOCAL_GIT_DIRECTORY", "MINIVAULT_GIT_DIR"] {
-            if let Some(d) = std::env::var_os(var).filter(|d| !d.is_empty()) {
-                return PathBuf::from(d);
-            }
-        }
-        let mut candidates = Vec::new();
+        // Only a folder that really has Git in it counts. 1.x sets LOCAL_GIT_DIRECTORY to its own
+        // resources\git, and the installer it starts for the update to 2.0 passes that on to the
+        // new MiniVault it opens, after removing that very folder.
+        let mut candidates: Vec<PathBuf> = ["LOCAL_GIT_DIRECTORY", "MINIVAULT_GIT_DIR"]
+            .iter()
+            .filter_map(|var| std::env::var_os(var).filter(|d| !d.is_empty()).map(PathBuf::from))
+            .collect();
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
                 candidates.push(dir.join("git"));
