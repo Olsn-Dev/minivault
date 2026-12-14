@@ -2073,7 +2073,7 @@ impl Vault {
             let mut current: Option<Option<Vec<LockInfo>>> = None;
             static AGAIN: OnceLock<Regex> = OnceLock::new();
             let again = AGAIN.get_or_init(|| Regex::new(r"(?i)uncommitted changes").unwrap());
-            // Checked here too: Git LFS misses changes to paths it quotes (spaces, å ä ö) and
+            // Checked here too: Git LFS misses changes to paths with spaces (it quotes them) and
             // would release the lock of a file that still holds newer changes.
             let modified = self.dirty_files().map(|(m, _)| m).unwrap_or_default();
             for p in unlock.drain(..) {

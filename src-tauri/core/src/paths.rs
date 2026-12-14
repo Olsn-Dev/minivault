@@ -114,8 +114,8 @@ impl VaultTarget {
     }
 }
 
-/// `owner/repo` of the Git clone in `dir` (from `origin` in `.git/config`), lower case.
-pub fn clone_repo(dir: &Path) -> Option<String> {
+/// The `origin` address of the Git clone in `dir`, from `.git/config`.
+pub fn clone_url(dir: &Path) -> Option<String> {
     let config = std::fs::read_to_string(dir.join(".git").join("config")).ok()?;
     let mut in_origin = false;
     for line in config.lines() {
@@ -124,14 +124,31 @@ pub fn clone_repo(dir: &Path) -> Option<String> {
             in_origin = l.replace(' ', "") == "[remote\"origin\"]";
         } else if in_origin {
             if let Some(url) = l.strip_prefix("url").map(str::trim_start).and_then(|r| r.strip_prefix('=')) {
-                let url = url.trim().trim_end_matches('/');
-                let url = url.strip_suffix(".git").unwrap_or(url);
-                let parts: Vec<&str> = url.rsplit(['/', ':', '\\']).take(2).collect();
-                return (parts.len() == 2).then(|| format!("{}/{}", parts[1], parts[0]).to_lowercase());
+                return Some(url.trim().to_string());
             }
         }
     }
     None
+}
+
+/// An address without sign-in, a trailing slash or `.git`, in lower case, for comparing.
+fn plain_url(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let url = match url.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{}", rest.rsplit_once('@').map_or(rest, |(_, r)| r)),
+        None => url.to_string(),
+    };
+    url.to_lowercase()
+}
+
+/// `owner/repo` of the Git clone in `dir` (from `origin` in `.git/config`), lower case.
+pub fn clone_repo(dir: &Path) -> Option<String> {
+    let url = clone_url(dir)?;
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let parts: Vec<&str> = url.rsplit(['/', ':', '\\']).take(2).collect();
+    (parts.len() == 2).then(|| format!("{}/{}", parts[1], parts[0]).to_lowercase())
 }
 
 /// A MiniVault vault (a Git clone that uses Git LFS, or one MiniVault knows), not just any Git
@@ -145,14 +162,21 @@ fn is_vault(dir: &Path, known: &[PathBuf]) -> bool {
 /// 1. `chosen` or a folder above it is a copy of this vault → open that copy as it is;
 /// 2. `chosen/<repo>` (today's behaviour) unless that would be inside another vault, or
 ///    `chosen/<repo>` already is a copy of another repository.
-/// `known`: the vault folders MiniVault remembers.
-pub fn vault_target(chosen: &Path, owner: &str, repo: &str, known: &[PathBuf]) -> VaultTarget {
+/// `remote`: the vault's address (compared first); `known`: the vault folders MiniVault remembers.
+pub fn vault_target(chosen: &Path, owner: &str, repo: &str, remote: Option<&str>, known: &[PathBuf]) -> VaultTarget {
     let want = format!("{owner}/{repo}").to_lowercase();
+    let is_this = |dir: &Path| {
+        let url = clone_url(dir);
+        match (remote, url) {
+            (Some(r), Some(u)) if plain_url(r) == plain_url(&u) => true,
+            _ => clone_repo(dir).as_deref() == Some(want.as_str()),
+        }
+    };
     for dir in chosen.ancestors() {
         if !dir.join(".git").exists() {
             continue;
         }
-        if clone_repo(dir).as_deref() == Some(want.as_str()) {
+        if is_this(dir) {
             return VaultTarget::Reuse(dir.to_path_buf());
         }
         if is_vault(dir, known) {
@@ -160,7 +184,7 @@ pub fn vault_target(chosen: &Path, owner: &str, repo: &str, known: &[PathBuf]) -
         }
     }
     let dir = chosen.join(repo);
-    if dir.join(".git").exists() && clone_repo(&dir).map_or(false, |r| r != want) {
+    if dir.join(".git").exists() && clone_url(&dir).is_some() && !is_this(&dir) {
         return VaultTarget::OtherRepo(dir);
     }
     VaultTarget::New(dir)

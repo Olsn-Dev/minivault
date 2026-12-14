@@ -1123,7 +1123,8 @@ impl App {
     /// Where connecting `owner/repo` with the chosen folder puts the vault (wish 1).
     fn vault_target(&self, chosen: &str, owner: &str, repo: &str) -> crate::paths::VaultTarget {
         let known: Vec<PathBuf> = self.settings.lock().unwrap().vaults.iter().filter_map(|v| v.get("dir").and_then(Value::as_str)).map(PathBuf::from).collect();
-        crate::paths::vault_target(&PathBuf::from(chosen), owner, repo, &known)
+        let remote = config::fill(&self.endpoints.remote_template, owner, repo);
+        crate::paths::vault_target(&PathBuf::from(chosen), owner, repo, Some(&remote), &known)
     }
 
     /// The view of [`Self::vault_target`] for the vault picker: the final folder, whether an
