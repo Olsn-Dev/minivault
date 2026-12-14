@@ -1,6 +1,7 @@
 // Things about the team and the vault as a whole: the choices made at the first start
 // (notifications, what to share), who is online, and the vault check.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import type { FileEntry } from '../core/vault.ts';
 import type { StructureChild, StructureIndex } from '../core/structure.ts';
 import { caseOnlyGroups, nameProblems } from '../core/names.ts';
@@ -120,6 +121,9 @@ export function MyStatusButton({ name, status, onChoose, onSettings, more }: {
 }) {
   const { t, tErr } = useI18n();
   const [open, setOpen] = useState(false);
+  // The menu is put on the page itself (a portal) and placed over the button, so the sidebar's
+  // edge and scrolling never cut it off.
+  const [at, setAt] = useState<CSSProperties>({});
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
@@ -142,15 +146,21 @@ export function MyStatusButton({ name, status, onChoose, onSettings, more }: {
   return (
     <div className="menu-wrap my-status">
       <button className="my-status-btn" aria-haspopup="menu" aria-expanded={open} title={t('status.change')}
-        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          const width = Math.max(260, r.width);
+          setAt({ left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), bottom: window.innerHeight - r.top + 8, width, maxHeight: r.top - 16 });
+          setOpen(!open);
+        }}>
         <span className={`avatar${tone}`} aria-hidden="true">{initials(name)}<span className="dot" /></span>
         <span className="my-status-text">
           <span className="me-name">{name}</span>
           <span className="my-status-label">{label}</span>
         </span>
       </button>
-      {open && (
-        <div className="menu my-status-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+      {open && createPortal(
+        <div className="menu my-status-menu" role="menu" style={at} onClick={(e) => e.stopPropagation()}>
           <div className="ctx-head">{t('status.title')}</div>
           {(['online', 'away', 'hidden'] as const).map((c) => (
             <button key={c} role="menuitemradio" aria-checked={choice === c} className={choice === c ? 'on' : ''}
@@ -166,7 +176,8 @@ export function MyStatusButton({ name, status, onChoose, onSettings, more }: {
           {more?.map((m, i) => (
             <button key={m.label} role="menuitem" className={i === 0 ? 'sep' : undefined} onClick={() => { setOpen(false); m.run(); }}>{m.label}</button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

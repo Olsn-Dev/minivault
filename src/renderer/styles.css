@@ -213,7 +213,7 @@ button.primary .spinner { border-color: color-mix(in srgb, var(--on-strong) 30%,
 .my-status-btn .avatar { cursor: pointer; flex: none; }
 .my-status-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .my-status-label { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.my-status-menu { left: 0; right: 6px; min-width: 0; }
+.my-status-menu { position: fixed; right: auto; top: auto; z-index: 70; overflow-y: auto; }
 .my-status-menu button { gap: 10px; text-align: left; }
 .my-status-menu button .grow { text-align: left; }
 .my-status-menu button.on { font-weight: 600; }
@@ -246,7 +246,6 @@ button.primary .spinner { border-color: color-mix(in srgb, var(--on-strong) 30%,
 .sidebar.narrow .vault-tabs .tab .badge + .badge { display: none; }
 .sidebar.narrow .side-user { flex-direction: column; padding: 8px 0 0; gap: 2px; }
 .sidebar.narrow .my-status-btn { justify-content: center; padding: 4px 0; min-height: 40px; }
-.sidebar.narrow .my-status-menu { left: 0; right: auto; min-width: 220px; }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; container-name: main; }
 .page-head { display: flex; align-items: flex-end; gap: 24px; padding: 20px 24px 6px; flex-wrap: wrap; row-gap: 12px; }
