@@ -17,6 +17,7 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod instance;
 mod menu;
+mod window_state;
 
 const BRIDGE: &str = include_str!("bridge.js");
 const METHODS: &str = include_str!("api-methods.json");
@@ -284,6 +285,7 @@ fn main() {
         register_link_scheme();
     }
     let instance_dir = user_data.clone();
+    let window_dir = user_data.clone();
     // The window's saved choices from 1.x (local-data.json), put in before the window's own code.
     let local_data = minivault_core::local_data::import_script(&user_data);
     let host = Arc::new(TauriHost { handle: Mutex::new(None) });
@@ -388,13 +390,27 @@ fn main() {
         .manage(core.clone())
         .invoke_handler(tauri::generate_handler![mv, v2_log, v2_notify])
         .setup(move |app| {
-            // Same size as the Electron window (main.ts).
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            // Same size as the Electron window (main.ts) the first time; then as it was left (wish 7).
+            let screens = window_state::screens(&app.available_monitors().unwrap_or_default());
+            let saved = window_state::read(&window_dir).and_then(|s| window_state::fit(&s, &screens));
+            let (w, h) = saved.as_ref().map_or(window_state::DEFAULT, |s| (s.width, s.height));
+            let mut b = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("MiniVault")
-                .inner_size(1180.0, 760.0)
-                .min_inner_size(820.0, 520.0)
-                .initialization_script(&format!("{local_data}const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"))
-                .build()?;
+                .inner_size(w, h)
+                .min_inner_size(window_state::MIN.0, window_state::MIN.1)
+                .initialization_script(&format!("{local_data}const METHODS = {METHODS};\nconst RUST = {ported};\n{BRIDGE}"));
+            b = match &saved {
+                Some(s) => b.position(s.x, s.y).maximized(s.maximized),
+                None => b.center(),
+            };
+            let window = b.build()?;
+            let dir = window_dir.clone();
+            let win = window.clone();
+            window.on_window_event(move |e| {
+                if matches!(e, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                    window_state::save(&dir, &win);
+                }
+            });
             *host.handle.lock().unwrap() = Some(app.handle().clone());
             if let Some(listener) = listener.take() {
                 let (handle, core) = (app.handle().clone(), core.clone());
