@@ -1859,3 +1859,7 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 .search-field input, .toolbar .search-field input[type=search] { padding-left: 12px; padding-right: 32px; }
 .search-field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .search-field input::-ms-clear { display: none; }
+/* The column bar's glass is exactly as wide as the list: `* { box-sizing }` does not reach
+   ::before, so its 1px rims made it 2px wider and the list could always scroll sideways; one
+   pixel less keeps rounding from doing the same. */
+:root[data-modules="on"] .table-wrap:has(> table) th:first-child::before { box-sizing: border-box; width: calc(100cqw - 1px); }

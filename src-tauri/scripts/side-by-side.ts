@@ -66,6 +66,7 @@ const files: [string, string, Buffer][] = [
   ['bracket.slddrw', 'Drawings', swFile('bracket.slddrw', 'DRAWING', [{ file: 'bracket.sldprt', type: 'PART' }], PNG)],
   ['notes.txt', 'Docs', bytes(200, 3)],
   ['test report.pdf', 'Docs', bytes(4000, 5)],
+  ['TQ903S Micro Torque Sensor - ULTRAFORCE MEASUREMENT AND CONTROL SYSTEM datasheet rev 4.pdf', 'Docs', bytes(4000, 6)],
 ];
 const added: string[] = [];
 for (const [name, folder, data] of files) {
