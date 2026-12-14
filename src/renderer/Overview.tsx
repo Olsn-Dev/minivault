@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import type { ActivityEntry, FileEntry } from '../core/vault.ts';
 import type { Change, FileRequest, Note, Presence } from '../core/notes.ts';
-import { mentions, type Review } from '../core/workflow.ts';
+import { assigneesOf, mentions, type Review } from '../core/workflow.ts';
 import { Icon, type IconName } from './icons.tsx';
 import { useI18n } from './i18n.tsx';
 import { useWhen } from './Notes.tsx';
@@ -50,7 +50,7 @@ export function Overview({ me, files, notes, reviews, changes, requests, presenc
   // ----- What needs me -----
   const queue: QueueItem[] = [];
   for (const n of notes ?? []) {
-    if (n.todo && !n.done && n.assignee === me) {
+    if (n.todo && !n.done && assigneesOf(n).includes(me)) {
       queue.push({ key: `t${n.id}`, at: n.createdAt, kind: 'todo', title: n.text, by: n.author, target: n.path });
     } else if (n.author !== me && !n.todo && mentions(n.text).includes(meLower) && daysSince(n.createdAt, now) <= 14) {
       queue.push({ key: `m${n.id}`, at: n.createdAt, kind: 'mention', title: n.text, by: n.author, target: n.path });

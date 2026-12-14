@@ -99,7 +99,7 @@ fn comments_and_to_dos_are_shared_both_ways() {
     assert_eq!(p.same_board("empty board")["settings"], json!({ "requireReview": false }));
     let png = json!({ "type": "image/png", "data": "iVBORw0KGgo=" });
     let bad = json!({ "type": "image/gif", "data": "R0lGOD" });
-    let n = p.rs.add_note(PART, "  Check the hole ÅÄÖ  ", true, Some(" anna "), Some("2026-12-24"), &[png, bad]).unwrap();
+    let n = p.rs.add_note(PART, "  Check the hole ÅÄÖ  ", true, &[" anna ".into()], Some("2026-12-24"), &[png, bad]).unwrap();
     assert_eq!((n["text"].clone(), n["assignee"].clone(), n["due"].clone()), (json!("Check the hole ÅÄÖ"), json!("anna"), json!("2026-12-24")));
     assert_eq!(n["images"].as_array().unwrap().len(), 1, "only jpeg and png");
     let id = n["id"].as_str().unwrap().to_string();
@@ -126,7 +126,7 @@ fn comments_and_to_dos_are_shared_both_ways() {
     let anna_note = p.anna("addNote", json!([PART, "anna's", false]))["id"].as_str().unwrap().to_string();
     assert_eq!(key(p.rs.delete_note(&anna_note)), p.ts("deleteNote", json!([anna_note])), "not yours");
     assert_eq!(key(p.rs.delete_note(&anna_note)), json!({ "error": "err.noteNotYours" }));
-    assert_eq!(key(p.rs.add_note(PART, "  ", false, None, None, &[])), p.ts("addNote", json!([PART, "  ", false])));
+    assert_eq!(key(p.rs.add_note(PART, "  ", false, &[], None, &[])), p.ts("addNote", json!([PART, "  ", false])));
     assert_eq!(key(p.rs.set_note_done("nope", true)), p.ts("setNoteDone", json!(["nope", true])));
     p.rs.delete_note(&id).unwrap();
     assert!(p.rs.comment_image(img).is_null(), "its picture goes too");
@@ -134,7 +134,7 @@ fn comments_and_to_dos_are_shared_both_ways() {
 
     // Writing at the same time as 1.x: nothing is lost.
     let rs = p.rs.clone();
-    let writer = std::thread::spawn(move || (0..4).for_each(|i| drop(rs.add_note(NOTES, &format!("v2 {i}"), false, None, None, &[]).unwrap())));
+    let writer = std::thread::spawn(move || (0..4).for_each(|i| drop(rs.add_note(NOTES, &format!("v2 {i}"), false, &[], None, &[]).unwrap())));
     for i in 0..4 {
         p.ts("addNote", json!([NOTES, format!("1.x {i}"), false]));
     }
@@ -266,12 +266,12 @@ fn items_have_the_keys_in_the_order_1x_writes_them() {
     let item = |b: &Value, list: &str, id: &Value| b[list].as_array().unwrap().iter().find(|x| x["id"] == *id).unwrap().clone();
     let same = |what: &str, rs: &Value, ts: &Value| assert_eq!(keys(rs), keys(ts), "{what}");
 
-    let n1 = p.rs.add_note(PART, "a", true, Some("anna"), Some("2026-12-24"), std::slice::from_ref(&png)).unwrap();
+    let n1 = p.rs.add_note(PART, "a", true, &["anna".into()], Some("2026-12-24"), std::slice::from_ref(&png)).unwrap();
     let n2 = p.ts("addNote", json!([PART, "b", true, { "assignee": "anna", "due": "2026-12-24", "images": [png] }]));
     same("note", &n1, &n2);
     p.rs.set_note_done(n1["id"].as_str().unwrap(), true).unwrap();
     p.ts("setNoteDone", json!([n2["id"], true]));
-    p.rs.update_todo(n1["id"].as_str().unwrap(), Some(Some("bertil")), None).unwrap();
+    p.rs.update_todo(n1["id"].as_str().unwrap(), Some(vec!["bertil".into()]), None).unwrap();
     p.ts("updateTodo", json!([n2["id"], { "assignee": "bertil" }]));
     let b = p.ts("board", json!([]));
     same("done to-do", &item(&b, "notes", &n1["id"]), &item(&b, "notes", &n2["id"]));
@@ -320,4 +320,29 @@ fn items_have_the_keys_in_the_order_1x_writes_them() {
     p.anna("setPresence", json!([me]));
     let pr = p.rs.presence().unwrap();
     same("presence", &pr[0], &pr[1]);
+}
+
+#[test]
+fn a_to_do_for_several_people_reads_in_1x_as_for_the_first() {
+    // Wish 2: `assignees` holds everyone; `assignee` (what 1.x reads and shows) is the first.
+    let mut p = Pair::new();
+    let who: Vec<String> = ["anna", "bertil", "Anna", "not a login", "cecilia"].iter().map(|s| s.to_string()).collect();
+    let n = p.rs.add_note(PART, "Check the hole", true, &who, None, &[]).unwrap();
+    assert_eq!((n["assignee"].clone(), n["assignees"].clone()), (json!("anna"), json!(["anna", "bertil", "cecilia"])));
+    let id = n["id"].as_str().unwrap().to_string();
+    let b = p.same_board("several people");
+    let by_1x = b["notes"].as_array().unwrap().iter().find(|x| x["id"] == id.as_str()).unwrap().clone();
+    assert_eq!(by_1x["assignee"], "anna");
+    // 1.x changes who it is for: it keeps the other fields as they are.
+    p.ts("updateTodo", json!([id, { "assignee": "cecilia" }]));
+    let b = p.same_board("changed by 1.x");
+    let n = b["notes"].as_array().unwrap().iter().find(|x| x["id"] == id.as_str()).unwrap().clone();
+    assert_eq!(n["assignee"], "cecilia", "the UI then shows only cecilia (assignees[0] is not the assignee)");
+    // One person again: only `assignee`, as 1.x writes it; nobody: neither.
+    p.rs.update_todo(&id, Some(vec!["bertil".into()]), None).unwrap();
+    let n = p.rs.board().unwrap().0.notes.iter().find(|x| x["id"] == id.as_str()).unwrap().clone();
+    assert_eq!((n["assignee"].clone(), n.get("assignees")), (json!("bertil"), None));
+    p.rs.update_todo(&id, Some(vec![]), None).unwrap();
+    let n = p.rs.board().unwrap().0.notes.iter().find(|x| x["id"] == id.as_str()).unwrap().clone();
+    assert_eq!((n.get("assignee"), n.get("assignees")), (None, None));
 }

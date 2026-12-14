@@ -682,6 +682,8 @@ export const sv: Record<MessageKey, string> = {
   'eco.filesHint': 'Inga filer markerade. Du kan lägga till filer senare.',
   'toast.ecoCreated': '{name} skapat',
   'toast.ecoDone': 'Alla filer är släppta: {name} är klart',
+  'todo.addPerson': '+ Person',
+  'todo.removePerson': 'Ta bort {name}',
   'todo.assignee': 'Till',
   'todo.nobody': 'Vem som helst',
   'todo.dueLabel': 'Klart senast',

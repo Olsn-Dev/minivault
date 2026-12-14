@@ -36,6 +36,16 @@ export function reviewState(reviews: Review[], p: string, blob: string | undefin
   return { state: r.state, review: r };
 }
 
+/**
+ * The people a to-do is for (wish 2). `assignees` holds them all and `assignee` the first, which
+ * is what 1.x reads and changes: when 1.x has changed `assignee`, the list no longer starts with
+ * it, and the one person 1.x chose wins.
+ */
+export function assigneesOf(n: { assignee?: string; assignees?: string[] }): string[] {
+  if (!n.assignee) return [];
+  return n.assignees?.length && n.assignees[0] === n.assignee ? n.assignees : [n.assignee];
+}
+
 /** Logins mentioned as @login in a text. */
 export function mentions(text: string): string[] {
   return [...new Set([...text.matchAll(/(?:^|[^\w@.-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/g)].map((m) => m[1].toLowerCase()))];

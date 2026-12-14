@@ -826,7 +826,7 @@ const api: MiniVaultApi = {
   notes: () => wrap(async () => requireVault().notes()),
   addNote: (p, text, todo, assignee, due, images) =>
     wrap(async () => requireVault().addNote(String(p), String(text), todo === true, {
-      assignee: typeof assignee === 'string' ? assignee : undefined, due: typeof due === 'string' ? due : undefined,
+      assignee: typeof assignee === 'string' ? assignee : Array.isArray(assignee) ? assignee[0] : undefined, due: typeof due === 'string' ? due : undefined,
       images: Array.isArray(images) ? images : undefined,
     })),
   commentImage: (id) => wrap(() => requireVault().commentImage(String(id))),
@@ -835,7 +835,7 @@ const api: MiniVaultApi = {
   presence: () => wrap(() => requireVault().presence()),
   setNoteDone: (id, done) => wrap(async () => requireVault().setNoteDone(String(id), done === true)),
   updateTodo: (id, patch) => wrap(async () => requireVault().updateTodo(String(id), {
-    assignee: patch?.assignee === null ? null : typeof patch?.assignee === 'string' ? patch.assignee : undefined,
+    assignee: Array.isArray(patch?.assignees) ? (patch.assignees[0] ?? null) : patch?.assignee === null || patch?.assignees === null ? null : typeof patch?.assignee === 'string' ? patch.assignee : undefined,
     due: patch?.due === null ? null : typeof patch?.due === 'string' ? patch.due : undefined,
   })),
   board: () =>

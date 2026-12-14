@@ -60,8 +60,10 @@ export interface Note {
   done?: boolean;
   doneBy?: string;
   doneAt?: string;
-  /** GitHub login of the person the to-do is for. */
+  /** GitHub login of the person the to-do is for (the first one, when it is for several). */
   assignee?: string;
+  /** Everyone the to-do is for, when more than one (v2, wish 2); see assigneesOf(). */
+  assignees?: string[];
   /** Due date, YYYY-MM-DD. */
   due?: string;
   /** Pictures pasted into the comment (ids of images/<id>.json). */

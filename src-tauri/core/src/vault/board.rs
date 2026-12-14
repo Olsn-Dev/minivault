@@ -111,6 +111,36 @@ fn clean_login(s: Option<&str>) -> Option<String> {
     s.map(str::trim).filter(|t| re(&LOGIN, r"^[A-Za-z0-9-]{1,39}$").is_match(t)).map(str::to_string)
 }
 
+/// The people a to-do is for (wish 2): valid logins, each once, at most ten.
+fn clean_logins(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in list.iter().filter_map(|l| clean_login(Some(l))) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(&l)) && out.len() < 10 {
+            out.push(l);
+        }
+    }
+    out
+}
+
+/// Puts the people of a to-do in a note: `assignee` is the first (what 1.x reads and shows),
+/// `assignees` all of them when there are more than one.
+fn set_assignees(m: &mut Map<String, Value>, list: &[String]) {
+    match list {
+        [] => {
+            m.shift_remove("assignee");
+            m.shift_remove("assignees");
+        }
+        [one] => {
+            m.insert("assignee".into(), json!(one));
+            m.shift_remove("assignees");
+        }
+        all => {
+            m.insert("assignee".into(), json!(all[0]));
+            m.insert("assignees".into(), json!(all));
+        }
+    }
+}
+
 fn clean_date(s: Option<&str>) -> Option<String> {
     static DATE: OnceLock<Regex> = OnceLock::new();
     s.filter(|d| re(&DATE, r"^\d{4}-\d{2}-\d{2}$").is_match(d)).map(str::to_string)
@@ -332,7 +362,7 @@ impl Vault {
     // ----- Comments and to-dos -----
 
     /// Adds a comment or to-do (with pictures pasted into it).
-    pub fn add_note(&self, file_path: &str, text: &str, todo: bool, assignee: Option<&str>, due: Option<&str>, images: &[Value]) -> Res<Value> {
+    pub fn add_note(&self, file_path: &str, text: &str, todo: bool, assignees: &[String], due: Option<&str>, images: &[Value]) -> Res<Value> {
         on_board((|| {
             static B64: OnceLock<Regex> = OnceLock::new();
             let clean = text.trim();
@@ -349,9 +379,7 @@ impl Vault {
             }
             let mut note = json!({ "id": new_id(), "path": file_path, "author": self.opts.me, "createdAt": crate::iso_now(), "text": slice16(clean, 4000), "todo": todo });
             if todo {
-                if let Some(a) = clean_login(assignee) {
-                    note["assignee"] = json!(a);
-                }
+                set_assignees(note.as_object_mut().unwrap(), &clean_logins(assignees));
                 if let Some(d) = clean_date(due) {
                     note["due"] = json!(d);
                 }
@@ -393,22 +421,16 @@ impl Vault {
         }))
     }
 
-    /// Changes who a to-do is for and when it is due. `Some(None)` clears it; `None` leaves it.
-    pub fn update_todo(&self, id: &str, assignee: Option<Option<&str>>, due: Option<Option<&str>>) -> Res<()> {
+    /// Changes who a to-do is for and when it is due. `Some(empty)` / `Some(None)` clears it;
+    /// `None` leaves it.
+    pub fn update_todo(&self, id: &str, assignees: Option<Vec<String>>, due: Option<Option<&str>>) -> Res<()> {
         on_board(self.board_write("Update to-do", |b| {
             let n = Self::find(&b.notes, id).ok_or_else(|| notes_err("notFound"))?;
             let mut next = n.clone();
             next["todo"] = json!(true);
             let m = next.as_object_mut().unwrap();
-            if let Some(a) = assignee {
-                match clean_login(a) {
-                    Some(a) => {
-                        m.insert("assignee".into(), json!(a));
-                    }
-                    None => {
-                        m.shift_remove("assignee");
-                    }
-                }
+            if let Some(list) = &assignees {
+                set_assignees(m, &clean_logins(list));
             }
             if let Some(d) = due {
                 match clean_date(d) {

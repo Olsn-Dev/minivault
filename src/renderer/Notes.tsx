@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import type { FileEntry } from '../core/vault.ts';
 import type { CommentImage, Note } from '../core/notes.ts';
 import { isFileTarget } from '../shared/targets.ts';
-import { mentions } from '../core/workflow.ts';
+import { assigneesOf, mentions } from '../core/workflow.ts';
 import { MAX_IMAGE_BASE64, MAX_IMAGES } from '../core/limits.ts';
 import { useI18n } from './i18n.tsx';
 import { EmptyState, Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
@@ -18,11 +18,11 @@ export interface NoteActions {
   name(login: string): string;
   /** People who can be given a to-do (the vault's members). */
   people: Person[];
-  onAdd(path: string, text: string, todo: boolean, assignee?: string, due?: string, images?: Omit<CommentImage, 'id'>[]): Promise<boolean>;
+  onAdd(path: string, text: string, todo: boolean, assignees?: string[], due?: string, images?: Omit<CommentImage, 'id'>[]): Promise<boolean>;
   /** A picture of a comment as a data URL, or null. */
   loadImage(id: string): Promise<string | null>;
   onDone(id: string, done: boolean): void;
-  onUpdate(id: string, patch: { assignee?: string | null; due?: string | null }): void;
+  onUpdate(id: string, patch: { assignees?: string[] | null; due?: string | null }): void;
   onDelete(id: string): void;
 }
 
@@ -150,6 +150,34 @@ export function PersonSelect({ value, people, onChange, empty, label }: { value:
   );
 }
 
+/**
+ * Who a to-do is for: several people (wish 2). The chosen ones as small tags with ✕, and a list to
+ * add one more.
+ */
+export function PeopleSelect({ value, people, onChange, empty, label }: { value: string[]; people: Person[]; onChange(v: string[]): void; empty: string; label: string }) {
+  const { t } = useI18n();
+  const nameOf = (l: string) => people.find((p) => p.login === l)?.name ?? l;
+  const rest = people.filter((p) => !value.includes(p.login));
+  return (
+    <span className="people-select" role="group" aria-label={label}>
+      {value.map((l) => (
+        <span className="tag person" key={l}>
+          {nameOf(l)}
+          <button className="tag-x" aria-label={t('todo.removePerson', { name: nameOf(l) })} title={t('todo.removePerson', { name: nameOf(l) })}
+            onClick={() => onChange(value.filter((x) => x !== l))}>✕</button>
+        </span>
+      ))}
+      {rest.length > 0 && value.length < 10 && (
+        <select aria-label={value.length ? t('todo.addPerson') : label} title={label} value=""
+          onChange={(e) => e.target.value && onChange([...value, e.target.value])}>
+          <option value="">{value.length ? t('todo.addPerson') : empty}</option>
+          {rest.map((p) => <option key={p.login} value={p.login}>{p.name}</option>)}
+        </select>
+      )}
+    </span>
+  );
+}
+
 function DueTag({ due }: { due: string }) {
   const { t, lang } = useI18n();
   const late = due < today();
@@ -217,8 +245,9 @@ function NoteItem({ note, actions, extra }: { note: Note; actions: NoteActions; 
   const { t } = useI18n();
   const when = useWhen();
   const [editing, setEditing] = useState(false);
+  const who = assigneesOf(note);
   return (
-    <div className={`note${note.todo ? ' todo' : ''}${note.done ? ' done' : ''}${note.todo && !note.done && note.assignee === actions.me ? ' forme' : ''}`}>
+    <div className={`note${note.todo ? ' todo' : ''}${note.done ? ' done' : ''}${note.todo && !note.done && who.includes(actions.me) ? ' forme' : ''}`}>
       <div className="row note-head">
         {note.todo && (
           <input type="checkbox" checked={Boolean(note.done)} aria-label={t('notes.done')} title={t('notes.done')}
@@ -227,7 +256,7 @@ function NoteItem({ note, actions, extra }: { note: Note; actions: NoteActions; 
         <b>{actions.name(note.author)}</b>
         <span className="muted small">{when(note.createdAt)}</span>
         {note.todo && <span className={note.done ? 'tag ok' : 'tag info'}>{note.done ? t('notes.done') : t('notes.todo')}</span>}
-        {note.todo && note.assignee && <span className="tag">→ {note.assignee === actions.me ? t('todo.you') : actions.name(note.assignee)}</span>}
+        {note.todo && who.length > 0 && <span className="tag">→ {who.map((l) => (l === actions.me ? t('todo.you') : actions.name(l))).join(', ')}</span>}
         {note.todo && !note.done && note.due && <DueTag due={note.due} />}
         <span className="spacer" />
         {note.todo && !note.done && <button className="link small" onClick={() => setEditing(!editing)}>{t('todo.change')}</button>}
@@ -240,8 +269,8 @@ function NoteItem({ note, actions, extra }: { note: Note; actions: NoteActions; 
       {note.images?.length ? <NoteImages ids={note.images} load={actions.loadImage} /> : null}
       {editing && (
         <div className="row note-edit">
-          <PersonSelect value={note.assignee ?? ''} people={actions.people} label={t('todo.assignee')} empty={t('todo.nobody')}
-            onChange={(v) => actions.onUpdate(note.id, { assignee: v || null })} />
+          <PeopleSelect value={who} people={actions.people} label={t('todo.assignee')} empty={t('todo.nobody')}
+            onChange={(v) => actions.onUpdate(note.id, { assignees: v.length ? v : null })} />
           <input type="date" aria-label={t('todo.dueLabel')} title={t('todo.dueLabel')} value={note.due ?? ''}
             onChange={(e) => actions.onUpdate(note.id, { due: e.target.value || null })} />
           <button className="link small" onClick={() => setEditing(false)}>{t('common.close')}</button>
@@ -259,7 +288,7 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
   const { t } = useI18n();
   const [text, setText] = useState('');
   const [todo, setTodo] = useState(false);
-  const [assignee, setAssignee] = useState('');
+  const [assignees, setAssignees] = useState<string[]>([]);
   const [due, setDue] = useState('');
   const [sending, setSending] = useState(false);
   const [images, setImages] = useState<NewImage[]>([]);
@@ -281,10 +310,10 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
     if (!canSend) return;
     setSending(true);
     try {
-      if (await actions.onAdd(path, text, todo, todo && assignee ? assignee : undefined, todo && due ? due : undefined, images.length ? images : undefined)) {
+      if (await actions.onAdd(path, text, todo, todo && assignees.length ? assignees : undefined, todo && due ? due : undefined, images.length ? images : undefined)) {
         setText('');
         setTodo(false);
-        setAssignee('');
+        setAssignees([]);
         setDue('');
         setImages([]);
       }
@@ -326,7 +355,7 @@ export function NoteList({ path, notes, offline, actions }: { path: string; note
         <div className="row wrap">
           <label className="row small"><input type="checkbox" checked={todo} onChange={(e) => setTodo(e.target.checked)} /> {t('notes.makeTodo')}</label>
           {todo && <>
-            <PersonSelect value={assignee} people={actions.people} label={t('todo.assignee')} empty={t('todo.nobody')} onChange={setAssignee} />
+            <PeopleSelect value={assignees} people={actions.people} label={t('todo.assignee')} empty={t('todo.nobody')} onChange={setAssignees} />
             <input type="date" aria-label={t('todo.dueLabel')} title={t('todo.dueLabel')} value={due} onChange={(e) => setDue(e.target.value)} />
           </>}
           <span className="spacer" />
@@ -362,11 +391,11 @@ export function TodoTab({ notes, offline, byPath, filter, actions, targets, top 
 
   const todos = notes.filter((n) => n.todo);
   const open = todos.filter((n) => !n.done).length;
-  const forMe = todos.filter((n) => !n.done && n.assignee === actions.me).length;
+  const forMe = todos.filter((n) => !n.done && assigneesOf(n).includes(actions.me)).length;
   const q = filter.trim().toLowerCase();
   const list = todos
     .filter((n) => (show === 'all' ? true : show === 'open' ? !n.done : n.done))
-    .filter((n) => whose === 'all' || (whose === 'forMe' ? n.assignee === actions.me : n.author === actions.me))
+    .filter((n) => whose === 'all' || (whose === 'forMe' ? assigneesOf(n).includes(actions.me) : n.author === actions.me))
     .filter((n) => !q || n.path.toLowerCase().includes(q) || targets.label(n.path).toLowerCase().includes(q) || n.text.toLowerCase().includes(q));
   const groups = new Map<string, Note[]>();
   for (const n of list) groups.set(n.path, [...(groups.get(n.path) ?? []), n]);
@@ -434,7 +463,7 @@ export function CommentsTab({ notes, offline, filter, actions, targets, unread }
   if (!notes) return <Skeleton kind="list" rows={4} />;
 
   const meLower = actions.me.toLowerCase();
-  const mentionsMe = (n: Note) => n.author !== actions.me && (mentions(n.text).includes(meLower) || n.assignee === actions.me);
+  const mentionsMe = (n: Note) => n.author !== actions.me && (mentions(n.text).includes(meLower) || assigneesOf(n).includes(actions.me));
   const q = filter.trim().toLowerCase();
   const all = [...notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const list = all

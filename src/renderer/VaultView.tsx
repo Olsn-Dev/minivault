@@ -21,7 +21,7 @@ import { CheckTab, MyStatusButton, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDial
 import { partNumber } from '../core/labels.ts';
 import type { BoardSettings, Change, DismissedIssue, FileRequest, Note, Presence } from '../core/notes.ts';
 import { changeTarget, checkTarget, isFileTarget } from '../shared/targets.ts';
-import { mentions, reviewState, type Review } from '../core/workflow.ts';
+import { assigneesOf, mentions, reviewState, type Review } from '../core/workflow.ts';
 import { versionLabel } from '../core/labels.ts';
 import type { PropertyProblem } from '../core/vault.ts';
 import {
@@ -422,7 +422,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     const label = (target: string) => targetLabel(target, ecos);
     for (const n of list) {
       if (n.author === user.login || n.done) continue;
-      if (n.todo && n.assignee === user.login) items.push({ at: n.createdAt, path: n.path, body: t('notify.todo', { name: personName(n.author), file: label(n.path) }) });
+      if (n.todo && assigneesOf(n).includes(user.login)) items.push({ at: n.createdAt, path: n.path, body: t('notify.todo', { name: personName(n.author), file: label(n.path) }) });
       else if (mentions(n.text).includes(meLower)) items.push({ at: n.createdAt, path: n.path, body: t('notify.mention', { name: personName(n.author), file: label(n.path) }) });
       else if (n.path.startsWith('change:') && ecos.some((c) => changeTarget(c.id) === n.path && c.author === user.login)) {
         items.push({ at: n.createdAt, path: n.path, body: t('notify.changeComment', { name: personName(n.author), change: label(n.path) }) });
@@ -514,7 +514,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   // Everyone who has written on the board counts too (e.g. people with access through an organization team).
   const everyone = useMemo(() => {
     const known = new Map(people.map((p) => [p.login, p]));
-    for (const n of notes ?? []) for (const l of [n.author, n.assignee]) if (l && !known.has(l)) known.set(l, { login: l, name: status?.names[l] ?? l });
+    for (const n of notes ?? []) for (const l of [n.author, ...assigneesOf(n)]) if (l && !known.has(l)) known.set(l, { login: l, name: status?.names[l] ?? l });
     for (const r of reviews) if (!known.has(r.requestedBy)) known.set(r.requestedBy, { login: r.requestedBy, name: r.requestedBy });
     return [...known.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [people, notes, reviews, status?.names]);
@@ -584,8 +584,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       if (url) imageCache.current.set(id, url);
       return url;
     },
-    async onAdd(path, text, todo, assignee, due, images) {
-      const r = await mv.addNote(path, text, todo, assignee, due, images);
+    async onAdd(path, text, todo, assignees, due, images) {
+      const r = await mv.addNote(path, text, todo, assignees, due, images);
       if (!r.ok) {
         setDialog({ kind: 'error', error: r.error });
         return false;
@@ -603,7 +603,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       setNotes((n) => n?.map((x) => {
         if (x.id !== id) return x;
         const next = { ...x };
-        if (patch.assignee !== undefined) next.assignee = patch.assignee ?? undefined;
+        if (patch.assignees !== undefined) {
+          const list = patch.assignees ?? [];
+          next.assignee = list[0];
+          next.assignees = list.length > 1 ? list : undefined;
+        }
         if (patch.due !== undefined) next.due = patch.due ?? undefined;
         return next;
       }) ?? n);
@@ -685,7 +689,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     return m;
   }, [changes]);
   const openChanges = (changes ?? []).filter((c) => c.status === 'open').length;
-  const forMeCount = (notes ?? []).filter((n) => n.todo && !n.done && n.assignee === user.login).length
+  const forMeCount = (notes ?? []).filter((n) => n.todo && !n.done && assigneesOf(n).includes(user.login)).length
     + reviews.filter((r) => canDecide(r, user.login) && status?.files.find((f) => f.path === r.path)?.blob === r.blob).length;
   const openTodos = (notes ?? []).filter((n) => n.todo && !n.done).length;
   const notesByPath = useMemo(() => {

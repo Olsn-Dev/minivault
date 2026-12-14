@@ -760,7 +760,7 @@ impl App {
             }),
             "addNote" => self.wrap(|| {
                 let images = arg(5).as_array().cloned().unwrap_or_default();
-                self.require_vault()?.add_note(&to_str(&arg(0)), &to_str(&arg(1)), arg(2) == Value::Bool(true), arg(3).as_str(), arg(4).as_str(), &images)
+                self.require_vault()?.add_note(&to_str(&arg(0)), &to_str(&arg(1)), arg(2) == Value::Bool(true), &logins(&arg(3)), arg(4).as_str(), &images)
             }),
             "commentImage" => self.wrap(|| Ok(self.require_vault()?.comment_image(&to_str(&arg(0))))),
             "requestFile" => self.wrap(|| self.require_vault()?.request_file(&to_str(&arg(0)), arg(1).as_str().unwrap_or(""), false)),
@@ -775,7 +775,12 @@ impl App {
                     Some(Value::String(s)) => Some(Some(s.as_str())),
                     _ => None,
                 };
-                self.require_vault()?.update_todo(&to_str(&arg(0)), field("assignee"), field("due")).map(|_| Value::Null)
+                // `assignees` (a list, wish 2) or `assignee` (one person, as 1.x sends it).
+                let who = match (patch.get("assignees"), patch.get("assignee")) {
+                    (Some(v), _) | (None, Some(v)) => Some(logins(v)),
+                    _ => None,
+                };
+                self.require_vault()?.update_todo(&to_str(&arg(0)), who, field("due")).map(|_| Value::Null)
             }),
             "deleteNote" => self.wrap(|| self.require_vault()?.delete_note(&to_str(&arg(0))).map(|_| Value::Null)),
             "requestReview" => self.wrap(|| {
@@ -1877,6 +1882,15 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .map(|a| a.iter().map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).collect())
         .unwrap_or_default()
+}
+
+/// One login or a list of them (null: nobody).
+fn logins(v: &Value) -> Vec<String> {
+    match v {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => vec![],
+    }
 }
 
 fn str_arg(v: &Value) -> String {

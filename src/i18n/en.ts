@@ -694,6 +694,8 @@ export const en = {
   'eco.filesHint': 'No files selected. You can add files later.',
   'toast.ecoCreated': '{name} created',
   'toast.ecoDone': 'Every file is released: {name} is done',
+  'todo.addPerson': '+ Person',
+  'todo.removePerson': 'Remove {name}',
   'todo.assignee': 'For',
   'todo.nobody': 'Anyone',
   'todo.dueLabel': 'Due date',

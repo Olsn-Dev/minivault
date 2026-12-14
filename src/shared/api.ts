@@ -280,7 +280,7 @@ export interface MiniVaultApi {
   deleteSnapshots(ids: string[] | null): Promise<Result<void>>;
   /** Comments and to-dos on files, shared through the vault. offline: shown from the last download. */
   notes(): Promise<Result<{ notes: Note[]; offline: boolean }>>;
-  addNote(path: string, text: string, todo: boolean, assignee?: string, due?: string, images?: Omit<CommentImage, 'id'>[]): Promise<Result<Note>>;
+  addNote(path: string, text: string, todo: boolean, assignee?: string | string[], due?: string, images?: Omit<CommentImage, 'id'>[]): Promise<Result<Note>>;
   commentImage(id: string): Promise<Result<CommentImage | null>>;
   /** Asks the person who has the file checked out for it. */
   requestFile(path: string, message?: string): Promise<Result<FileRequest>>;
@@ -289,7 +289,7 @@ export interface MiniVaultApi {
   presence(): Promise<Result<Presence[]>>;
   setNoteDone(id: string, done: boolean): Promise<Result<void>>;
   /** Who a to-do is for and when it is due; null clears. */
-  updateTodo(id: string, patch: { assignee?: string | null; due?: string | null }): Promise<Result<void>>;
+  updateTodo(id: string, patch: { assignee?: string | null; assignees?: string[] | null; due?: string | null }): Promise<Result<void>>;
   /** Comments, to-dos, review requests, change orders and vault settings. */
   board(): Promise<Result<Board>>;
   requestReview(path: string, message: string, reviewer?: string): Promise<Result<Review>>;
