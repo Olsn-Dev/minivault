@@ -23,7 +23,7 @@ export type MenuCommand =
   | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity' | 'tab:check'
   | 'getSelected' | 'favorite' | 'copyLink' | 'requestFile'
   | 'open' | 'showInFolder' | 'checkout' | 'checkin' | 'undo' | 'snapshot' | 'comments' | 'history' | 'release'
-  | 'move' | 'copy' | 'showPdf' | 'properties' | 'delete' | 'forceUnlock';
+  | 'move' | 'copy' | 'showPdf' | 'properties' | 'delete' | 'forceUnlock' | 'undoRelease';
 
 /** Which menu commands can be used right now (sent by the UI when it changes). */
 export interface MenuState {
@@ -264,6 +264,8 @@ export interface MiniVaultApi {
   history(path: string): Promise<Result<HistoryEntry[]>>;
   saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
   release(paths: string[], message: string): Promise<Result<{ released: { path: string; revision: string }[]; propertyProblems?: PropertyProblem[] }>>;
+  /** v2: takes back the newest released revision of a file (only the person who released it). */
+  undoRelease(path: string): Promise<Result<{ revision: string }>>;
   /**
    * Saves the latest released revision of each file in a new folder, with manifest.csv. null = cancelled.
    * `convert`: also save drawings as PDF and models as STEP (needs SolidWorks on Windows).
@@ -388,7 +390,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'knownVaults', 'chooseFolder', 'folderWarning', 'vaultTarget', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
   'createFolder', 'moveFiles', 'copyFiles', 'writeFileProperties', 'outsideReferences', 'pdfData', 'deleteFiles',
-  'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
+  'history', 'saveVersion', 'versionInfo', 'release', 'undoRelease', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings',

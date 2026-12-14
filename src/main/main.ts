@@ -725,6 +725,8 @@ const api: MiniVaultApi = {
       shareSummariesSoon();
       return { released: r.map(({ path: p, revision }) => ({ path: p, revision })), propertyProblems: r.propertyProblems };
     }),
+  // v2 only: 1.x (Electron) cannot take a release back.
+  undoRelease: () => wrap(async () => { throw new VaultError('err.undoReleaseFailed', { details: 'MiniVault 2 is needed.' }); }),
   versionInfo: (p, commit) =>
     wrap(async () => {
       const info = await requireVault().versionInfo(String(p), String(commit));

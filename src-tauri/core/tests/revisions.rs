@@ -33,6 +33,7 @@ struct Pair {
     _root: TempDir,
     root: PathBuf,
     rs: Vault,
+    bare: String,
 }
 
 impl Pair {
@@ -43,7 +44,7 @@ impl Pair {
         let fx = gh.cmd(json!({ "cmd": "vault-fixture", "root": r }));
         let rs = Vault::clone_vault(fx["bare"].as_str().unwrap(), &r.join("rs"), opts(&gh, &r, "bertil"), None, false).unwrap();
         gh.cmd(json!({ "cmd": "vault-clone", "dir": r.join("ts"), "user": "bertil" }));
-        Pair { gh, _root: root, root: r, rs }
+        Pair { gh, _root: root, root: r, rs, bare: fx["bare"].as_str().unwrap().to_string() }
     }
 
     /// A 1.x Vault method; a thrown VaultError comes back as `{error: key}`.
@@ -198,4 +199,41 @@ fn exported_revisions_and_saved_versions_are_the_same_files_as_from_1x() {
     let backup = p.rs.restore_version(PART, &first).unwrap();
     assert_eq!(std::fs::read(p.root.join("rs").join(PART)).unwrap(), std::fs::read(&a).unwrap());
     assert!(Path::new(&backup).join(PART).exists());
+}
+
+fn revision_of(v: &Vault, p: &str) -> Value {
+    let st = serde_json::to_value(v.status(true, true).unwrap()).unwrap();
+    st["files"].as_array().unwrap().iter().find(|f| f["path"] == p).map(|f| f["revision"].clone()).unwrap_or(Value::Null)
+}
+
+/// v2 only: the person who released a revision can take it back; other computers drop it at
+/// their next Get latest, and the next release gets the same letter again.
+#[test]
+fn a_release_can_be_taken_back_by_whoever_released_it() {
+    let p = Pair::new();
+    let anna = Vault::clone_vault(&p.bare, &p.root.join("rs-anna"), opts(&p.gh, &p.root, "anna"), None, false).unwrap();
+    // Nothing to take back from a file that was never released.
+    assert_eq!(err(p.rs.undo_release(NOTES)), json!({ "error": "err.notReleased" }));
+
+    let r = released(p.rs.release(&strs(&[PART]), "To the supplier").unwrap().0);
+    assert_eq!(r, json!([{ "path": PART, "revision": "B" }]));
+    anna.get_latest(&[]).unwrap();
+    assert_eq!(revision_of(&anna, PART), "B");
+
+    // Only bertil released it, so anna cannot take it back.
+    assert_eq!(err(anna.undo_release(PART)), json!({ "error": "err.notYourRelease" }));
+
+    assert_eq!(p.rs.undo_release(PART).unwrap(), "B");
+    assert_eq!(revision_of(&p.rs, PART), "A");
+    let on_server = std::process::Command::new("git").args(["ls-remote", "--tags", &p.bare]).output().unwrap();
+    assert!(!String::from_utf8_lossy(&on_server.stdout).contains("/B"), "the tag is gone from the server");
+
+    // anna still shows B until her next Get latest.
+    assert_eq!(revision_of(&anna, PART), "B");
+    anna.get_latest(&[]).unwrap();
+    assert_eq!(revision_of(&anna, PART), "A");
+
+    // Releasing again gives B again.
+    let r = released(p.rs.release(&strs(&[PART]), "Again").unwrap().0);
+    assert_eq!(r, json!([{ "path": PART, "revision": "B" }]));
 }

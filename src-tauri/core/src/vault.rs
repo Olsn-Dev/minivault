@@ -1355,6 +1355,7 @@ impl Vault {
         self.serial(|| {
             self.assert_writable()?;
             self.fetch()?;
+            self.drop_withdrawn_revisions()?;
             let (board, _) = self.board()?;
             if board.settings["requireReview"] == json!(true) {
                 for p in paths {
@@ -1420,6 +1421,67 @@ impl Vault {
             }
             Ok((tags.into_iter().map(|(p, l, _, _)| (p, l)).collect(), problems))
         })
+    }
+
+    /// Takes back the newest released revision of `p` (v2): its tag is removed on the server and
+    /// here. Only the person who released it can, and GitHub refuses it when revisions are
+    /// protected. Other computers drop it at their next Get latest ([`Self::drop_withdrawn_revisions`]).
+    /// The file itself and its versions are not changed. Returns the letter taken back.
+    pub fn undo_release(&self, p: &str) -> Res<String> {
+        self.serial(|| {
+            self.assert_writable()?;
+            self.fetch()?;
+            self.drop_withdrawn_revisions()?;
+            let revs = self.revisions()?;
+            let existing = revs.get(p).cloned().unwrap_or_default();
+            if existing.is_empty() {
+                return Err(app_err("err.notReleased", json!({ "path": p })));
+            }
+            let letter = latest_letter(existing.iter().map(|(l, _)| l.as_str())).to_string();
+            let tag = revision_tag(p, &letter);
+            let who = self.g(&["for-each-ref", "--format=%(taggeremail)", &format!("refs/tags/{tag}")])?.stdout.trim().trim_matches(|c| c == '<' || c == '>').to_lowercase();
+            let me = self.opts.identity.as_ref().map(|i| i.email.to_lowercase()).unwrap_or_default();
+            if me.is_empty() || who != me {
+                let (_, name, _) = self.revision_info(&tag)?;
+                return Err(app_err("err.notYourRelease", json!({ "path": p, "revision": letter, "name": name })));
+            }
+            let refspec = format!(":refs/tags/{tag}");
+            let r = self.g_soft(&["push", REMOTE, &refspec])?;
+            if r.exit_code != 0 {
+                return Err(app_err("err.undoReleaseFailed", json!({ "details": r.stderr.trim() })));
+            }
+            self.g(&["tag", "-d", &tag])?;
+            Ok(letter)
+        })
+    }
+
+    /// Revisions taken back on another computer: a revision tag here that is no longer on the
+    /// server is removed, unless it is one of this computer's own releases still waiting to be
+    /// sent (the journal). Fetching alone never removes tags.
+    fn drop_withdrawn_revisions(&self) -> Res<()> {
+        let local = self.g(&["for-each-ref", "--format=%(refname)", "refs/tags/rev/"])?;
+        let local: Vec<String> = local.stdout.lines().filter(|l| !l.is_empty()).map(str::to_string).collect();
+        if local.is_empty() {
+            return Ok(());
+        }
+        let r = self.g_soft(&["ls-remote", "--tags", REMOTE, "refs/tags/rev/*"])?;
+        if r.exit_code != 0 {
+            return Ok(()); // Offline or refused: keep everything, try again next time.
+        }
+        let remote: HashSet<&str> = r.stdout.lines().filter_map(|l| l.split('\t').nth(1)).map(|n| n.trim_end_matches("^{}")).collect();
+        let waiting: HashSet<String> = self
+            .read_journal()
+            .and_then(|j| j["tags"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|t| t.as_str().map(|t| format!("refs/tags/{t}")))
+            .collect();
+        for name in local {
+            if !remote.contains(name.as_str()) && !waiting.contains(&name) {
+                self.g_soft(&["tag", "-d", name.trim_start_matches("refs/tags/")])?;
+            }
+        }
+        Ok(())
     }
 
     /// Who released a revision, when, and with what comment (the tag message without its title).
@@ -1503,6 +1565,7 @@ impl Vault {
 
     fn get_latest_inner(&self, overwrite: &[String]) -> Res<GetLatestResult> {
         self.fetch()?;
+        self.drop_withdrawn_revisions()?;
         if let Err(e) = self.include_new_folders(NEW_FOLDER_LIMIT) {
             eprintln!("downloading new folders failed: {e}");
         }

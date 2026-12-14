@@ -86,6 +86,7 @@ type Dialog =
   | { kind: 'inUse'; files: string[] }
   | { kind: 'undoModified'; paths: string[]; modified: string[] }
   | { kind: 'forceUnlock'; file: FileEntry }
+  | { kind: 'undoRelease'; file: FileEntry }
   | { kind: 'release'; paths: string[]; extra: string[]; skip: string[]; change?: Change }
   | { kind: 'releasedCheckout'; paths: string[]; released: string[] }
   | { kind: 'asmCheckout'; paths: string[]; candidates: string[]; released: string[] }
@@ -878,6 +879,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     { id: 'comments', group: 2, label: t('action.comments'), enabled: Boolean(single), run: () => single && showSide(single.path, 'comments') },
     { id: 'history', group: 2, label: t('action.history'), enabled: canHistory, run: () => single && showSide(single.path, 'history') },
     { id: 'release', group: 2, label: t('action.release'), enabled: !viewOnly && canRelease, run: () => openRelease() },
+    { id: 'undoRelease', group: 2, label: single?.revision ? t('action.undoReleaseOf', { revision: single.revision }) : t('action.undoRelease'), enabled: !viewOnly && online && Boolean(single?.revision), run: () => single && setDialog({ kind: 'undoRelease', file: single }) },
     { id: 'move', group: 3, label: t('action.move'), enabled: !viewOnly && canMove, run: openMove },
     { id: 'copy', group: 3, label: t('action.copy'), enabled: !viewOnly && canCopy, run: () => setDialog({ kind: 'copy', paths: sel.map((f) => f.path) }) },
     { id: 'delete', group: 3, label: t('action.delete'), enabled: !viewOnly && canDelete, run: () => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }) },
@@ -1304,6 +1306,12 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       setToast(r.requested
         ? t('toast.forceRequested', { file: basename(f.path), owner: name(f.lock!.owner) })
         : t('toast.forceUnlocked', { file: basename(f.path) })));
+  }
+
+  async function undoRelease(f: FileEntry) {
+    setDialog(null);
+    await run(t('busy.undoingRelease'), () => mv.undoRelease(f.path), (r) =>
+      setToast(t('toast.releaseUndone', { file: basename(f.path), revision: r.revision })));
   }
 
   async function release(paths: string[], message: string, change?: Change) {
@@ -1976,7 +1984,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files} reviewBlock={reviewBlock}
           canConvert={platform === 'win32' && solidWorks}
           structure={structure} canWriteProperties={platform === 'win32' && writeProps} onPropertiesSaved={() => void refresh(true)}
-          onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
+          onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onUndoRelease={undoRelease} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
           onNewFolder={createFolder} onMove={moveFiles} onCopy={copyFiles} onDelete={deleteFiles}
           onCheckout={(paths) => { setDialog(null); void checkout(paths); }} onExportRevisions={exportRevisions} onExportList={exportList}
           onExportBom={exportBom} usage={usage} quota={quota} />
@@ -2244,6 +2252,7 @@ function Dialogs(props: {
   onCheckin(paths: string[], message: string): void;
   onUndo(paths: string[], discard: boolean): void;
   onForce(f: FileEntry): void;
+  onUndoRelease(f: FileEntry): void;
   onRelease(paths: string[], message: string, change?: Change): void;
   onAdd(dest: string, paths?: string[], confirmed?: boolean): void;
   onFolders(list: string[] | null): void;
@@ -2437,6 +2446,14 @@ function Dialogs(props: {
         </Modal>
       );
     }
+    case 'undoRelease':
+      return (
+        <Modal title={t('dlg.undoReleaseTitle', { revision: d.file.revision ?? '' })} onClose={close}
+          footer={<>{cancel}<button className="danger solid" onClick={() => props.onUndoRelease(d.file)}>{t('action.undoReleaseOf', { revision: d.file.revision ?? '' })}</button></>}>
+          <p>{t('dlg.undoReleaseText', { file: basename(d.file.path), revision: d.file.revision ?? '' })}</p>
+          <p className="muted small">{t('dlg.undoReleaseNote')}</p>
+        </Modal>
+      );
     case 'release': {
       const blocked = d.paths.filter((p) => !d.skip.includes(p) && props.reviewBlock(p));
       const go = withPicked(d.paths.filter((p) => !d.skip.includes(p) && !blocked.includes(p)));

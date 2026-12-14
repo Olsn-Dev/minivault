@@ -82,6 +82,7 @@ pub fn build(app: &AppHandle, lang: &str, vault: bool, enabled: &Map<String, Val
         cmd("properties", "action.properties", Some("Cmd+I"))?,
         sep()?,
         cmd("release", "action.release", None)?,
+        cmd("undoRelease", "action.undoRelease", None)?,
         sep()?,
         cmd("move", "action.move", None)?,
         cmd("copy", "action.copy", None)?,

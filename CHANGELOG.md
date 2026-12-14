@@ -6,7 +6,14 @@ All notable changes to MiniVault are listed here.
 
 ## [2.0.0-beta.3] - 2026-12-14
 
+### Added
+- **Undo release:** select a file and choose Undo release to take back its newest revision, for example one released by mistake. Only the person who released it can, and not when released revisions are protected. The file and its versions stay as they are, other computers stop showing the revision at their next Get latest, and the next release gets the same letter again.
+
 ### Fixed
+- **SolidWorks properties are read right in files from newer SolidWorks versions.** The Properties dialog showed a piece of raw XML for one property and left out the next.
+- **Long file names end with … instead of pushing the other columns out of the window**; the whole name shows when you point at it.
+- **The right-click menu stays inside the window**, and scrolls in a low window.
+- **The search field opens smoothly from its icon** instead of the icon jumping to the left.
 - **Windows: vaults open right after the update from 1.x.** The first start after the update looked for Git in 1.x's old folder, which the update had removed, and opening a vault failed with "could not start Git" (os error 3). Starting MiniVault again also fixed it.
 
 ## [2.0.0-beta.2] - 2026-12-14

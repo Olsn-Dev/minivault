@@ -1852,3 +1852,10 @@ td.name-col .filename { min-width: 0; }
 td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 /* The right-click menu never runs out of the window: in a low window it scrolls. */
 .menu.ctx { max-height: calc(100vh - 8px); overflow-y: auto; overscroll-behavior: contain; }
+/* The search field grows out of its icon: the icon stays where it is (at the right end, next to
+   Refresh) and the field opens to the left into the free space, instead of the icon jumping left
+   as the field widens. The icon's chip fades as the field fades in, so there is no empty frame. */
+.search-field .search-icon { left: auto; right: 0; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.search-field input, .toolbar .search-field input[type=search] { padding-left: 12px; padding-right: 32px; }
+.search-field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.search-field input::-ms-clear { display: none; }

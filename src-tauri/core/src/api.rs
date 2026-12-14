@@ -74,6 +74,7 @@ pub const PORTED: &[&str] = &[
     "addFiles",
     "history",
     "release",
+    "undoRelease",
     "createFolder",
     "moveFiles",
     "copyFiles",
@@ -218,6 +219,7 @@ const VAULT_PATH_ARGS: &[(&str, &[usize])] = &[
     ("history", &[0]),
     ("saveVersion", &[0]),
     ("release", &[0]),
+    ("undoRelease", &[0]),
     ("exportRevisions", &[0]),
     ("versionInfo", &[0]),
     ("exportBom", &[0]),
@@ -969,6 +971,11 @@ impl App {
                 self.my_status()
             }
             "history" => self.wrap(|| Ok(json!(self.require_vault()?.history(&str_arg(&arg(0)))?))),
+            "undoRelease" => self.wrap(|| {
+                let letter = self.require_vault()?.undo_release(&str_arg(&arg(0)))?;
+                self.share_summaries_soon(5_000);
+                Ok(json!({ "revision": letter }))
+            }),
             "release" => self.wrap(|| {
                 let (r, problems) = self.require_vault()?.release(&strings(&arg(0)), &str_arg(&arg(1)))?;
                 self.share_summaries_soon(5_000);
