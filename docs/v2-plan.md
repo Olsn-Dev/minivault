@@ -198,6 +198,64 @@ UI changes need screenshots and the user's approval before they are pushed.
     - **Updates as a dot, not a banner:** "can go back to 1.2.9" and similar notes become a dot on "Check for updates" instead of a bar across the window (real problems, like being offline, keep their banner).
     - **No repeated names:** the page title says "Files", not "Files team/demo"; the vault name is already in the sidebar.
 
+## Planned for the next beta (from the user, 2026-12-14, planned only, not started)
+
+2.0.0-beta.1 is published as a pre-release and works on the user's Mac (view only). Two wishes for
+the next version; like every UI change they need screenshots in light and dark and the user's
+approval before they are pushed.
+
+### 15. A custom title bar
+
+Today the window has the system's grey title bar with "MiniVault", and the app's own background
+starts under it, so the window looks like two pieces. The wish: the app's background and sidebar
+reach the top edge, as in Finder, Notes or Linear.
+
+- **macOS:** keep the system's window buttons and window behaviour, and only hide the bar:
+  `titleBarStyle: "Overlay"`, `hiddenTitle: true` and the window buttons moved in with
+  `trafficLightPosition` so they sit inside the sidebar's top corner. The menu bar stays at the top
+  of the screen, as every Mac app has it.
+- **Windows:** the system bar is replaced by our own: `decorations: false`, a 36 px bar drawn by the
+  app with the menus (File, Vault, Actions, View, Help, the same items as `menu.rs`, in the app's
+  own menu style), the vault name, and minimise, maximise and close. Windows 11's snap layouts (the
+  menu on hovering maximise) need the maximise button to answer the system's hit test; check whether
+  Tauri 2 offers it, and keep the system bar if it does not rather than lose snap layouts.
+- **Both:** a drag area (`data-tauri-drag-region`) over the empty part of the top bar, double-click
+  to zoom (macOS) or maximise (Windows), the page title and search placed so nothing sits under the
+  window buttons, and full screen (where the buttons disappear) checked too.
+- **Risks:** a drag area that swallows clicks on buttons; keyboard focus on the Windows window
+  buttons; Windows' own accessibility (Narrator reads the bar); WebView2's resize border when
+  `decorations` is off. Each is checked on Windows x64 and ARM64 in CI where possible and by hand.
+- **Done when:** screenshots on Mac (light, dark, full screen, smallest window) and Windows (light,
+  dark, maximised, snapped), and CI's start and link tests still green.
+
+### 16. Better "super" glass (from frosted to clear glass)
+
+Today's glass is CSS `backdrop-filter: blur(...) saturate(...)` on the sidebar, the action bar,
+menus and the overlay (styles.css, "MiniVault 2 design, step 1"), with an extra reflection at the
+"super" level. It reads as frosted glass because the blur is strong and the background behind it is
+the app's own gradient, so there is little to see through.
+
+What real (Liquid) glass has that ours lacks: what is behind stays sharp enough to recognise, the
+edge bends the light (refraction), there is a bright specular rim, and the colour of what is behind
+comes through. Options, from most to least real:
+
+1. **Native window material behind the app** (macOS `NSVisualEffectView`, on macOS 26 also
+   `NSGlassEffectView`; Windows 11 Mica or Acrylic), through the `window-vibrancy` crate or Tauri's
+   window effects with a transparent window. The desktop and other windows then show through the
+   sidebar for real. Only the window background can be native; panels inside the page stay CSS.
+2. **Clearer CSS glass at the super level:** much less blur (4–8 px instead of 12–22 px), more
+   saturation, a thin bright rim (inset highlights on the top and left edges) and a soft inner
+   shadow on the opposite edges, and a lighter tint, so the background reads through.
+3. **Refraction at the edges:** an SVG displacement filter used as `backdrop-filter: url(#lens)`.
+   It works in Chromium (WebView2 on Windows) but not in WebKit (the Mac), so on the Mac it would
+   be faked with a gradient rim. Only if 1 and 2 are not enough.
+
+Plan: try 2 first (cheap, both systems), then 1 on the sidebar behind a setting, and compare
+screenshots side by side with the user. Rules stay: never glass on glass, never an animated
+backdrop-filter, solid surfaces with Reduce transparency and Increase contrast, text contrast at
+least 4.5:1 on every background (check over a light and a busy desktop when the window is see-
+through), and a check that scrolling the file list stays smooth on a slow Windows computer.
+
 ## New logo and app icon (from the user, 2026-12-14, planned, not started)
 
 The user's new mark: a steel cube inside a riveted ring, with a warm gold edge light. Two
