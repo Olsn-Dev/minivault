@@ -263,12 +263,15 @@ glass modules, what you worked on last is one click away, what must be done by w
 glance, and the glass on the Mac is real, clear glass. Built in this order; each step shown as
 screenshots (light and dark) before it is pushed.
 
-17. **Real glass on the Mac.** The page becomes transparent and the window gets the system's own
-    material behind it: `NSGlassEffectView` (Liquid Glass) on macOS 26, `NSVisualEffectView`
-    (vibrancy) on older macOS, Mica or Acrylic on Windows 11 where possible. Needs Tauri's
-    `macOSPrivateApi` (only rules out the App Store, which MiniVault does not use). Checks: text
-    contrast over a light and a busy desktop, Reduce transparency and Increase contrast give solid
-    surfaces, smooth scrolling of a long list.
+17. **Liquid glass on the controls, not a see-through window** (changed by the user 2026-12-14
+    after trying the system's real glass behind the window: the app must not be see-through).
+    The window stays solid with today's colour field behind everything; buttons, chips, tabs, the
+    figures, menus, the sidebar and the floating modules become liquid glass over that colour
+    field: a clear fill, the colour behind seen through a light blur, a bright specular rim on the
+    top edge, a soft inner shadow on the bottom edge, and a highlight that follows hover and press.
+    The system's own NSGlassEffectView cannot be put on single parts of a web page, so this is
+    done in CSS (an SVG lens filter for refraction where the web view supports it, Windows;
+    a gradient rim on the Mac). Reduce transparency and Increase contrast give solid controls.
 18. **Floating glass modules for every list** (Files, To-do, Comments, Changes, Activity, Check):
     each group (folder, assembly, person, day) is its own floating card with air between them,
     quiet rows inside. **A setting turns it off** (Settings → Appearance: "Floating modules"), which
