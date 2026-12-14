@@ -1226,11 +1226,11 @@ tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(-
 /* Search as an icon until it is needed (wish 14). The field grows from the icon. */
 .search-field { position: relative; display: inline-flex; align-items: center; height: 34px; }
 .search-field .search-icon { position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 1; }
-.search-field input {
-  width: 34px; padding-left: 32px; opacity: 0; pointer-events: none;
+.search-field input, .toolbar .search-field input[type=search] {
+  flex: none; min-width: 0; max-width: none; width: 34px; padding-left: 32px; opacity: 0; pointer-events: none;
   transition: width var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
-.search-field.open input { width: 220px; opacity: 1; pointer-events: auto; }
+.search-field.open input, .toolbar .search-field.open input[type=search] { width: 220px; opacity: 1; pointer-events: auto; }
 .search-field.open .search-icon { pointer-events: none; color: var(--muted); background: none; }
 
 /* My check-outs and their buttons, together in the "mine" colour (wish 10). */
@@ -1251,7 +1251,6 @@ tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(-
   display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 4px 0 10px; border-radius: 13px; font-size: 12px; font-weight: 500;
   background: color-mix(in srgb, var(--brand) 16%, transparent); color: var(--text);
 }
-.menu .state-star { width: 8px; color: var(--yellow); font-size: 11px; line-height: 1; text-align: center; }
 
 /* Row details such as "Ask for the file" show on the row under the pointer or the selected one
    (wish 14). visibility keeps the row's height, so nothing jumps. */
@@ -1262,3 +1261,18 @@ tr.file:hover .row-action, tr.file.selected .row-action, tr.file:focus-within .r
 /* A newer version as a dot in the status bar instead of a bar over the window (wish 14). */
 .update-dot { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .update-dot .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }
+
+/* Menus and the my-work group inside the toolbar are not toolbar chips. */
+.toolbar .menu button:not(.primary), .toolbar .my-work button:not(.primary) { border: none; box-shadow: none; background: none; }
+.toolbar .menu button:not(.primary):hover:not(:disabled) { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.toolbar .my-work button:not(.primary):hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+.toolbar .my-work button.toggle.on:not(.primary) { background: color-mix(in srgb, var(--blue) 22%, transparent); }
+.toolbar .my-work button.strong:not(.primary) { background: var(--blue); color: #ffffff; }
+.toolbar .my-work button.strong:not(.primary):hover:not(:disabled) { background: color-mix(in srgb, var(--blue) 88%, black); }
+.toolbar .search-field .search-icon:not(.primary) { border-color: transparent; }
+.toolbar .search-field:not(.open) .search-icon:not(.primary) { background: var(--glass-chip); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge); }
+.toolbar .search-field.open .search-icon:not(.primary) { background: none; border: none; box-shadow: none; }
+
+/* The menu behind your name: long choices wrap instead of being cut off. */
+.sidebar { overflow-x: hidden; }
+.my-status-menu button { height: auto; min-height: 32px; padding-top: 6px; padding-bottom: 6px; white-space: normal; line-height: 1.3; }

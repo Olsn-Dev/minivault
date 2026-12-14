@@ -1706,8 +1706,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
                   .filter((k) => k !== 'unread' || counts.unread > 0 || statusFilter === 'unread')
                   .map((k) => (
                     <button key={k} role="menuitemradio" aria-checked={statusFilter === k} onClick={() => { close(); setStatusFilter(k); }}>
-                      {k === 'favorites' ? <span className="state-star" aria-hidden="true">★</span>
-                        : <span className="state-dot" style={{ '--dot': FILTER_COLOUR[k] } as React.CSSProperties} aria-hidden="true" />}
+                      {k !== 'favorites' && <span className="state-dot" style={{ '--dot': FILTER_COLOUR[k] } as React.CSSProperties} aria-hidden="true" />}
                       {t(`filter.${k}`)}{k !== 'all' && counts[k] > 0 ? ` (${counts[k]})` : ''}
                       {statusFilter === k && <span className="check-mark" aria-hidden="true">✓</span>}
                     </button>
