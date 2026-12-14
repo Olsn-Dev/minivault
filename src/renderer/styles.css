@@ -1696,3 +1696,49 @@ tr.module-gap { display: none; }
 .recent-side-item:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
 .recent-side-item .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .recent-card, .recent-side-head .chev { transition: none; } .recent-card:hover { transform: none; } }
+
+/* ===== Structure as Miller columns (v2, wish 20) =====
+ * As in Finder: the top assemblies on the left, each choice opens what it holds in the next column,
+ * and the last column shows the chosen file's picture, facts and actions. */
+.miller {
+  display: flex; align-items: stretch; gap: 10px; overflow-x: auto; overflow-y: hidden; padding: 12px 2px 16px;
+  height: calc(100vh - 270px); min-height: 320px; scroll-snap-type: x proximity;
+}
+.mc-col, .mc-detail {
+  flex: none; overflow-y: auto; scroll-snap-align: start;
+  border: 1px solid var(--mod-rim, var(--line)); border-radius: var(--mod-radius, 12px);
+  background: var(--lg-sheen), var(--mod-fill, var(--surface)); box-shadow: var(--lg-shadow);
+}
+.mc-col { width: 250px; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.mc-col:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 60%, transparent); outline-offset: 2px; }
+.mc-item {
+  position: relative; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 5px 26px 5px 6px;
+  border-radius: 9px; cursor: default; user-select: none;
+}
+.mc-item:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.mc-item.on { background: color-mix(in srgb, var(--blue) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 35%, transparent); }
+.mc-item.missing { opacity: 0.75; }
+.mc-item.first-loose { margin-top: 8px; }
+.mc-item.first-loose::before { content: ""; position: absolute; top: -5px; left: 8px; right: 8px; border-top: 1px solid var(--mod-line, var(--line)); }
+.mc-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.mc-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-meta { display: flex; gap: 6px; font-size: 11px; color: var(--muted); min-width: 0; overflow: hidden; white-space: nowrap; }
+.mc-qty { font-size: 11px; color: var(--muted); flex: none; }
+.mc-item .mm-state { top: 50%; right: 18px; margin-top: -3.5px; width: 6px; height: 6px; }
+.mc-more { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 15px; line-height: 1; }
+.mc-item.on .mc-more { color: var(--text); }
+.mc-empty { padding: 10px; }
+.mc-detail { width: 320px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.mc-pic { display: grid; place-items: center; min-height: 160px; border-radius: 10px; background: #ffffff; overflow: hidden; }
+.mc-pic .big-preview { max-width: 100%; max-height: 220px; object-fit: contain; }
+.mc-pic .thumb { width: 100%; height: 170px; border: none; border-radius: 0; }
+.mc-pic .thumb.kind-tile { width: 96px; height: 72px; font-size: 18px; border-radius: 10px; }
+.mc-title { margin: 4px 0 0; font-size: 15px; font-weight: 600; word-break: break-word; }
+.mc-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 4px 0; font-size: 12.5px; }
+.mc-facts dt { color: var(--muted); }
+.mc-facts dd { margin: 0; min-width: 0; }
+@media (prefers-color-scheme: dark) { .mc-pic { background: rgba(255, 255, 255, 0.92); } }
+/* The columns float over the colour field: no white frame around them. */
+.table-wrap:has(.miller) { background: transparent; border-color: transparent; box-shadow: none; }
+.table-wrap:has(.miller) .structure-bar { background: transparent; border-bottom: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.structure-bar > .grow.small { min-width: 160px; }

@@ -142,6 +142,7 @@ export function BigPreview({ path }: { path: string }) {
 
 // ----- The tree -----
 
+type View = 'list' | 'columns' | 'map';
 const TYPE: Record<string, string> = { assembly: 'ASM', part: 'PRT', drawing: 'DRW' };
 const ORDER: Record<string, number> = { drawing: 0, assembly: 1, part: 2 };
 
@@ -240,9 +241,21 @@ export function StructureTab(props: Props) {
   const [looseOpen, setLooseOpen] = useState(false);
   const [showIgnored, setShowIgnored] = useState(false);
   const [addFor, setAddFor] = useState<string | null>(null);
-  // List (the table) or Map (a mind map of each top assembly, wish 5); remembered.
-  const [view, setViewState] = useState<'list' | 'map'>(() => localStorage.getItem('minivault.structureView') === 'map' ? 'map' : 'list');
-  const setView = (v: 'list' | 'map') => {
+  // List (the table), Columns (Miller columns as in Finder, wish 20) or Map (a mind map of each
+  // top assembly, wish 5); remembered.
+  const [view, setViewState] = useState<View>(() => {
+    const v = localStorage.getItem('minivault.structureView');
+    return v === 'map' || v === 'columns' ? v : 'list';
+  });
+  // The path chosen in each column (Columns view): trail[0] in the first column, and so on.
+  const [trail, setTrail] = useState<string[]>([]);
+  const colsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Keep the newest column in sight.
+    const el = colsRef.current;
+    if (el) el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' });
+  }, [trail.length]);
+  const setView = (v: View) => {
     setViewState(v);
     try { localStorage.setItem('minivault.structureView', v); } catch { /* not remembered */ }
   };
@@ -488,6 +501,113 @@ export function StructureTab(props: Props) {
     );
   }
 
+  /** What a column under `p` holds: its drawings first, then sub-assemblies and parts. */
+  type ColItem = { path: string | null; child?: StructureChild; key: string };
+  const columnOf = (p: string, seen: Set<string>): ColItem[] => {
+    const node = index!.nodes[p];
+    if (!node || node.kind === 'drawing') return [];
+    const drawings = drawingsOf(p).here.filter((d) => !q || matches(d) || matches(p));
+    const kids = node.kind === 'assembly' ? sortedKids(p).filter((c) => c.kind !== 'drawing' && (c.path ? !seen.has(c.path) && matches(c.path) : !q || c.name.toLowerCase().includes(q))) : [];
+    return [
+      ...drawings.map((d) => ({ path: d, key: `drw/${d}` })),
+      ...kids.map((c) => ({ path: c.path, child: c, key: c.path ?? `missing/${c.name}` })),
+    ];
+  };
+
+  /** Miller columns: the top assemblies (and loose parts), then what the chosen one holds, and so on. */
+  function columns(): ReactNode {
+    const cols: { items: ColItem[]; chosen: string | undefined }[] = [];
+    const first: ColItem[] = [...roots.map((r) => ({ path: r, key: r })), ...loose.map((p) => ({ path: p, key: `loose/${p}` }))];
+    cols.push({ items: first, chosen: trail[0] });
+    const seen = new Set<string>();
+    let last: string | undefined;
+    for (let i = 0; i < trail.length; i++) {
+      const p = trail[i];
+      if (!cols[i].items.some((it) => it.path === p)) break;
+      last = p;
+      seen.add(p);
+      const next = columnOf(p, seen);
+      if (!next.length) break;
+      cols.push({ items: next, chosen: trail[i + 1] });
+    }
+    const choose = (col: number, p: string) => {
+      setTrail([...trail.slice(0, col), p]);
+      props.onToggle(p, false);
+    };
+    const move = (col: number, items: ColItem[], e: React.KeyboardEvent) => {
+      const at = items.findIndex((it) => it.path === cols[col].chosen);
+      const go = (i: number) => { const p = items[i]?.path; if (p) { e.preventDefault(); choose(col, p); } };
+      if (e.key === 'ArrowDown') go(Math.min(at + 1, items.length - 1));
+      else if (e.key === 'ArrowUp') go(Math.max(at - 1, 0));
+      else if (e.key === 'ArrowRight' && cols[col + 1]) {
+        const p = cols[col + 1].items.find((it) => it.path)?.path;
+        if (p) { e.preventDefault(); choose(col + 1, p); colsRef.current?.querySelectorAll<HTMLElement>('.mc-col')[col + 1]?.focus(); }
+      } else if (e.key === 'ArrowLeft' && col > 0) {
+        e.preventDefault();
+        setTrail(trail.slice(0, col));
+        props.onToggle(trail[col - 1], false);
+        colsRef.current?.querySelectorAll<HTMLElement>('.mc-col')[col - 1]?.focus();
+      } else if (e.key === 'Enter' && cols[col].chosen) {
+        const f = byPath.get(cols[col].chosen!);
+        if (f?.inWorkspace) { e.preventDefault(); props.onOpen(f.path); }
+      }
+    };
+    const f = last ? byPath.get(last) : undefined;
+    const node = last ? index!.nodes[last] : undefined;
+    const usedIn = last ? index!.usedIn[last] ?? [] : [];
+    return (
+      <div className="miller fade-in" ref={colsRef}>
+        {cols.map((c, ci) => (
+          <div key={ci} className="mc-col" role="listbox" tabIndex={0} aria-label={ci === 0 ? t('structure.roots') : basename(trail[ci - 1])}
+            onKeyDown={(e) => move(ci, c.items, e)}>
+            {c.items.map((it) => {
+              const file = it.path ? byPath.get(it.path) : undefined;
+              const kind = (it.path ? index!.nodes[it.path]?.kind : undefined) ?? it.child?.kind ?? (it.key.startsWith('drw/') ? 'drawing' : 'part');
+              const more = it.path ? columnOf(it.path, new Set([...seen, it.path])).length > 0 : false;
+              const on = it.path !== null && it.path === c.chosen;
+              return (
+                <div key={it.key} role="option" aria-selected={on}
+                  className={`mc-item${on ? ' on' : ''}${!it.path ? ' missing' : ''}${it.key.startsWith('loose/') && ci === 0 && it.path === loose[0] ? ' first-loose' : ''}`}
+                  title={it.path ?? it.child?.name}
+                  onClick={() => it.path && choose(ci, it.path)}
+                  onDoubleClick={() => file?.inWorkspace && props.onOpen(file.path)}
+                  onContextMenu={(e) => { if (it.path && file) props.onContext?.(it.path, e); }}>
+                  <Thumb file={file} onShow={props.onPreview} />
+                  <span className="mc-text">
+                    <span className="mc-name">{it.path && fav.has(it.path) && <span className="star on" aria-hidden="true">★ </span>}{it.path ? basename(it.path) : it.child?.name}</span>
+                    <span className="mc-meta"><span className="type">{TYPE[kind]}</span>{partNumber(it.path ? index!.nodes[it.path]?.properties : undefined) && <span>{partNumber(index!.nodes[it.path!]?.properties)}</span>}{!it.path && <span className="danger-text">{t('structure.missing')}</span>}</span>
+                  </span>
+                  {it.child && it.child.quantity > 1 && <span className="mc-qty">×{it.child.quantity}</span>}
+                  <span className={`mm-state ${tone(file)}`} aria-hidden="true" />
+                  {more && <span className="mc-more" aria-hidden="true">›</span>}
+                </div>
+              );
+            })}
+            {ci === 0 && c.items.length === 0 && <p className="muted small mc-empty">{t('structure.mapNoRoots')}</p>}
+          </div>
+        ))}
+        <div className="mc-detail">
+          {last && f ? <>
+            <div className="mc-pic"><Thumb file={f} onShow={props.onPreview} /></div>
+            <h3 className="mc-title">{basename(last)}</h3>
+            <div className="muted small">{last.includes('/') ? last.slice(0, last.lastIndexOf('/')) : '/'}</div>
+            <dl className="mc-facts">
+              <dt>{t('col.part')}</dt><dd>{partNumber(node?.properties) ?? '–'}</dd>
+              <dt>{t('col.description')}</dt><dd>{description(node?.properties) ?? '–'}</dd>
+              <dt>{t('col.status')}</dt><dd>{props.status(f)}</dd>
+              <dt>{t('col.version')}</dt><dd>{f.tracked && f.version !== undefined ? versionLabel(f.revision, f.version) : f.revision ?? '–'}</dd>
+              {node?.kind !== 'drawing' && <><dt>{t('structure.usedIn')}</dt><dd>{usedIn.length ? usedIn.map((p, i) => <Fragment key={p}>{i > 0 && ', '}<button className="link" onClick={() => props.onToggle(p, false)}>{basename(p)}</button></Fragment>) : t('structure.usedInNone')}</dd></>}
+            </dl>
+            <div className="row wrap">
+              {f.inWorkspace && <button className="primary" onClick={() => props.onOpen(f.path)}>{t('structure.open')}</button>}
+              <button onClick={() => props.onPreview(f.path)}>{t('structure.preview')}</button>
+            </div>
+          </> : <p className="muted small">{t('structure.columnsHint')}</p>}
+        </div>
+      </div>
+    );
+  }
+
   const ignoredCount = Object.values(index.nodes).reduce((n, x) => n + (x.ignored?.length ?? 0), 0);
   const asm = singleNode?.kind === 'assembly' ? single! : null;
   const below = asm ? descendants(index, asm) : [];
@@ -522,16 +642,16 @@ export function StructureTab(props: Props) {
         {asm && <button onClick={() => props.onBom(asm)}>{t('structure.bom')}</button>}
         {singleNode && singleNode.kind !== 'drawing' && <button onClick={() => setAddFor(single)}>{t('structure.addTo')}</button>}
         {ignoredCount > 0 && <button onClick={() => setShowIgnored(!showIgnored)}>{showIgnored ? t('structure.hideIgnored') : t('structure.showIgnored', { count: ignoredCount })}</button>}
-        <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>
+        {view !== 'columns' && <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>}
         <div className="seg" role="radiogroup" aria-label={t('structure.view')}>
-          {(['list', 'map'] as const).map((v) => (
+          {(['list', 'columns', 'map'] as const).map((v) => (
             <button key={v} role="radio" aria-checked={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{t(`structure.view.${v}`)}</button>
           ))}
         </div>
       </StickyBar>
       {roots.length === 0 && loose.length === 0 ? (
         <EmptyState icon="structure" text={t('structure.empty')} />
-      ) : view === 'map' ? (
+      ) : view === 'columns' ? columns() : view === 'map' ? (
         <div className="mind-map fade-in">
           {roots.length === 0 && <p className="muted small">{t('structure.mapNoRoots')}</p>}
           {roots.map((r) => <div className="mm-tree" key={r}>{mapNode({ path: r, depth: 0, key: r, seen: new Set([r]) })}</div>)}
