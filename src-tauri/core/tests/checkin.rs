@@ -278,3 +278,37 @@ fn a_file_changed_again_after_its_upload_stays_checked_out_instead_of_blocking_i
     assert_eq!(p.rs.checkin(&strs(&[PART]), "Saved again").unwrap().to_json(), json!({ "status": "done" }));
     assert!(!p.rs.locks().unwrap().iter().any(|l| l.path == PART));
 }
+
+/// "Check in all": changed files get a new version, new files are added, and files checked out
+/// but unchanged are only handed back (unlocked), with nothing new on the server for them.
+#[test]
+fn check_in_all_hands_back_unchanged_files() {
+    let mut p = Pair::new();
+    p.rs.checkout(&strs(&[PART, DRAWING]), &[]).unwrap();
+    write(&p.rs_dir(), PART, "changed in v2");
+    std::fs::write(p.rs_dir().join("Docs/added.txt"), "new").unwrap();
+    let drawing_before = std::fs::read(p.rs_dir().join(DRAWING)).unwrap();
+
+    let r = p.rs.checkin(&strs(&[DRAWING, PART, "Docs/added.txt"]), "Check in all").unwrap().to_json();
+    assert_eq!(r, json!({ "status": "done" }));
+
+    // The one commit holds the changed and the new file, not the unchanged one.
+    let out = std::process::Command::new("git").args(["show", "--name-only", "--format=", "HEAD"]).current_dir(p.rs_dir()).output().unwrap();
+    // git quotes non-ASCII names, so they are compared by folder.
+    let in_commit: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|l| l.trim_matches('"').to_string()).filter(|l| !l.is_empty()).collect();
+    assert_eq!(in_commit.len(), 2, "only the changed and the new file: {in_commit:?}");
+    assert!(in_commit.iter().any(|f| f == "Docs/added.txt"));
+    assert!(in_commit.iter().any(|f| f.starts_with("Parts/")), "the changed part is in the commit: {in_commit:?}");
+    assert!(!in_commit.iter().any(|f| f.starts_with("Drawings/")), "the unchanged drawing is not in the commit: {in_commit:?}");
+
+    // Both checked-out files are handed back, and the drawing is as it was.
+    let st = p.status("rs");
+    for f in st["files"].as_array().unwrap() {
+        let path = f["path"].as_str().unwrap();
+        if path == PART || path == DRAWING {
+            assert_eq!(f["lockState"], json!("available"), "{path} handed back");
+            assert_eq!(f["modified"], json!(false), "{path} not changed on disk any more");
+        }
+    }
+    assert_eq!(std::fs::read(p.rs_dir().join(DRAWING)).unwrap(), drawing_before);
+}

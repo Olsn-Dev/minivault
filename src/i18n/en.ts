@@ -438,7 +438,7 @@ export const en = {
   'close.releaseAndQuit': 'Release {count} unchanged and quit',
   'close.detailUnchanged': '{count} of them you have not changed: they can be released at once, nothing is lost. Nobody else can change the others until you check them in or undo the check-out.',
   'action.checkinAll': 'Check in all ({count})',
-  'action.checkinAllHint': 'Checks in everything you have checked out and every new file, with one comment. You see the list before anything is sent.',
+  'action.checkinAllHint': 'With one comment: checks in your changed files, adds new files and hands back files you checked out but did not change (no new version for those). You see the list before anything is sent.',
   'action.releaseUnchanged': 'Release unchanged ({count})',
   'action.releaseUnchangedHint': 'Undo the check-out of the files you have checked out but not changed, so the team can use them. Nothing is lost.',
   'toast.releasedUnchanged': 'Released: {count}.',
