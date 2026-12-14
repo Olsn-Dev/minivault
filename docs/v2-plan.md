@@ -256,6 +256,34 @@ backdrop-filter, solid surfaces with Reduce transparency and Increase contrast, 
 least 4.5:1 on every background (check over a light and a busy desktop when the window is see-
 through), and a check that scrolling the file list stays smooth on a slow Windows computer.
 
+### 17–21. A clearer, glassier MiniVault (from the user, 2026-12-14, planned)
+
+Goal: MiniVault should feel like a modern Mac app, not a table in a window. Content floats in
+glass modules, what you worked on last is one click away, what must be done by when is visible at a
+glance, and the glass on the Mac is real, clear glass. Built in this order; each step shown as
+screenshots (light and dark) before it is pushed.
+
+17. **Real glass on the Mac.** The page becomes transparent and the window gets the system's own
+    material behind it: `NSGlassEffectView` (Liquid Glass) on macOS 26, `NSVisualEffectView`
+    (vibrancy) on older macOS, Mica or Acrylic on Windows 11 where possible. Needs Tauri's
+    `macOSPrivateApi` (only rules out the App Store, which MiniVault does not use). Checks: text
+    contrast over a light and a busy desktop, Reduce transparency and Increase contrast give solid
+    surfaces, smooth scrolling of a long list.
+18. **Floating glass modules for every list** (Files, To-do, Comments, Changes, Activity, Check):
+    each group (folder, assembly, person, day) is its own floating card with air between them,
+    quiet rows inside. **A setting turns it off** (Settings → Appearance: "Floating modules"), which
+    gives today's plain list.
+19. **Recently opened**: the last files this person opened in this vault, kept on this computer.
+    Shown as preview cards at the top of Overview, first in the command palette (⌘K) before typing,
+    and as a small foldable section in the sidebar.
+20. **Miller columns in Structure**: as in Finder, assembly → sub-assemblies → parts → drawings;
+    choosing an item opens the next column, the last column shows the preview, status and actions.
+    The map stays as its own mode.
+21. **Calendar for to-dos**: month, week and day views (the user's example: big date row, today
+    marked, coloured blocks per day, a small month calendar beside it), in MiniVault's own colours
+    and glass. To-dos with a due date appear on their day; dragging one to another day changes its
+    due date; overdue ones are red. Optionally also reviews, changes and long check-outs.
+
 ## Review: security, bugs, speed and design (2026-12-14, findings only, nothing changed)
 
 The user asked for a read-through so that companies dare to use MiniVault. Nothing below is fixed
