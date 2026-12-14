@@ -200,3 +200,19 @@ fn choosing_folders_to_download_as_in_1x() {
     p.same_status("everything again");
     assert!(p.rs_dir().join(PART).exists());
 }
+
+#[test]
+fn new_files_in_a_folder_not_downloaded_here_can_be_checked_in() {
+    // #10: a file put straight into a folder outside the downloaded folders.
+    let mut p = Pair::new();
+    p.rs.set_folders(Some(&strs(&["Drawings"]))).unwrap();
+    let f = "Imported 10/trelleborg/trelleborg.SLDASM";
+    std::fs::create_dir_all(p.rs_dir().join("Imported 10/trelleborg")).unwrap();
+    std::fs::write(p.rs_dir().join(f), "model").unwrap();
+    assert_eq!(rs(p.rs.checkin(&strs(&[f]), "Imported model")), json!({ "status": "done" }));
+    let s = serde_json::to_value(p.rs.status(false, false).unwrap()).unwrap();
+    assert!(s["folders"].as_array().unwrap().iter().any(|d| f.starts_with(&format!("{}/", d.as_str().unwrap()))), "its folder is downloaded from now on: {}", s["folders"]);
+    assert_eq!(std::fs::read_to_string(p.rs_dir().join(f)).unwrap(), "model", "the file stays here");
+    p.ts("getLatest", json!([{}]));
+    assert_eq!(std::fs::read_to_string(p.root.join("ts").join(f)).unwrap(), "model");
+}

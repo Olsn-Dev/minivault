@@ -253,3 +253,28 @@ fn adding_files_never_overwrites_and_a_lock_can_be_forced() {
     assert_eq!(lock.owner, "anna");
     assert_eq!(rs(p.rs.force_unlock(SHAFT), |l| json!(l.path)), json!({ "error": "err.notCheckedOut" }));
 }
+
+#[test]
+fn a_file_changed_again_after_its_upload_stays_checked_out_instead_of_blocking_it() {
+    // #11: SolidWorks saved the file once more after the check-in, before the upload finished.
+    let mut p = Pair::new();
+    p.rs.checkout(&strs(&[PART]), &[]).unwrap();
+    write(&p.rs_dir(), PART, "checked in");
+    p.gh.cmd(json!({ "cmd": "lfs-fail", "uploads": true }));
+    let r = p.rs.checkin(&strs(&[PART]), "Part").unwrap().to_json();
+    assert_eq!((r["status"].clone(), r["uploaded"].clone()), (json!("pending"), json!(false)));
+    p.gh.cmd(json!({ "cmd": "lfs-fail" }));
+    write(&p.rs_dir(), PART, "saved again");
+
+    let r = p.rs.resume_pending().unwrap().to_json();
+    assert_eq!(r, json!({ "status": "done", "changedAgain": [PART] }));
+    assert!(p.rs.read_journal().is_none(), "nothing is left waiting");
+    assert!(p.rs.locks().unwrap().iter().any(|l| l.path == PART && l.owner == "bertil"), "still checked out");
+    assert_eq!(std::fs::read_to_string(p.rs_dir().join(PART)).unwrap(), "saved again", "the newer changes are kept");
+
+    // The uploaded version is on the server; the newer one checks in as usual.
+    assert_eq!(p.ts("getLatest", json!([{}]))["ok"], true);
+    assert_eq!(std::fs::read_to_string(p.root.join("ts").join(PART)).unwrap(), "checked in");
+    assert_eq!(p.rs.checkin(&strs(&[PART]), "Saved again").unwrap().to_json(), json!({ "status": "done" }));
+    assert!(!p.rs.locks().unwrap().iter().any(|l| l.path == PART));
+}
