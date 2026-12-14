@@ -66,8 +66,11 @@ if (process.platform === 'darwin') {
     writeFileSync(webview2, Buffer.from(await r.arrayBuffer()));
   }
   // Only a file with a valid Authenticode signature from Microsoft goes into the installer.
-  const check = `$s = Get-AuthenticodeSignature -LiteralPath $env:MV_WEBVIEW2; "$($s.Status)|$($s.SignerCertificate.Subject)"`;
-  const [status, subject = ''] = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check], { env: { ...process.env, MV_WEBVIEW2: webview2 }, encoding: 'utf8' }).trim().split('|');
+  const check = `Import-Module Microsoft.PowerShell.Security; $s = Get-AuthenticodeSignature -LiteralPath $env:MV_WEBVIEW2; "$($s.Status)|$($s.SignerCertificate.Subject)"`;
+  // Windows PowerShell started from PowerShell 7 (as CI does) inherits its PSModulePath and then
+  // cannot find its own Security module, so it gets its default module path instead.
+  const psEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath'));
+  const [status, subject = ''] = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check], { env: { ...psEnv, MV_WEBVIEW2: webview2 }, encoding: 'utf8' }).trim().split('|');
   console.log(`WebView2 bootstrapper: ${status}, ${subject}`);
   if (status !== 'Valid' || !/(^|,\s*)O=Microsoft Corporation(,|$)/.test(subject)) {
     // A downloaded copy is removed so the next build downloads it again; a copy named in WEBVIEW2_SETUP is left alone.
