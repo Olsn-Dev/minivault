@@ -41,3 +41,4 @@ await build({
 await cp('src/renderer/index.html', 'dist/index.html');
 await cp('src/renderer/styles.css', 'dist/styles.css');
 await cp('assets/logo-mono.svg', 'dist/logo-mono.svg');
+await cp('assets/logo-v2.svg', 'dist/logo-v2.svg');

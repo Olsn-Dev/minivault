@@ -1431,7 +1431,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       {dragging && <div className="drop-overlay"><div>{t('drop.hint')}</div></div>}
       <aside className={narrowSide ? 'sidebar narrow' : 'sidebar'}>
         <div className="side-brand">
-          <img src="logo-mono.svg" alt="" title={narrowSide ? `${vault.owner}/${vault.repo}` : undefined} />
+          <img src="logo-v2.svg" alt="" title={narrowSide ? `${vault.owner}/${vault.repo}` : undefined} />
           <div className="side-brand-text">
             <div className="title" title={`${vault.owner}/${vault.repo}`}>{vault.repo}</div>
             <div className="sub" title={vault.dir}>{vault.owner}</div>

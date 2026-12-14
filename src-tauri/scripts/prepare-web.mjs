@@ -10,7 +10,7 @@ const web = path.join(here, 'web');
 if (!existsSync(path.join(dist, 'renderer.js'))) throw new Error('dist/renderer.js is missing: run `npm run build` in the repository first');
 rmSync(web, { recursive: true, force: true });
 mkdirSync(web);
-for (const f of ['index.html', 'renderer.js', 'styles.css', 'logo-mono.svg']) cpSync(path.join(dist, f), path.join(web, f));
+for (const f of ['index.html', 'renderer.js', 'styles.css', 'logo-mono.svg', 'logo-v2.svg']) cpSync(path.join(dist, f), path.join(web, f));
 
 // The method names of the UI-to-core seam (API_METHODS in src/shared/api.ts), for the bridge
 // script that stands in for Electron's preload (src/bridge.js).

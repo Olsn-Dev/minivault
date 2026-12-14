@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>MiniVault</title>
+  <!-- The v2 mark, simplified from docs/v2-assets/new-logo-dark.webp for small sizes in the app:
+       dark tile, steel ring with eight rivets, steel cube with warm edges. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2d31"/><stop offset="1" stop-color="#18191c"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0.62" stop-color="#c89a52" stop-opacity="0.22"/><stop offset="1" stop-color="#c89a52" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f5f6"/><stop offset="0.5" stop-color="#9da1a6"/><stop offset="1" stop-color="#e3e5e8"/></linearGradient>
+    <radialGradient id="rivet" cx="0.35" cy="0.35" r="0.7"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#7d8186"/></radialGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9eaec"/><stop offset="1" stop-color="#a7abb0"/></linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a7e84"/><stop offset="0.5" stop-color="#a3a7ac"/><stop offset="1" stop-color="#6b6f75"/></linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5e6268"/><stop offset="1" stop-color="#3f4247"/></linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="495" height="495" rx="111.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+  <circle cx="256" cy="256" r="200" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="163" fill="none" stroke="url(#ring)" stroke-width="30"/>
+  <circle cx="256" cy="256" r="146" fill="#1c1d20" stroke="#c89a52" stroke-width="2.5"/>
+  <circle cx="256.0" cy="93.0" r="7" fill="url(#rivet)"/><circle cx="371.3" cy="140.7" r="7" fill="url(#rivet)"/><circle cx="419.0" cy="256.0" r="7" fill="url(#rivet)"/><circle cx="371.3" cy="371.3" r="7" fill="url(#rivet)"/><circle cx="256.0" cy="419.0" r="7" fill="url(#rivet)"/><circle cx="140.7" cy="371.3" r="7" fill="url(#rivet)"/><circle cx="93.0" cy="256.0" r="7" fill="url(#rivet)"/><circle cx="140.7" cy="140.7" r="7" fill="url(#rivet)"/>
+  <g stroke="#d9b072" stroke-width="2.5" stroke-linejoin="round">
+    <polygon points="256,152 346,204 256,256 166,204" fill="url(#top)"/>
+    <polygon points="166,204 256,256 256,360 166,308" fill="url(#left)"/>
+    <polygon points="346,204 346,308 256,360 256,256" fill="url(#right)"/>
+  </g>
+</svg>
