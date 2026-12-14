@@ -1,5 +1,6 @@
-// Recently opened files (v2, wish 19): the last files this person opened or jumped to in this
-// vault, kept only on this computer (localStorage, one list per vault folder).
+// Recently opened files (v2, wish 19): the last files THIS person opened or jumped to in this
+// vault, never the team's. Kept only on this computer (localStorage), one list per person and vault
+// folder, so two people sharing a computer do not see each other's list.
 import { useEffect, useState } from 'react';
 import type { FileEntry } from '../core/vault.ts';
 import { useI18n } from './i18n.tsx';
@@ -11,11 +12,11 @@ export interface RecentFile { path: string; at: string }
 
 const MAX = 12;
 const EVENT = 'minivault-recent';
-const key = (dir: string) => `minivault.recent.${dir}`;
+const key = (who: string) => `minivault.recent.${who}`;
 
-export function loadRecent(dir: string): RecentFile[] {
+export function loadRecent(who: string): RecentFile[] {
   try {
-    const v = JSON.parse(localStorage.getItem(key(dir)) ?? '[]');
+    const v = JSON.parse(localStorage.getItem(key(who)) ?? '[]');
     return Array.isArray(v) ? v.filter((x) => x && typeof x.path === 'string' && typeof x.at === 'string').slice(0, MAX) : [];
   } catch {
     return [];
@@ -23,27 +24,30 @@ export function loadRecent(dir: string): RecentFile[] {
 }
 
 /** Puts a file first in the list (moving it there when it is already in it). */
-export function addRecent(dir: string, path: string): void {
-  const list = [{ path, at: new Date().toISOString() }, ...loadRecent(dir).filter((r) => r.path !== path)].slice(0, MAX);
+export function addRecent(who: string, path: string): void {
+  const list = [{ path, at: new Date().toISOString() }, ...loadRecent(who).filter((r) => r.path !== path)].slice(0, MAX);
   try {
-    localStorage.setItem(key(dir), JSON.stringify(list));
+    localStorage.setItem(key(who), JSON.stringify(list));
   } catch {
     // Storage full or blocked: the list is only a convenience.
   }
-  window.dispatchEvent(new CustomEvent(EVENT, { detail: dir }));
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: who }));
 }
 
 /** The vault's recent files that still exist, newest first; updates when one is added. */
-export function useRecent(dir: string, byPath: Map<string, FileEntry>): RecentFile[] {
-  const [list, setList] = useState(() => loadRecent(dir));
+/** `who` is the person and the vault: recentKey(login, dir). */
+export function useRecent(who: string, byPath: Map<string, FileEntry>): RecentFile[] {
+  const [list, setList] = useState(() => loadRecent(who));
   useEffect(() => {
-    setList(loadRecent(dir));
-    const on = (e: Event) => (e as CustomEvent<string>).detail === dir && setList(loadRecent(dir));
+    setList(loadRecent(who));
+    const on = (e: Event) => (e as CustomEvent<string>).detail === who && setList(loadRecent(who));
     window.addEventListener(EVENT, on);
     return () => window.removeEventListener(EVENT, on);
-  }, [dir]);
+  }, [who]);
   return byPath.size ? list.filter((r) => byPath.has(r.path)) : list;
 }
+
+export const recentKey = (login: string, dir: string) => `${login}.${dir}`;
 
 const folderOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 

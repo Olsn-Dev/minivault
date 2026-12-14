@@ -277,6 +277,7 @@ screenshots (light and dark) before it is pushed.
     quiet rows inside. **A setting turns it off** (Settings → Appearance: "Floating modules"), which
     gives today's plain list.
 19. **Recently opened**: the last files this person opened in this vault, kept on this computer.
+    Only your own, never the team's (decided by the user 2026-12-14); one list per person and vault.
     Shown as preview cards at the top of Overview, first in the command palette (⌘K) before typing,
     and as a small foldable section in the sidebar.
 20. **Miller columns in Structure**: as in Finder, assembly → sub-assemblies → parts → drawings;

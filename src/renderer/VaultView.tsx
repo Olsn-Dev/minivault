@@ -17,7 +17,7 @@ import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions,
 import { usePrefs } from './Prefs.tsx';
 import { Overview } from './Overview.tsx';
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
-import { RecentCards, RecentSide, addRecent, useRecent } from './Recent.tsx';
+import { RecentCards, RecentSide, addRecent, recentKey, useRecent } from './Recent.tsx';
 import { isBeta } from './beta.ts';
 import { CheckTab, MyStatusButton, OLD_CHECKOUT_DAYS, PresenceStrip, SharingDialog, daysSince, duplicateNames, isOnline, useIssues } from './Team.tsx';
 import { partNumber } from '../core/labels.ts';
@@ -738,7 +738,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
   const files = status?.files ?? [];
   const byPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files]);
-  const recent = useRecent(vault.dir, byPath);
+  const recent = useRecent(recentKey(user.login, vault.dir), byPath);
   const sel = [...selected].map((p) => byPath.get(p)).filter((f): f is FileEntry => Boolean(f));
   const unread = useUnread(vault.dir, notes, user.login);
   const unreadFiles = useMemo(() => new Set([...unread.counts.keys()].filter(isFileTarget)), [unread.counts]);
@@ -1101,7 +1101,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         r = await mv.openFile(p, true);
       }
       if (!r.ok) return setDialog({ kind: 'error', error: r.error });
-      addRecent(vault.dir, p);
+      addRecent(recentKey(user.login, vault.dir), p);
     }
   }
 
@@ -1193,7 +1193,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   /** From the Activity tab or a tag: show the file in the Files tab. */
   function showFile(p: string) {
     if (!byPath.has(p)) return;
-    addRecent(vault.dir, p);
+    addRecent(recentKey(user.login, vault.dir), p);
     setFilter('');
     setMyOnly(false);
     setSelected(new Set([p]));
