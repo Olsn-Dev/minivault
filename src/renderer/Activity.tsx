@@ -18,44 +18,49 @@ export function ActivityTab({ entries, seen, onFile }: { entries: ActivityEntry[
     if (d.toDateString() === y.toDateString()) return t('activity.yesterday');
     return d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' });
   };
-  let lastDay = '';
+  // One floating module per day (wish 18): the day's name on top, its entries inside.
+  const days: { label: string; entries: ActivityEntry[] }[] = [];
+  for (const e of entries) {
+    const label = day(new Date(e.date));
+    if (days.at(-1)?.label === label) days.at(-1)!.entries.push(e);
+    else days.push({ label, entries: [e] });
+  }
   return (
     <div className="activity fade-in">
-      {entries.map((e) => {
-        const d = new Date(e.date);
-        const label = day(d);
-        const header = label !== lastDay;
-        lastDay = label;
-        const isNew = seen !== null && Date.parse(e.date) > Date.parse(seen);
-        return (
-          <div key={`${e.kind}-${e.commit}-${e.files[0]?.path}-${e.revision ?? ''}`}>
-            {header && <div className="activity-day">{label}</div>}
-            <div className={`activity-item ${isNew ? 'new' : ''}`}>
-              <span className="muted small time">{d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span>
-              <div className="grow">
-                <div>
-                  <b>{e.author}</b>{' '}
-                  {e.kind === 'release'
-                    ? <><span className="tag ok">{t('activity.released', { revision: e.revision ?? '' })}</span> <button className="link" onClick={() => onFile(e.files[0].path)}>{basename(e.files[0].path)}</button></>
-                    : <span>{e.message}</span>}
-                </div>
-                {e.kind === 'release' && e.message && <div className="muted small">{e.message}</div>}
-                {e.kind === 'commit' && (
-                  <div className="small activity-files">
-                    {e.files.filter((f) => basename(f.path) !== '.keep').slice(0, MAX_FILES).map((f) => (
-                      <span key={f.path}>
-                        {f.change === 'deleted' ? <span className="muted">{basename(f.path)}</span> : <button className="link" onClick={() => onFile(f.path)}>{basename(f.path)}</button>}
-                        <span className="muted"> ({f.change === 'moved' ? t('change.moved', { from: f.from ?? '' }) : t(`change.${f.change}`)})</span>
-                      </span>
-                    ))}
-                    {e.files.length > MAX_FILES && <span className="muted">{t('activity.more', { count: e.files.length - MAX_FILES })}</span>}
+      {days.map(({ label, entries: list }) => (
+        <section key={label} className="activity-group">
+          <div className="activity-day">{label}</div>
+          {list.map((e) => {
+            const d = new Date(e.date);
+            const isNew = seen !== null && Date.parse(e.date) > Date.parse(seen);
+            return (
+              <div key={`${e.kind}-${e.commit}-${e.files[0]?.path}-${e.revision ?? ''}`} className={`activity-item ${isNew ? 'new' : ''}`}>
+                <span className="muted small time">{d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</span>
+                <div className="grow">
+                  <div>
+                    <b>{e.author}</b>{' '}
+                    {e.kind === 'release'
+                      ? <><span className="tag ok">{t('activity.released', { revision: e.revision ?? '' })}</span> <button className="link" onClick={() => onFile(e.files[0].path)}>{basename(e.files[0].path)}</button></>
+                      : <span>{e.message}</span>}
                   </div>
-                )}
+                  {e.kind === 'release' && e.message && <div className="muted small">{e.message}</div>}
+                  {e.kind === 'commit' && (
+                    <div className="small activity-files">
+                      {e.files.filter((f) => basename(f.path) !== '.keep').slice(0, MAX_FILES).map((f) => (
+                        <span key={f.path}>
+                          {f.change === 'deleted' ? <span className="muted">{basename(f.path)}</span> : <button className="link" onClick={() => onFile(f.path)}>{basename(f.path)}</button>}
+                          <span className="muted"> ({f.change === 'moved' ? t('change.moved', { from: f.from ?? '' }) : t(`change.${f.change}`)})</span>
+                        </span>
+                      ))}
+                      {e.files.length > MAX_FILES && <span className="muted">{t('activity.more', { count: e.files.length - MAX_FILES })}</span>}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          </div>
-        );
-      })}
+            );
+          })}
+        </section>
+      ))}
     </div>
   );
 }

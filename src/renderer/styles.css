@@ -1608,3 +1608,43 @@ tr.module-gap { display: none; }
   .sidebar, .menu, .actionbar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
   :root[data-modules="on"] .table-wrap .structure-bar, :root[data-modules="on"] .table-wrap:has(> table) th { background: var(--surface); }
 }
+
+/* ===== Floating modules for the other lists (v2, wish 18) =====
+ * To-do (one card per file), Comments (one per comment), Changes (one per change order), Check
+ * (one per kind of issue) and Activity (one per day) float as glass cards over the colour field,
+ * like the file list. The list's own frame becomes transparent; its sticky bar turns to glass. */
+:root[data-modules="on"] .table-wrap:has(> .todo-tab, > .comments-tab, > .check-tab, > .activity) {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+:root[data-modules="on"] .table-wrap:has(> .todo-tab, > .comments-tab, > .check-tab, > .activity) .structure-bar {
+  background: transparent; border-bottom: none;
+  -webkit-backdrop-filter: var(--glass-over-text-blur); backdrop-filter: var(--glass-over-text-blur);
+}
+:root[data-modules="on"] .todo-group, :root[data-modules="on"] .comment-row, :root[data-modules="on"] .eco,
+:root[data-modules="on"] .check-group, :root[data-modules="on"] .activity-group, :root[data-modules="on"] .review-queue {
+  margin: 0 2px 14px; border: 1px solid var(--mod-rim); border-radius: var(--mod-radius); overflow: hidden;
+  background: var(--mod-fill);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.9), 0 12px 18px -14px rgba(15, 20, 40, 0.28);
+}
+:root[data-modules="on"] .todo-tab > .structure-bar, :root[data-modules="on"] .comments-tab > .structure-bar,
+:root[data-modules="on"] .check-tab > .structure-bar { margin-bottom: 10px; }
+:root[data-modules="on"] .activity { padding-top: 10px; }
+/* The card's head: the file, the day or the kind of issue. */
+:root[data-modules="on"] .todo-group > .todo-file, :root[data-modules="on"] .activity-day, :root[data-modules="on"] .check-group > .hist-head {
+  background: var(--mod-head); border-bottom: 1px solid var(--mod-line); padding-bottom: 10px;
+}
+:root[data-modules="on"] .activity-day { color: var(--text); }
+:root[data-modules="on"] .activity-item, :root[data-modules="on"] .eco, :root[data-modules="on"] .comment-row { border-bottom-color: var(--mod-line); }
+:root[data-modules="on"] .activity-group > .activity-item:last-child { border-bottom: none; }
+:root[data-modules="on"] .eco { border-bottom: 1px solid var(--mod-rim); }
+:root[data-modules="on"] .comment-row.new { box-shadow: inset 3px 0 0 var(--blue), inset 0 1px 0.5px rgba(255, 255, 255, 0.9), 0 12px 18px -14px rgba(15, 20, 40, 0.28); }
+@media (prefers-color-scheme: dark) {
+  :root[data-modules="on"] .todo-group, :root[data-modules="on"] .comment-row, :root[data-modules="on"] .eco,
+  :root[data-modules="on"] .check-group, :root[data-modules="on"] .activity-group, :root[data-modules="on"] .review-queue {
+    box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.14), 0 12px 18px -14px rgba(0, 0, 0, 0.6);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-modules="on"] .todo-group, :root[data-modules="on"] .comment-row, :root[data-modules="on"] .eco,
+  :root[data-modules="on"] .check-group, :root[data-modules="on"] .activity-group, :root[data-modules="on"] .review-queue { background: var(--surface); }
+}

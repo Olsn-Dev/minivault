@@ -79,6 +79,19 @@ await fsp.appendFile(path.join(anna.dir, 'Parts/shaft.sldprt'), bytes(50, 9));
 await anna.checkin(['Parts/shaft.sldprt'], 'Longer keyway');
 await anna.checkout(['Assemblies/gearbox.sldasm']);
 
+// Some to-dos, comments and a change order, so every list has something to show.
+try {
+  const today = new Date().toISOString().slice(0, 10);
+  await anna.addNote('Parts/bracket.sldprt', 'Check the hole pattern against the frame', true, { assignee: 'bertil', due: today });
+  await anna.addNote('Parts/bracket.sldprt', 'Add a chamfer on the outer edge', true);
+  await anna.addNote('Assemblies/gearbox.sldasm', 'Update the BOM after the shaft change', true, { assignee: 'bertil' });
+  await anna.addNote('Parts/shaft.sldprt', 'The keyway is 2 mm longer now, @bertil please check the drawing', false);
+  await anna.addNote('Docs/test report.pdf', 'Test passed at 120 Nm', false);
+  await anna.addChange('Longer keyway on the drive shaft', 'The hub slipped at full torque.', ['Parts/shaft.sldprt', 'Assemblies/gearbox.sldasm']);
+} catch (e) {
+  console.error('sample notes failed:', e);
+}
+
 // bertil's folder and settings for each app; the session is the format both write.
 async function prepare(name: string): Promise<{ userData: string; dir: string }> {
   const userData = path.join(root, `app-${name}`);
