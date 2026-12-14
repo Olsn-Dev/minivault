@@ -24,7 +24,9 @@ interface QueueItem {
   target: string;
 }
 
-export function Overview({ me, files, notes, reviews, changes, requests, presence, people, activity, issues, checkedAt, label, name, onGo }: {
+export function Overview({ top, me, files, notes, reviews, changes, requests, presence, people, activity, issues, checkedAt, label, name, onGo }: {
+  /** Shown first, above the figures (the recently opened files). */
+  top?: ReactNode;
   me: string;
   files: FileEntry[];
   notes: Note[] | null;
@@ -100,6 +102,7 @@ export function Overview({ me, files, notes, reviews, changes, requests, presenc
 
   return (
     <div className="overview">
+      {top}
       <div className="ov-tiles">
         <Tile icon="todo" tone={needsMe ? 'yellow' : 'green'} value={needsMe} label={t('overview.needsMe')}
           hint={needsMe ? undefined : t('overview.nothingForMe')} onClick={() => document.getElementById('ov-queue')?.scrollIntoView({ behavior: 'smooth' })} />

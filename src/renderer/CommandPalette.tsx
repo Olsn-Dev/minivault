@@ -25,8 +25,10 @@ function score(text: string, query: string): number | null {
   return total;
 }
 
-export function CommandPalette({ commands, files, onFile, onClose }: {
+export function CommandPalette({ commands, files, recent = [], onFile, onClose }: {
   commands: PaletteCommand[];
+  /** Recently opened files, shown first before anything is typed (wish 19). */
+  recent?: string[];
   /** Vault paths that can be jumped to. */
   files: string[];
   onFile(path: string): void;
@@ -41,7 +43,8 @@ export function CommandPalette({ commands, files, onFile, onClose }: {
 
   const results = useMemo(() => {
     const query = q.trim();
-    if (!query) return commands;
+    const asFile = (p: string, group: string): PaletteCommand => ({ id: `${group}:${p}`, label: basename(p), hint: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', group, run: () => onFile(p) });
+    if (!query) return [...recent.slice(0, 5).map((p) => asFile(p, t('palette.recent'))), ...commands];
     const cmd = commands
       .map((c) => ({ c, s: score(`${c.label} ${c.group}`, query) }))
       .filter((x): x is { c: PaletteCommand; s: number } => x.s !== null)
@@ -52,9 +55,9 @@ export function CommandPalette({ commands, files, onFile, onClose }: {
       .filter((x): x is { p: string; s: number } => x.s !== null)
       .sort((a, b) => a.s - b.s || a.p.localeCompare(b.p))
       .slice(0, 30)
-      .map(({ p }): PaletteCommand => ({ id: `file:${p}`, label: basename(p), hint: p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '', group: t('palette.files'), run: () => onFile(p) }));
+      .map(({ p }) => asFile(p, t('palette.files')));
     return [...cmd, ...found];
-  }, [q, commands, files]);
+  }, [q, commands, files, recent]);
 
   useEffect(() => setAt(0), [q]);
   useEffect(() => {

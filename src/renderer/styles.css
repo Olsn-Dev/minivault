@@ -1652,3 +1652,47 @@ tr.module-gap { display: none; }
   :root[data-modules="on"] .todo-group, :root[data-modules="on"] .comment-row, :root[data-modules="on"] .eco,
   :root[data-modules="on"] .check-group, :root[data-modules="on"] .activity-group, :root[data-modules="on"] .review-queue { background: var(--surface); }
 }
+
+/* ===== Recently opened (v2, wish 19) ===== */
+.recent-cards { display: flex; flex-direction: column; gap: 8px; }
+.recent-title { margin: 0; font-size: 13px; font-weight: 600; }
+.recent-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.recent-card {
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  border: 1px solid var(--mod-rim, var(--line)); border-radius: var(--mod-radius, 12px);
+  background: var(--lg-sheen), var(--mod-fill, var(--surface)); box-shadow: var(--lg-shadow);
+  transition: transform var(--dur-fast, 120ms) ease-out, box-shadow var(--dur-fast, 120ms) ease-out;
+}
+.recent-card:hover { transform: translateY(-1px); box-shadow: var(--lg-shadow-hover, var(--lg-shadow)); }
+.recent-pic {
+  height: 92px; padding: 8px; border: none; border-radius: 0; box-shadow: none; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.recent-pic:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.recent-pic .thumb { width: 100%; height: 76px; cursor: pointer; border-radius: 8px; }
+.recent-pic .thumb.kind-tile { width: 64px; height: 48px; font-size: 13px; }
+.recent-name {
+  height: auto; padding: 8px 10px 9px; border: none; border-radius: 0; box-shadow: none; background: none;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; text-align: left;
+}
+.recent-name:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.recent-name b, .recent-name span { display: block; max-width: 100%; }
+.recent-name .faint { color: var(--faint); font-size: 11px; }
+.recent-name b { font-size: 13px; font-weight: 600; }
+/* The sidebar's small list */
+.recent-side { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--glass-line, var(--line)); }
+.recent-side-head {
+  height: 24px; padding: 0 8px; border: none; background: none; box-shadow: none; gap: 6px;
+  font-size: 12px; font-weight: 600; color: var(--muted);
+}
+.recent-side-head:hover:not(:disabled) { background: none; color: var(--text); }
+.recent-side-head .chev { display: inline-block; font-size: 11px; transition: transform var(--dur-fast, 120ms) ease-out; }
+.recent-side-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.recent-side ul { list-style: none; margin: 2px 0 0; padding: 0; }
+.recent-side-item {
+  width: 100%; height: 26px; padding: 0 10px 0 24px; justify-content: flex-start; border: none; background: none; box-shadow: none;
+  font-size: 12.5px; color: var(--muted); border-radius: 7px;
+}
+.recent-side-item:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+.recent-side-item .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .recent-card, .recent-side-head .chev { transition: none; } .recent-card:hover { transform: none; } }
