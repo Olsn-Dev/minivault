@@ -256,6 +256,111 @@ backdrop-filter, solid surfaces with Reduce transparency and Increase contrast, 
 least 4.5:1 on every background (check over a light and a busy desktop when the window is see-
 through), and a check that scrolling the file list stays smooth on a slow Windows computer.
 
+## Review: security, bugs, speed and design (2026-12-14, findings only, nothing changed)
+
+The user asked for a read-through so that companies dare to use MiniVault. Nothing below is fixed
+yet; each item is a task for a coming version.
+
+**What is already good (checked):** no `innerHTML` anywhere in the window (React escapes all text,
+so a comment or file name cannot run code); the GitHub token reaches Git through environment
+variables (`GIT_CONFIG_*`), never the command line or a credential helper, so it is not in the
+process list; tokens and secrets are removed from diagnostics and issue reports (`report::redact`);
+the session file is written atomically with mode 0600; `minivault://` links only select a file
+that is already in the list (owner and repo checked, nothing is opened or run); the SolidWorks
+bridge and the Windows updater get their data from files and arguments, never from text pasted into
+a script; updates come only from this repository's releases and are checked against SHA256SUMS;
+`npm audit` finds 0 known vulnerabilities in the app's packages (both package.json files).
+
+### Security (most important first)
+
+1. **No Content Security Policy** (`tauri.conf.json` has `"csp": null`). Every API method is open to
+   the window, so if text from a teammate or GitHub ever did run as code it could do everything the
+   app can. React prevents that today; a CSP (`default-src 'self'; img-src 'self' data: blob:;
+   frame-src blob:; script-src 'self'`) is the second lock. Check that the bridge script, previews
+   and PDF frames still work.
+2. **Opening a file runs it if it is a program.** `openFile` opens any file in the vault with the
+   system, so an `.exe`, `.bat`, `.cmd`, `.ps1`, `.vbs`, `.js`, `.lnk`, `.msi`, `.app` or `.command`
+   checked in by someone (or by a stolen account) starts when a colleague double-clicks it. Ask
+   first ("This is a program. Run it?") or refuse, and show such files with a warning icon.
+3. **Paths from the window are not always checked to be inside the vault.** `openFile`,
+   `showInFolder` and `pdfData` join the given path to the vault folder without the `inside()` check
+   that `openBackup` has, so an absolute path or `..` would reach other folders. Only matters
+   together with item 1, but every method that takes a path should go through one check.
+4. **Release builds still obey the test variables** (`MINIVAULT_GITHUB_API`, `MINIVAULT_AUTH_PREFIX`,
+   `MINIVAULT_UPDATE_API`, `MINIVAULT_GIT_REMOTE` and the others in `config.rs`). Someone who can set
+   environment variables for the user could send the token or the update check to their own server.
+   The real build (`real-id`) should ignore them.
+5. **Updates are checked, but not signed.** SHA256SUMS sits in the same release as the files, so it
+   catches a broken download but not a release replaced by someone who took over the GitHub account.
+   Options: a signature (minisign/ed25519; the private key must be made and kept by the user, never
+   by Claude), and two-factor sign-in plus a protected `v*` tag rule on GitHub, which cost nothing.
+6. **Apps that are not signed.** Windows SmartScreen and macOS Gatekeeper warn, and many companies
+   block unsigned programs. Free route for Windows: SignPath Foundation signs open-source projects
+   for free. macOS notarisation needs Apple's paid developer account (against "keep it free"), so
+   the Mac stays "right-click → Open" unless the user decides otherwise.
+7. **Rust packages are not watched.** Dependabot covers npm and GitHub Actions but not Cargo
+   (`src-tauri`); add it, and `cargo audit` (free) to the v2 CI. Also: the npm group in
+   `dependabot.yml` is called `alla`; rename it `all` (English on GitHub).
+8. **Smaller points:** `open_url` also allows `http://` (only `https://` is needed); the PDF frame
+   has no `sandbox` attribute; pictures in comments use the `type` written by whoever posted them
+   (accept only `image/jpeg` and `image/png`); the one-copy-at-a-time token is made with
+   `RandomState` (use the system's random source); the session file keeps the token in plain text
+   by the user's choice (no Keychain): for companies, say in the docs that "Remember me" off keeps it
+   in memory only.
+
+### Bugs and robustness
+
+1. **One panic closes the whole app.** Release builds use `panic = "abort"`, and the core has about
+   15 `unwrap()` on values that are expected to be there. None of them looked reachable with bad data
+   in this read, but a future one would crash every user that opens the same vault. Catch panics at
+   the `mv` command boundary (answer with an error instead) and keep `abort` only outside it.
+2. **Every lock uses `lock().unwrap()`** (about 110 places). With the catch above, a panic while a
+   lock is held would make every later call fail. Use `unwrap_or_else(|e| e.into_inner())` or
+   `parking_lot`.
+3. **The one-copy listener serves one start at a time** and reads a line without a size limit; a
+   local program that connects and waits holds back link hand-over for up to 2 s per connection.
+   Limit the line length and handle each start on its own thread.
+
+### Speed
+
+1. **PDFs and previews travel as base64 text through the API** (up to 60 MB for a PDF, which
+   becomes about 80 MB of text, then is turned back into bytes in JavaScript). A Tauri custom
+   protocol (`minivault-file://`) that streams the bytes would use far less memory and start faster.
+2. **The file list draws every row.** With thousands of files, add `content-visibility: auto` with
+   a fixed row height (cheap) or a virtual list (more work), as planned in design P5.
+3. **The status refresh every 30 s** runs `git ls-files`, `status` and the lock list. Fine for
+   today's vaults; measure on a vault with 10 000 files before optimising.
+
+### Design: the parts in focus (the file list first)
+
+Seen in the user's screenshot of 2.0.0-beta.1 (Files, grouped by assembly, dark). It works but looks
+plain: every row says the same thing, and the eye has nowhere to go. Proposals, to be shown as
+screenshots (light and dark) and approved before anything is pushed:
+
+1. **Kind tiles instead of empty boxes.** Without a preview, the grey square says nothing. Show a
+   small coloured tile with the kind (ASM, PRT, DRW, PDF, STEP) in the style of the sidebar tiles;
+   the real preview replaces it when there is one.
+2. **Status only when it says something.** "Available" on every row is noise. Show nothing (or a
+   faint dot) for available files, and a clear chip only for "Checked out by me" (blue), "Checked
+   out by Anna" (orange, with her initials), "Newer on server", "Changed" and "Only on this
+   computer". The rows that need attention then stand out at once.
+3. **A clearer version.** "–.1" reads like a typo. Show the revision as a letter badge (A, B) when
+   released, and the version as "v1" in muted text, e.g. `A · v3` or just `v1`.
+4. **Assembly groups as real headers.** Today the group band repeats the assembly's own row below
+   it. Make the band the assembly itself (tile, name, number of parts, status) with a fold arrow,
+   keep it in view while scrolling (sticky), and indent its parts slightly with a thin guide line.
+5. **Quieter details.** "Used in 1" on every part moves into the hover text and the side panel
+   (or shows only when a part is used in two or more assemblies); the file extension is shown
+   muted after the name, so the part name reads first.
+6. **Calmer table frame.** A lighter card (no heavy border, a hairline between rows instead of
+   bands), a hover row with a soft tint, the selected row with a blue edge and tint, and a visible
+   focus ring for the keyboard.
+7. **Shorter filter hint.** "Shown as if each assembly had a folder of its own. Nothing is moved."
+   becomes a chip "Grouped by assembly ✕" next to the filter; the long text goes into its hover text.
+8. **The same treatment for the other focus areas:** the Overview figures (numbers that are 0 shown
+   muted, the ones that need action in colour), the side panel header (preview large, the file's
+   status and actions under it), and the empty states.
+
 ## New logo and app icon (from the user, 2026-12-14, planned, not started)
 
 The user's new mark: a steel cube inside a riveted ring, with a warm gold edge light. Two
