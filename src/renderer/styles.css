@@ -1637,7 +1637,11 @@ tr.module-gap { display: none; }
 :root[data-modules="on"] .activity-item, :root[data-modules="on"] .eco, :root[data-modules="on"] .comment-row { border-bottom-color: var(--mod-line); }
 :root[data-modules="on"] .activity-group > .activity-item:last-child { border-bottom: none; }
 :root[data-modules="on"] .eco { border-bottom: 1px solid var(--mod-rim); }
-:root[data-modules="on"] .comment-row.new { box-shadow: inset 3px 0 0 var(--blue), inset 0 1px 0.5px rgba(255, 255, 255, 0.9), 0 12px 18px -14px rgba(15, 20, 40, 0.28); }
+/* An unread comment: the whole card tinted blue with a blue rim (no stripe down one side). */
+:root[data-modules="on"] .comment-row.new {
+  border-color: color-mix(in srgb, var(--blue) 45%, transparent);
+  background: linear-gradient(color-mix(in srgb, var(--blue) 7%, transparent), color-mix(in srgb, var(--blue) 7%, transparent)), var(--mod-fill);
+}
 @media (prefers-color-scheme: dark) {
   :root[data-modules="on"] .todo-group, :root[data-modules="on"] .comment-row, :root[data-modules="on"] .eco,
   :root[data-modules="on"] .check-group, :root[data-modules="on"] .activity-group, :root[data-modules="on"] .review-queue {
