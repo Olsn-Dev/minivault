@@ -144,6 +144,19 @@ fn plain_url(url: &str) -> String {
     url.to_lowercase()
 }
 
+/// Two local paths to the same folder, however they are written (on Windows `C:\…` and `C:/…`,
+/// or a short 8.3 name such as `RUNNER~1` and the long one). Addresses with a scheme never match here.
+fn same_local_path(a: &str, b: &str) -> bool {
+    let local = |s: &str| !s.contains("://") && !s.trim().is_empty();
+    if !local(a) || !local(b) {
+        return false;
+    }
+    match (std::fs::canonicalize(a.trim()), std::fs::canonicalize(b.trim())) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
 /// `owner/repo` of the Git clone in `dir` (from `origin` in `.git/config`), lower case.
 pub fn clone_repo(dir: &Path) -> Option<String> {
     let url = clone_url(dir)?;
@@ -170,7 +183,7 @@ pub fn vault_target(chosen: &Path, owner: &str, repo: &str, remote: Option<&str>
     let is_this = |dir: &Path| {
         let url = clone_url(dir);
         match (remote, url) {
-            (Some(r), Some(u)) if plain_url(r) == plain_url(&u) => true,
+            (Some(r), Some(u)) if plain_url(r) == plain_url(&u) || same_local_path(r, &u) => true,
             _ => clone_repo(dir).as_deref() == Some(want.as_str()),
         }
     };

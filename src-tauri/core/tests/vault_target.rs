@@ -89,7 +89,7 @@ fn a_real_copy_made_by_v2_or_1x_is_reused() {
     Vault::clone_vault(&bare, &rs, opts, None, false).unwrap();
     gh.cmd(json!({ "cmd": "vault-clone", "dir": r.join("ts"), "user": "bertil" }));
     for dir in [rs, r.join("ts")] {
-        assert_eq!(vault_target(&dir, "acme", "vault", Some(&bare), &[]), VaultTarget::Reuse(dir.clone()), "{dir:?}");
+        assert_eq!(vault_target(&dir, "acme", "vault", Some(&bare), &[]), VaultTarget::Reuse(dir.clone()), "{dir:?}: origin {:?}, vault {bare:?}", minivault_core::paths::clone_url(&dir));
         let sub = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir() && !p.ends_with(".git")).unwrap();
         assert_eq!(vault_target(&sub, "acme", "vault", Some(&bare), &[]), VaultTarget::Reuse(dir.clone()), "{sub:?}");
         // The folder above: as before, <folder>/<repo> (that copy) is opened again.
