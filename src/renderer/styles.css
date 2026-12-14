@@ -1325,7 +1325,7 @@ tr.file:hover .row-action, tr.file.selected .row-action, tr.file:focus-within .r
 }
 .mm-card:hover { border-color: var(--line-strong); }
 .mm-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.mm-card.assembly { border-left: 3px solid #2aa5b8; }
+.mm-card.assembly { border-color: color-mix(in srgb, #2aa5b8 45%, var(--line)); background: color-mix(in srgb, #2aa5b8 8%, var(--surface)); }
 .mm-card.selected { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 9%, var(--surface)); }
 .mm-card.missing { border-style: dashed; border-color: color-mix(in srgb, var(--red) 60%, transparent); background: color-mix(in srgb, var(--red) 6%, var(--surface)); }
 .mm-card .thumb { width: 34px; height: 34px; flex: none; }
