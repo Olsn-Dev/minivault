@@ -75,6 +75,7 @@ pub const PORTED: &[&str] = &[
     "release",
     "createFolder",
     "moveFiles",
+    "copyFiles",
     "deleteFiles",
     "folders",
     "setFolders",
@@ -542,6 +543,7 @@ impl App {
             "addFiles" => self.wrap(|| self.add_files(&arg(0), &arg(1))),
             "createFolder" => self.wrap(|| Ok(self.require_vault()?.create_folder(&str_arg(&arg(0)))?.to_json())),
             "moveFiles" => self.wrap(|| Ok(self.require_vault()?.move_files(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json())),
+            "copyFiles" => self.wrap(|| Ok(json!(self.require_vault()?.copy_files(&strings(&arg(0)), &str_arg(&arg(1)))?))),
             "deleteFiles" => self.wrap(|| {
                 let (r, backup) = self.require_vault()?.delete_files(&strings(&arg(0)), &str_arg(&arg(1)))?;
                 let mut v = r.to_json();

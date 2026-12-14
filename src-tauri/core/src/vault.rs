@@ -2206,6 +2206,51 @@ impl Vault {
         })
     }
 
+    /// Copies files of the vault into a folder of it as new files, to be checked in (wish 8).
+    /// Never overwrites: a name that is taken gets " (copy)", " (copy 2)" and so on. Returns the
+    /// new files.
+    pub fn copy_files(&self, paths: &[String], dest_folder: &str) -> Res<Vec<String>> {
+        self.serial(|| {
+            self.assert_writable()?;
+            let dest = clean_folder(dest_folder).ok_or_else(|| Error::app("err.badFolderName"))?;
+            let tracked: HashSet<String> = split_z(&self.g(&["ls-files", "-z"])?.stdout).into_iter().collect();
+            for p in paths {
+                if p.contains("..") || !self.dir.join(p).is_file() {
+                    return Err(app_err("err.notDownloaded", json!({ "path": p })));
+                }
+            }
+            check_sizes(&paths.iter().map(|p| self.dir.join(p)).collect::<Vec<_>>(), paths)?;
+            if !dest.is_empty() {
+                self.include_in_sparse(&dest)?;
+                std::fs::create_dir_all(self.dir.join(&dest))?;
+            }
+            let mut taken: HashSet<String> = tracked;
+            let mut added = Vec::new();
+            for p in paths {
+                let name = p.rsplit('/').next().unwrap_or(p);
+                let (stem, ext) = match name.rfind('.') {
+                    Some(i) if i > 0 => (&name[..i], &name[i..]),
+                    _ => (name, ""),
+                };
+                let at = |n: &str| if dest.is_empty() { n.to_string() } else { format!("{dest}/{n}") };
+                let mut to = at(name);
+                let mut i = 1;
+                while taken.contains(&to) || self.dir.join(&to).exists() {
+                    to = at(&if i == 1 { format!("{stem} (copy){ext}") } else { format!("{stem} (copy {i}){ext}") });
+                    i += 1;
+                }
+                let dst = self.dir.join(&to);
+                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&dst)?;
+                std::io::copy(&mut std::fs::File::open(self.dir.join(p))?, &mut out)?;
+                drop(out);
+                set_writable(&dst, std::fs::metadata(&dst)?.permissions(), true)?;
+                taken.insert(to.clone());
+                added.push(to);
+            }
+            Ok(added)
+        })
+    }
+
     fn assert_writable(&self) -> Res<()> {
         if self.is_view_only() {
             return Err(Error::app("err.viewOnly"));

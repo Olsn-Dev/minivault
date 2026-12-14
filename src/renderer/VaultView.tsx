@@ -86,6 +86,7 @@ type Dialog =
   | { kind: 'duplicates'; paths: string[]; dest: string; dups: { name: string; existing: string[] }[] }
   | { kind: 'newFolder' }
   | { kind: 'move'; paths: string[]; usedIn: string[] }
+  | { kind: 'copy'; paths: string[] }
   | { kind: 'delete'; paths: string[] }
   | { kind: 'folders'; all: string[]; selected: string[] | null }
   | { kind: 'checkoutFailed'; failed: { path: string; error: ErrorInfo }[] }
@@ -829,6 +830,8 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   // GitHub only lets admins release someone else's check-out.
   const canForce = online && single?.lockState === 'locked-by-other' && isAdmin === true;
   const canMove = online && sel.length > 0 && sel.every((f) => f.inWorkspace && !f.pendingUpload);
+  // Copies are new files on this computer, so only downloaded files can be copied (wish 8).
+  const canCopy = sel.length > 0 && sel.every((f) => f.inWorkspace);
   const canDelete = canMove;
 
   /** Selected files, and what they use, that are newer on the server. */
@@ -859,6 +862,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     { id: 'history', group: 2, label: t('action.history'), enabled: canHistory, run: () => single && showSide(single.path, 'history') },
     { id: 'release', group: 2, label: t('action.release'), enabled: !viewOnly && canRelease, run: () => openRelease() },
     { id: 'move', group: 3, label: t('action.move'), enabled: !viewOnly && canMove, run: openMove },
+    { id: 'copy', group: 3, label: t('action.copy'), enabled: !viewOnly && canCopy, run: () => setDialog({ kind: 'copy', paths: sel.map((f) => f.path) }) },
     { id: 'delete', group: 3, label: t('action.delete'), enabled: !viewOnly && canDelete, run: () => setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }) },
     { id: 'forceUnlock', group: 3, label: t('action.forceUnlock'), enabled: !viewOnly && canForce, danger: true, run: () => single && setDialog({ kind: 'forceUnlock', file: single }) },
   ];
@@ -1347,6 +1351,14 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       if (r.status !== 'done') return setDialog({ kind: 'error', error: r.error });
       setToast(t('toast.moved', { count: paths.length }));
       setSelected(new Set(paths.map((p) => (dest ? `${dest}/` : '') + basename(p))));
+    });
+  }
+
+  async function copyFiles(paths: string[], dest: string) {
+    setDialog(null);
+    await run(t('busy.copying'), () => mv.copyFiles(paths, dest), (added) => {
+      setToast(t('toast.copied', { count: added.length }));
+      setSelected(new Set(added));
     });
   }
 
@@ -1848,6 +1860,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
               <button role="menuitem" disabled={!canRelease} onClick={() => { setMoreOpen(false); openRelease(); }}>{t('action.release')}</button>
               <div className="menu-sep" role="separator" />
               <button role="menuitem" disabled={!canMove} onClick={() => { setMoreOpen(false); openMove(); }}>{t('action.move')}</button>
+              <button role="menuitem" disabled={!canCopy} onClick={() => { setMoreOpen(false); setDialog({ kind: 'copy', paths: sel.map((f) => f.path) }); }}>{t('action.copy')}</button>
               <button role="menuitem" disabled={!canDelete} onClick={() => { setMoreOpen(false); setDialog({ kind: 'delete', paths: sel.map((f) => f.path) }); }}>{t('action.delete')}</button>
               {isAdmin && <div className="menu-sep" role="separator" />}
               {isAdmin && <button role="menuitem" className="danger" disabled={!canForce} onClick={() => { setMoreOpen(false); if (single) setDialog({ kind: 'forceUnlock', file: single }); }}>{t('action.forceUnlock')}</button>}
@@ -1886,7 +1899,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files} reviewBlock={reviewBlock}
           canConvert={platform === 'win32' && solidWorks}
           onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
-          onNewFolder={createFolder} onMove={moveFiles} onDelete={deleteFiles}
+          onNewFolder={createFolder} onMove={moveFiles} onCopy={copyFiles} onDelete={deleteFiles}
           onCheckout={(paths) => { setDialog(null); void checkout(paths); }} onExportRevisions={exportRevisions} onExportList={exportList}
           onExportBom={exportBom} usage={usage} quota={quota} />
       )}
@@ -2071,6 +2084,7 @@ function Dialogs(props: {
   onFolders(list: string[] | null): void;
   onNewFolder(folder: string): void;
   onMove(paths: string[], dest: string): void;
+  onCopy(paths: string[], dest: string): void;
   onDelete(paths: string[], message: string): void;
   onCheckout(paths: string[]): void;
   onExportRevisions(paths: string[], convert: boolean): void;
@@ -2363,6 +2377,25 @@ function Dialogs(props: {
           </label>
           {taken && <p className="warnbox">{t('err.folderExists', { path: target })}</p>}
           <p className="muted small">{t('dlg.newFolderHint')}</p>
+        </Modal>
+      );
+    }
+    case 'copy': {
+      const options = ['', ...allDirs(props.files)];
+      const first = dirname(d.paths[0] ?? '');
+      const target = options.includes(dest) ? dest : options.includes(first) ? first : '';
+      return (
+        <Modal title={t('dlg.copyTitle', { count: d.paths.length })} onClose={close}
+          footer={<>{cancel}<button className="primary" onClick={() => props.onCopy(d.paths, target)}>{t('dlg.copyButton')}</button></>}>
+          {fileList(d.paths)}
+          <label className="stack" style={{ gap: 6 }}>
+            <b>{t('dlg.copyTo')}</b>
+            <select value={target} onChange={(e) => setDest(e.target.value)}>
+              {options.map((f) => <option key={f} value={f}>{f || t('vault.rootFolder')}</option>)}
+            </select>
+          </label>
+          <p className="muted small">{t('dlg.copyHint')}</p>
+          {d.paths.some((p) => SOLIDWORKS.test(p)) && <div className="warnbox" style={{ marginTop: 10 }}>{t('dlg.copySwWarning')}</div>}
         </Modal>
       );
     }

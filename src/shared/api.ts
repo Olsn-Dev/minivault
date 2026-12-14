@@ -23,7 +23,7 @@ export type MenuCommand =
   | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity' | 'tab:check'
   | 'getSelected' | 'favorite' | 'copyLink' | 'requestFile'
   | 'open' | 'showInFolder' | 'checkout' | 'checkin' | 'undo' | 'snapshot' | 'comments' | 'history' | 'release'
-  | 'move' | 'delete' | 'forceUnlock';
+  | 'move' | 'copy' | 'delete' | 'forceUnlock';
 
 /** Which menu commands can be used right now (sent by the UI when it changes). */
 export interface MenuState {
@@ -249,6 +249,8 @@ export interface MiniVaultApi {
   addFiles(paths: string[], destFolder: string): Promise<Result<string[]>>;
   createFolder(folder: string): Promise<Result<CheckinView>>;
   moveFiles(paths: string[], destFolder: string): Promise<Result<CheckinView>>;
+  /** Copies files into a folder as new files, to be checked in; returns the new files (wish 8). */
+  copyFiles(paths: string[], destFolder: string): Promise<Result<string[]>>;
   deleteFiles(paths: string[], message: string): Promise<Result<CheckinView & { backupDir?: string }>>;
   history(path: string): Promise<Result<HistoryEntry[]>>;
   saveVersion(path: string, commit: string, label: string): Promise<Result<string | null>>;
@@ -362,7 +364,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'vaultTarget', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
-  'createFolder', 'moveFiles', 'deleteFiles',
+  'createFolder', 'moveFiles', 'copyFiles', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',

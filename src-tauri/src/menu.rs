@@ -80,6 +80,7 @@ pub fn build(app: &AppHandle, lang: &str, vault: bool, enabled: &Map<String, Val
         cmd("release", "action.release", None)?,
         sep()?,
         cmd("move", "action.move", None)?,
+        cmd("copy", "action.copy", None)?,
         cmd("delete", "action.delete", None)?,
         cmd("forceUnlock", "action.forceUnlock", None)?,
     ])?;
