@@ -17,6 +17,33 @@ pub use storage::{drive_error, StorageFor};
 
 /// Writes custom properties into SolidWorks files (the SolidWorks bridge on Windows, a fake in
 /// tests). Gets absolute files and their properties; answers per file.
+/// The property names MiniVault writes vault fields into (Settings → SolidWorks, wish 13).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropertyNames {
+    pub version: String,
+    pub revision: String,
+    /// Who checked the file in (their GitHub login); None: not written.
+    pub checked_in_by: Option<String>,
+}
+
+impl Default for PropertyNames {
+    fn default() -> Self {
+        Self { version: PROP_VERSION.into(), revision: PROP_REVISION.into(), checked_in_by: None }
+    }
+}
+
+impl PropertyNames {
+    /// From the settings' `propertyNames` object (see settings::clean_property_names).
+    pub fn from_json(m: &Map<String, Value>) -> Self {
+        let get = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_string);
+        Self {
+            version: get("version").unwrap_or_else(|| PROP_VERSION.into()),
+            revision: get("revision").unwrap_or_else(|| PROP_REVISION.into()),
+            checked_in_by: get("checkedInBy"),
+        }
+    }
+}
+
 pub type PropertyWriter = Arc<dyn Fn(&[(PathBuf, Map<String, Value>)]) -> Vec<crate::sw_bridge::BridgeResult> + Send + Sync>;
 
 /// The SolidWorks custom properties MiniVault writes (labels.ts).
@@ -257,6 +284,7 @@ pub struct Vault {
     drive: Mutex<Option<Value>>,
     storage_for: Mutex<Option<StorageFor>>,
     property_writer: Mutex<Option<PropertyWriter>>,
+    property_names: Mutex<PropertyNames>,
     http: ureq::Agent,
 }
 
@@ -282,6 +310,7 @@ impl Vault {
             drive: Mutex::new(None),
             storage_for: Mutex::new(None),
             property_writer: Mutex::new(None),
+            property_names: Mutex::new(PropertyNames::default()),
             http,
         }
     }
@@ -1933,14 +1962,18 @@ impl Vault {
             if self.property_writer.lock().unwrap().is_some() && !sw.is_empty() {
                 let revs = self.revisions()?;
                 let counts = self.version_counts(self.upstream_or_head(), &revs)?;
+                let names = self.property_names.lock().unwrap().clone();
                 let list = sw
                     .iter()
                     .map(|p| {
                         let letters = revs.get(*p).cloned().unwrap_or_default();
                         let letter = (!letters.is_empty()).then(|| latest_letter(letters.iter().map(|(l, _)| l.as_str())));
                         let mut props = Map::new();
-                        props.insert(PROP_VERSION.into(), json!(version_label(letter.as_deref(), Some(counts.get(*p).copied().unwrap_or(0) + 1))));
-                        props.insert(PROP_REVISION.into(), json!(letter.unwrap_or_default()));
+                        props.insert(names.version.clone(), json!(version_label(letter.as_deref(), Some(counts.get(*p).copied().unwrap_or(0) + 1))));
+                        props.insert(names.revision.clone(), json!(letter.unwrap_or_default()));
+                        if let Some(by) = &names.checked_in_by {
+                            props.insert(by.clone(), json!(self.opts.me));
+                        }
                         ((*p).clone(), props)
                     })
                     .collect::<Vec<_>>();
@@ -1978,6 +2011,30 @@ impl Vault {
 
     pub fn set_property_writer(&self, w: Option<PropertyWriter>) {
         *self.property_writer.lock().unwrap() = w;
+    }
+
+    pub fn set_property_names(&self, n: PropertyNames) {
+        *self.property_names.lock().unwrap() = n;
+    }
+
+    /// Writes custom properties into one SolidWorks file that is checked out by me (right-click →
+    /// Properties, wish 13). An empty value removes nothing: SolidWorks keeps the property with an
+    /// empty value. Returns the problems the writer reported (empty when all went well).
+    pub fn write_file_properties(&self, path: &str, props: Map<String, Value>) -> Res<Vec<(String, String)>> {
+        self.serial(|| {
+            self.assert_writable()?;
+            if self.property_writer.lock().unwrap().is_none() {
+                return Err(app_err("err.propertiesNeedWindows", json!({})));
+            }
+            if kind_of(path).is_none() {
+                return Err(app_err("err.notSolidWorks", json!({ "path": path })));
+            }
+            let locks = self.locks()?;
+            if !locks.iter().any(|l| l.path == path && l.owner == self.opts.me) {
+                return Err(app_err("err.notCheckedOutByYou", json!({ "path": path })));
+            }
+            Ok(self.write_props(&[(path.to_string(), props)]))
+        })
     }
 
     /// Runs the property writer; files it does not answer for are reported as problems.
@@ -2027,12 +2084,13 @@ impl Vault {
             locked_now.push(p.clone());
         }
         self.enforce_read_only(None)?;
+        let names = self.property_names.lock().unwrap().clone();
         let list: Vec<(String, Map<String, Value>)> = sw
             .iter()
             .map(|(p, letter)| {
                 let mut props = Map::new();
-                props.insert(PROP_REVISION.into(), json!(letter));
-                props.insert(PROP_VERSION.into(), json!(letter));
+                props.insert(names.revision.clone(), json!(letter));
+                props.insert(names.version.clone(), json!(letter));
                 (p.clone(), props)
             })
             .collect();

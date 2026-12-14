@@ -6,7 +6,7 @@ mod support;
 
 use minivault_core::git::GitIdentity;
 use minivault_core::sw_bridge::{self, BridgeResult, BRIDGE_SCRIPT};
-use minivault_core::vault::{PropertyWriter, Vault, VaultOptions};
+use minivault_core::vault::{PropertyNames, PropertyWriter, Vault, VaultOptions};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -137,4 +137,40 @@ fn bridge_results_are_matched_to_the_files_asked_about() {
         assert!(!sw_bridge::available());
         assert_eq!(sw_bridge::make_writable(&files[..1])[0].error.as_deref(), Some("SolidWorks is not installed on this computer."));
     }
+}
+
+/// Wish 13: the names from Settings are used on check-in, and one file's properties are written
+/// only when it is checked out by me and a writer is there.
+#[test]
+fn property_names_and_writing_one_file() {
+    let mut gh = FakeGitHub::start();
+    let root = TempDir::new("mv2-propnames");
+    let r = root.path().to_path_buf();
+    let fx = gh.cmd(json!({ "cmd": "vault-fixture", "root": r }));
+    let dir = r.join("bertil");
+    let v = Vault::clone_vault(fx["bare"].as_str().unwrap(), &dir, opts(&gh, &r), None, false).unwrap();
+    let props = |m: Value| m.as_object().unwrap().clone();
+
+    // No writer (not Windows, or turned off): refused with the reason.
+    let e = v.write_file_properties(DRAWING, props(json!({ "Projekt": "X" }))).unwrap_err();
+    assert!(format!("{e:?}").contains("err.propertiesNeedWindows"), "{e:?}");
+
+    v.set_property_writer(Some(fake_writer()));
+    v.set_property_names(PropertyNames { version: "Utgåva".into(), revision: "Rev".into(), checked_in_by: Some("Konstruerad av".into()) });
+    // Not checked out by me: refused.
+    let e = v.write_file_properties(DRAWING, props(json!({ "Projekt": "X" }))).unwrap_err();
+    assert!(format!("{e:?}").contains("err.notCheckedOutByYou"), "{e:?}");
+    // Not a SolidWorks file: refused.
+    let e = v.write_file_properties("Docs/notes.txt", props(json!({ "Projekt": "X" }))).unwrap_err();
+    assert!(format!("{e:?}").contains("err.notSolidWorks"), "{e:?}");
+
+    v.checkout(&[DRAWING.to_string()], &[]).unwrap();
+    let problems = v.write_file_properties(DRAWING, props(json!({ "Projekt": "Nut runner" }))).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let text = String::from_utf8_lossy(&std::fs::read(dir.join(DRAWING)).unwrap()).into_owned();
+    assert!(text.ends_with("#props {\"Projekt\":\"Nut runner\"}"), "{text}");
+
+    v.checkin(&[DRAWING.to_string()], "Project name").unwrap();
+    let text = String::from_utf8_lossy(&std::fs::read(dir.join(DRAWING)).unwrap()).into_owned();
+    assert!(text.ends_with("#props {\"Utgåva\":\"A.1\",\"Rev\":\"A\",\"Konstruerad av\":\"bertil\"}"), "{text}");
 }

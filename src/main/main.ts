@@ -696,6 +696,8 @@ const api: MiniVaultApi = {
   moveFiles: (paths, dest) => wrap(async () => checkinView(await requireVault().moveFiles(paths, dest))),
   pdfData: () => Promise.resolve({ ok: true, value: null }),
   outsideReferences: () => Promise.resolve({ ok: true, value: [] }),
+  writeFileProperties: () => Promise.resolve({ ok: false, error: { key: 'err.unexpected', params: { details: 'Editing properties is in MiniVault 2' } } }),
+  setPropertyNames: () => Promise.resolve(),
   copyFiles: () => Promise.resolve({ ok: false, error: { key: 'err.unexpected', params: { details: 'Copying is in MiniVault 2' } } }),
   deleteFiles: (paths, message) =>
     wrap(async () => {

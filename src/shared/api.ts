@@ -23,7 +23,7 @@ export type MenuCommand =
   | 'tab:files' | 'tab:structure' | 'tab:todo' | 'tab:changes' | 'tab:activity' | 'tab:check'
   | 'getSelected' | 'favorite' | 'copyLink' | 'requestFile'
   | 'open' | 'showInFolder' | 'checkout' | 'checkin' | 'undo' | 'snapshot' | 'comments' | 'history' | 'release'
-  | 'move' | 'copy' | 'showPdf' | 'delete' | 'forceUnlock';
+  | 'move' | 'copy' | 'showPdf' | 'properties' | 'delete' | 'forceUnlock';
 
 /** Which menu commands can be used right now (sent by the UI when it changes). */
 export interface MenuState {
@@ -42,6 +42,7 @@ export interface AppInfo {
   solidWorks: boolean;
   /** Write the version and revision into SolidWorks files at check-in and release. */
   writeProperties: boolean;
+  propertyNames?: PropertyNames;
   /** Notifications for mentions, to-dos and reviews; undefined until chosen at the first start. */
   notifications?: boolean;
   /** What this person shares with the team; undefined until chosen at the first start. */
@@ -166,6 +167,8 @@ export interface MiniVaultApi {
   setTheme(theme: Theme): Promise<void>;
   setTutorialSeen(): Promise<void>;
   setWriteProperties(on: boolean): Promise<void>;
+  /** Which property names get the version, the revision and who checked in (empty: defaults). */
+  setPropertyNames(names: PropertyNames): Promise<void>;
   /** The choices made at the first start (or later in Settings). */
   setSharing(choice: { notifications?: boolean; presence?: PresenceMode }): Promise<void>;
   /** Offer beta versions when looking for updates. */
@@ -251,6 +254,8 @@ export interface MiniVaultApi {
   moveFiles(paths: string[], destFolder: string): Promise<Result<CheckinView>>;
   /** Copies files into a folder as new files, to be checked in; returns the new files (wish 8). */
   copyFiles(paths: string[], destFolder: string): Promise<Result<string[]>>;
+  /** Writes SolidWorks custom properties into one file checked out by me (Windows, wish 13). */
+  writeFileProperties(path: string, properties: Record<string, string>): Promise<Result<{ problems: PropertyProblem[] }>>;
   /** A PDF in the vault as base64, for showing it; null when it cannot be shown (v2, wish 4). */
   pdfData(path: string): Promise<Result<string | null>>;
   /** Parts that SolidWorks files among `paths` use but that are not in the vault (v2, wish 3). */
@@ -376,12 +381,12 @@ export interface VaultTarget {
 
 /** All method names, used to generate the preload bridge and the IPC handlers. */
 export const API_METHODS: (keyof MiniVaultApi)[] = [
-  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setSharing', 'setBetaUpdates', 'keepLocalData', 'myStatus', 'setMyStatus', 'diagnostics', 'reportIssue', 'focusWindow', 'takeLink', 'copyLink',
+  'appInfo', 'setLanguage', 'setTheme', 'setTutorialSeen', 'setWriteProperties', 'setPropertyNames', 'setSharing', 'setBetaUpdates', 'keepLocalData', 'myStatus', 'setMyStatus', 'diagnostics', 'reportIssue', 'focusWindow', 'takeLink', 'copyLink',
   'currentUser', 'startSignIn', 'waitSignIn', 'cancelSignIn', 'openSignInPage', 'openInstallPage', 'signOut',
   'listRepos', 'listOrgs', 'createRepo',
   'knownVaults', 'chooseFolder', 'folderWarning', 'vaultTarget', 'setupVault', 'openVault', 'closeVault', 'forgetVault',
   'status', 'getLatest', 'setMenuState', 'newerOf', 'updateFiles', 'checkout', 'checkin', 'resumeUpload', 'repairVault', 'undoCheckout', 'releaseUnchanged', 'testConnection', 'forceUnlock', 'honorRelease', 'chooseFiles', 'addFiles',
-  'createFolder', 'moveFiles', 'copyFiles', 'outsideReferences', 'pdfData', 'deleteFiles',
+  'createFolder', 'moveFiles', 'copyFiles', 'writeFileProperties', 'outsideReferences', 'pdfData', 'deleteFiles',
   'history', 'saveVersion', 'versionInfo', 'release', 'exportRevisions', 'exportList', 'exportBom', 'structure', 'preview', 'activity',
   'storage', 'cleanLocal', 'saveSnapshot', 'snapshots', 'restoreSnapshot', 'deleteSnapshots',
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
@@ -392,3 +397,10 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
 ];
+
+/** Settings → SolidWorks: the property each vault field is written into (wish 13). */
+export interface PropertyNames {
+  version?: string;
+  revision?: string;
+  checkedInBy?: string;
+}

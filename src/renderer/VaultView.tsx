@@ -4,6 +4,7 @@ import type { ActivityEntry, FileEntry, HistoryEntry, StorageUsage } from '../co
 import { descendants, groupByAssembly, type StructureIndex } from '../core/structure.ts';
 import { ActivityTab } from './Activity.tsx';
 import { BigPreview, PdfPreview, StructureTab, Thumb, clearPreviews } from './Structure.tsx';
+import { PropertiesDialog } from './Properties.tsx';
 import type { GitHubUser } from '../core/github.ts';
 import type { ErrorInfo, FileLink, GoogleStatus, OutsideReference, MenuCommand, MyStatus, MyStatusChoice, PresenceMode, Result, StatusView, VaultRef } from '../shared/api.ts';
 import type { StorageSetting } from '../core/drive.ts';
@@ -88,6 +89,7 @@ type Dialog =
   | { kind: 'export'; paths: string[]; bomRoot: string | null }
   | { kind: 'preview'; path: string }
   | { kind: 'pdf'; path: string }
+  | { kind: 'properties'; path: string }
   | { kind: 'add'; paths?: string[] }
   | { kind: 'duplicates'; paths: string[]; dest: string; dups: { name: string; existing: string[] }[] }
   | { kind: 'newFolder' }
@@ -192,6 +194,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   const [notesOffline, setNotesOffline] = useState(false);
   const [people, setPeople] = useState<Person[]>([]);
   const [solidWorks, setSolidWorks] = useState(false);
+  const [writeProps, setWriteProps] = useState(false);
   const [structure, setStructure] = useState<StructureIndex | null>(null);
   const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
   const [myOnly, setMyOnly] = useState(false);
@@ -487,6 +490,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     })();
     void mv.appInfo().then((i) => {
       setSolidWorks(i.solidWorks);
+      setWriteProps(i.writeProperties);
       setSharing({ notifications: i.notifications, presence: i.presence });
       // Asked once on every computer, the first time a vault is opened.
       if (i.notifications === undefined || i.presence === undefined) setAskSharing(true);
@@ -866,6 +870,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     { id: 'copyLink', group: 0, label: t('action.copyLink'), enabled: Boolean(single), run: () => single && void copyLink(single.path) },
     { id: 'requestFile', group: 1, label: t('action.requestFile'), enabled: !viewOnly && online && single?.lockState === 'locked-by-other', run: () => single && void requestFile(single.path) },
     { id: 'showPdf', group: 2, label: t('action.showPdf'), enabled: Boolean(single && PDF.test(single.path)), run: () => single && setDialog({ kind: 'pdf', path: single.path }) },
+    { id: 'properties', group: 2, label: t('action.properties'), enabled: Boolean(single && SOLIDWORKS.test(single.path) && single.tracked), run: () => single && setDialog({ kind: 'properties', path: single.path }) },
     { id: 'comments', group: 2, label: t('action.comments'), enabled: Boolean(single), run: () => single && showSide(single.path, 'comments') },
     { id: 'history', group: 2, label: t('action.history'), enabled: canHistory, run: () => single && showSide(single.path, 'history') },
     { id: 'release', group: 2, label: t('action.release'), enabled: !viewOnly && canRelease, run: () => openRelease() },
@@ -1943,6 +1948,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       {dialog && (
         <Dialogs dialog={dialog} close={() => setDialog(null)} name={name} files={files} reviewBlock={reviewBlock}
           canConvert={platform === 'win32' && solidWorks}
+          structure={structure} canWriteProperties={platform === 'win32' && writeProps} onPropertiesSaved={() => void refresh(true)}
           onCheckin={checkin} onUndo={undo} onForce={forceUnlock} onRelease={release} onAdd={addFiles} onFolders={saveFolders}
           onNewFolder={createFolder} onMove={moveFiles} onCopy={copyFiles} onDelete={deleteFiles}
           onCheckout={(paths) => { setDialog(null); void checkout(paths); }} onExportRevisions={exportRevisions} onExportList={exportList}
@@ -2202,6 +2208,9 @@ function Dialogs(props: {
   onExportBom(root: string, summed: boolean): void;
   usage: StorageUsage | null;
   quota: number;
+  structure: StructureIndex | null;
+  canWriteProperties: boolean;
+  onPropertiesSaved(): void;
 }) {
   const { t, tErr } = useI18n();
   const bytes = useBytes();
@@ -2432,6 +2441,12 @@ function Dialogs(props: {
         </Modal>
       );
     }
+    case 'properties':
+      return (
+        <PropertiesDialog path={d.path} properties={props.structure?.nodes[d.path]?.properties as Record<string, unknown> | undefined}
+          mine={props.files.find((f) => f.path === d.path)?.lockState === 'locked-by-me'}
+          canWrite={props.canWriteProperties} onClose={close} onSaved={props.onPropertiesSaved} />
+      );
     case 'pdf':
       return (
         <Modal title={basename(d.path)} onClose={close} wide footer={<button onClick={close}>{t('common.close')}</button>}>

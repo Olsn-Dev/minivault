@@ -6,7 +6,7 @@ import type { BoardSettings, Change, ChangeStatus, Note } from '../core/notes.ts
 import { changeTarget } from '../shared/targets.ts';
 import { reviewState, type Review } from '../core/workflow.ts';
 import { description, partNumber, versionLabel } from '../core/labels.ts';
-import type { ConnectionStep, ErrorInfo, PresenceMode, VersionView } from '../shared/api.ts';
+import type { ConnectionStep, ErrorInfo, PresenceMode, PropertyNames, VersionView } from '../shared/api.ts';
 import { mv } from './api.ts';
 import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
@@ -613,6 +613,8 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           </label>
         )}
         <p className="muted small">{t('settings.writePropsHint')}</p>
+        <hr />
+        <PropertyNamesSection />
       </div>
       )}
       {tab === 'help' && (
@@ -673,6 +675,37 @@ function ConnectionTest() {
           {steps.every((s) => s.ok) && <li className="muted small">{t('settings.testAllOk')}</li>}
         </ul>
       )}
+    </div>
+  );
+}
+
+/**
+ * Settings → SolidWorks: which custom property gets the version, the revision and who checked
+ * the file in (wish 13, issue #12). Empty fields keep the defaults; "checked in by" is written only
+ * when it has a name. Saved when a field is left.
+ */
+function PropertyNamesSection() {
+  const { t } = useI18n();
+  const [names, setNames] = useState<PropertyNames | null>(null);
+  useEffect(() => {
+    void mv.appInfo().then((i) => setNames(i.propertyNames ?? {}));
+  }, []);
+  if (!names) return null;
+  const field = (k: keyof PropertyNames, placeholder: string) => (
+    <label className="row prop-map">
+      <span className="prop-map-label">{t(`propMap.${k}`)}</span>
+      <input type="text" value={names[k] ?? ''} placeholder={placeholder} maxLength={64}
+        onChange={(e) => setNames({ ...names, [k]: e.target.value })}
+        onBlur={() => void mv.setPropertyNames(names)} />
+    </label>
+  );
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <b>{t('propMap.title')}</b>
+      <p className="muted small">{t('propMap.hint')}</p>
+      {field('version', 'Version')}
+      {field('revision', 'Revision')}
+      {field('checkedInBy', t('propMap.notWritten'))}
     </div>
   );
 }

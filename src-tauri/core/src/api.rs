@@ -76,6 +76,8 @@ pub const PORTED: &[&str] = &[
     "createFolder",
     "moveFiles",
     "copyFiles",
+    "writeFileProperties",
+    "setPropertyNames",
     "outsideReferences",
     "pdfData",
     "deleteFiles",
@@ -435,6 +437,14 @@ impl App {
                 }
                 unit
             }
+            "setPropertyNames" => {
+                let names = crate::settings::clean_property_names(Some(&arg(0)));
+                self.update_settings(|s| s.property_names = names.clone());
+                if let Some((v, _)) = self.vault.lock().unwrap().as_ref() {
+                    v.set_property_names(crate::vault::PropertyNames::from_json(&names));
+                }
+                unit
+            }
             "setSharing" => {
                 let c = arg(0);
                 self.update_settings(|s| {
@@ -547,6 +557,11 @@ impl App {
             "moveFiles" => self.wrap(|| Ok(self.require_vault()?.move_files(&strings(&arg(0)), &str_arg(&arg(1)))?.to_json())),
             "outsideReferences" => self.wrap(|| Ok(json!(self.require_vault()?.outside_references(&strings(&arg(0)))?))),
             "copyFiles" => self.wrap(|| Ok(json!(self.require_vault()?.copy_files(&strings(&arg(0)), &str_arg(&arg(1)))?))),
+            "writeFileProperties" => self.wrap(|| {
+                let props = arg(1).as_object().cloned().unwrap_or_default();
+                let problems = self.require_vault()?.write_file_properties(&str_arg(&arg(0)), props)?;
+                Ok(json!({ "problems": problems.into_iter().map(|(path, error)| json!({ "path": path, "error": error })).collect::<Vec<_>>() }))
+            }),
             "deleteFiles" => self.wrap(|| {
                 let (r, backup) = self.require_vault()?.delete_files(&strings(&arg(0)), &str_arg(&arg(1)))?;
                 let mut v = r.to_json();
@@ -908,9 +923,10 @@ impl App {
             "tutorialSeen": s.tutorial_seen,
             // The Beta build: view only, changes nothing (the UI says so and hides what writes).
             "betaReadOnly": crate::read_only(),
-            // SolidWorks comes with Fas 4.
-            "solidWorks": false,
+            // SolidWorks is installed here (Windows only; looked up once).
+            "solidWorks": crate::sw_bridge::available(),
             "writeProperties": s.write_properties,
+            "propertyNames": Value::Object(s.property_names.clone()),
             "betaUpdates": s.beta_updates,
         });
         if let Some(n) = s.notifications {
@@ -1126,6 +1142,7 @@ impl App {
             v
         };
         v.set_property_writer(self.property_writer());
+        v.set_property_names(crate::vault::PropertyNames::from_json(&self.settings.lock().unwrap().property_names));
         let r = json!({ "dir": dir.to_string_lossy(), "owner": owner, "repo": repo });
         *self.vault.lock().unwrap() = Some((Arc::new(v), r.clone()));
         self.remember_vault(&r);
@@ -1179,6 +1196,7 @@ impl App {
             self.restore_google();
             v.set_storage_for(Some(self.storage_for()));
             v.set_property_writer(self.property_writer());
+            v.set_property_names(crate::vault::PropertyNames::from_json(&self.settings.lock().unwrap().property_names));
             if let Err(e) = v.follow_storage(None) {
                 eprintln!("following the vault storage failed: {e}");
             }

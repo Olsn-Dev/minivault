@@ -224,6 +224,12 @@ export function StructureTab(props: Props) {
   const [looseOpen, setLooseOpen] = useState(false);
   const [showIgnored, setShowIgnored] = useState(false);
   const [addFor, setAddFor] = useState<string | null>(null);
+  // List (the table) or Map (a mind map of each top assembly, wish 5); remembered.
+  const [view, setViewState] = useState<'list' | 'map'>(() => localStorage.getItem('minivault.structureView') === 'map' ? 'map' : 'list');
+  const setView = (v: 'list' | 'map') => {
+    setViewState(v);
+    try { localStorage.setItem('minivault.structureView', v); } catch { /* not remembered */ }
+  };
 
   const q = filter.trim().toLowerCase();
   /** Does this file, or anything below it, match the filter? */
@@ -409,6 +415,63 @@ export function StructureTab(props: Props) {
     );
   }
 
+  /** The colour of a file's state on a map card: the same colours as the state pills. */
+  const tone = (f: FileEntry | undefined) => !f ? 'missing'
+    : f.lockState === 'locked-by-me' ? 'mine'
+    : f.lockState === 'locked-by-other' ? 'other'
+    : f.newerOnServer ? 'newer'
+    : f.tracked ? 'fine' : 'local';
+
+  /** One card on the map and, when open, the cards it holds to its right. */
+  function mapNode({ child, path, depth, key, seen }: { child?: StructureChild; path: string | null; depth: number; key: string; seen: Set<string> }): ReactNode {
+    const f = path ? byPath.get(path) : undefined;
+    const node = path ? index!.nodes[path] : undefined;
+    const kind = node?.kind ?? child?.kind ?? 'part';
+    const kids = (path && kind === 'assembly' ? sortedKids(path) : [])
+      .filter((c) => c.kind !== 'drawing' && (c.path ? !seen.has(c.path) && matches(c.path) : !q || c.name.toLowerCase().includes(q)));
+    const drawings = path && kind !== 'drawing' ? drawingsOf(path).here : [];
+    const open = kids.length > 0 && (isOpen(key, depth) || Boolean(q));
+    const isSel = path ? selected.has(path) : false;
+    const name = path ? basename(path) : child?.name ?? '';
+    const state = tone(f);
+    return (
+      <div className="mm-branch" key={key}>
+        <div className="mm-row">
+          <div role="button" tabIndex={0} aria-pressed={isSel}
+            className={`mm-card ${kind}${isSel ? ' selected' : ''}${!path ? ' missing' : ''}`}
+            title={path ?? child?.name}
+            onClick={(e) => path && props.onToggle(path, e.ctrlKey || e.metaKey || e.shiftKey)}
+            onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && path) { e.preventDefault(); props.onToggle(path, false); } }}
+            onDoubleClick={() => f?.inWorkspace && props.onOpen(f.path)}
+            onContextMenu={(e) => { if (path && f) props.onContext?.(path, e); }}>
+            <Thumb file={f} onShow={props.onPreview} />
+            <span className="mm-text">
+              <span className="mm-name">{path && fav.has(path) && <span className="star on" aria-hidden="true">★ </span>}{name}</span>
+              <span className="mm-meta">
+                <span className="type">{TYPE[kind]}</span>
+                {partNumber(node?.properties) && <span>{partNumber(node?.properties)}</span>}
+                {drawings.length > 0 && <span className="drw-tag" title={drawings.map(basename).join('\n')}>DRW</span>}
+              </span>
+            </span>
+            {child && child.quantity > 1 && <span className="mm-qty">×{child.quantity}</span>}
+            <span className={`mm-state ${state}`} title={!path ? t('structure.missing') : undefined} aria-hidden="true" />
+          </div>
+          {kids.length > 0 && (
+            <button className="mm-toggle" onClick={() => toggleOpen(key, depth)}
+              aria-expanded={open} aria-label={open ? t('structure.collapseAll') : t('structure.expandAll')}>
+              {open ? '−' : kids.length}
+            </button>
+          )}
+        </div>
+        {open && (
+          <div className="mm-kids">
+            {kids.map((c) => mapNode({ child: c, path: c.path, depth: depth + 1, key: `${key}/${c.path ?? c.name}`, seen: c.path ? new Set([...seen, c.path]) : seen }))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const ignoredCount = Object.values(index.nodes).reduce((n, x) => n + (x.ignored?.length ?? 0), 0);
   const asm = singleNode?.kind === 'assembly' ? single! : null;
   const below = asm ? descendants(index, asm) : [];
@@ -444,9 +507,20 @@ export function StructureTab(props: Props) {
         {singleNode && singleNode.kind !== 'drawing' && <button onClick={() => setAddFor(single)}>{t('structure.addTo')}</button>}
         {ignoredCount > 0 && <button onClick={() => setShowIgnored(!showIgnored)}>{showIgnored ? t('structure.hideIgnored') : t('structure.showIgnored', { count: ignoredCount })}</button>}
         <button onClick={() => saveOpen(Object.fromEntries(keysNow.map((k) => [k, !everythingOpen])))}>{everythingOpen ? t('structure.collapseAll') : t('structure.expandAll')}</button>
+        <div className="seg" role="radiogroup" aria-label={t('structure.view')}>
+          {(['list', 'map'] as const).map((v) => (
+            <button key={v} role="radio" aria-checked={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{t(`structure.view.${v}`)}</button>
+          ))}
+        </div>
       </StickyBar>
       {roots.length === 0 && loose.length === 0 ? (
         <EmptyState icon="structure" text={t('structure.empty')} />
+      ) : view === 'map' ? (
+        <div className="mind-map fade-in">
+          {roots.length === 0 && <p className="muted small">{t('structure.mapNoRoots')}</p>}
+          {roots.map((r) => <div className="mm-tree" key={r}>{mapNode({ path: r, depth: 0, key: r, seen: new Set([r]) })}</div>)}
+          {loose.length > 0 && <p className="muted small mm-loose">{t('structure.mapLoose', { count: loose.length })}</p>}
+        </div>
       ) : (
         <table className="tree-table">
           <thead>
