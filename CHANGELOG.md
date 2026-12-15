@@ -4,6 +4,32 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-15
+
+MiniVault 2: the same app rebuilt to be smaller and faster (Tauri and Rust instead of Electron),
+with a new look. Your vaults, sign-in and settings are the ones you have, 1.x and 2 can work in
+the same vault at the same time, and you can go back to 1.2.9 at any time. The Mac download is
+about 25 MB instead of 133 MB.
+
+### What is new since 1.2.9
+- **A new look:** the menu in a floating bar at the top with search first (Cmd/Ctrl+K finds files and actions), a calmer design with solid cards and glass only on what floats, an Overview of cards, a calendar for to-dos, Structure as columns, a map or a list, and floating modules for the lists. Settings, This computer, lets you choose the menu at the top or in the sidebar, the colour behind the glass, the glass level, the list density and the modules.
+- **Undo release** for the newest revision, **SolidWorks properties** you can read (and, on Windows with SolidWorks, change), PDF preview, copy and move of several files at once, and to-dos for more than one person.
+- **Google Drive storage (beta)** for the vault's files, with Test connection checking that every version is in the Drive folder and a click to send missing ones again.
+- **The storage figure for GitHub LFS says it is an estimate**, with a link to GitHub's own figure.
+- **Better for screen readers and the keyboard:** each place has its name, the places are one tab stop with arrow keys, and text colours reach 4.5:1.
+- Everything in the betas below, from 2.0.0-beta.1 to 2.0.0-beta.5.
+
+### Fixed since 2.0.0-beta.5
+- **The window buttons on a Mac sit in the middle of the top bar.**
+- **The top bar holds together in a narrow window:** the team's avatars, the vault's name and the search field give way in that order, so nothing sits on top of anything else.
+- **The status colours are back:** green when nothing is waiting, yellow for what is for you, orange for what needs attention, and the same colours on the rows of Test connection.
+- **Test connection for Google Drive:** a plain list of the missing files, a normal button, and wording that reads right for one version.
+
+### Good to know
+- **Windows:** the installer also installs Microsoft Edge WebView2 when it is missing (Windows 11 has it already).
+- **A copy unpacked from the zip** (not installed) is not updated to 2.0 by itself: download the installer and run it. Installed copies update as usual.
+- **Not tried on Windows with SolidWorks by the developer:** changing properties from MiniVault.
+
 ## [2.0.0-beta.5] - 2026-12-15
 
 ### Added

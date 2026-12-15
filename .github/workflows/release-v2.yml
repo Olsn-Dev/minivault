@@ -2,7 +2,8 @@
 #   git tag v2.0.0-beta.1 && git push origin v2.0.0-beta.1
 # Builds the real MiniVault (tauri.release.conf.json, feature real-id) for Windows x64, Windows
 # ARM64 and Apple silicon, packs it under the names 1.2.8's updater looks for
-# (src-tauri/scripts/package.mjs) and makes a **draft** pre-release. A draft is seen by no one and
+# (src-tauri/scripts/package.mjs) and makes a **draft** (a pre-release when the tag has a dash, as
+# v2.0.0-beta.5; a normal release for v2.0.0). A draft is seen by no one and
 # offered by no updater: it is published by hand on GitHub, after checking it.
 # 1.x releases (Electron) are made by release.yml, which skips v2 tags.
 # Dry run: pushing to the branch v2-release-test builds and checks everything, release notes
@@ -172,13 +173,16 @@ jobs:
           node scripts/release-notes.ts "$version" out
           echo "--- release notes"; cat out/release-notes.md
           ls -la out
-      - name: Draft pre-release (published by hand after checking)
+      - name: Draft release (published by hand after checking)
         if: startsWith(github.ref, 'refs/tags/v2.')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A tag with a dash (v2.0.0-beta.5) is a pre-release; v2.0.0 is a normal release.
+          kind="--draft"
+          case "$GITHUB_REF_NAME" in *-*) kind="--draft --prerelease" ;; esac
           gh release create "$GITHUB_REF_NAME" out/*-setup.exe out/*.zip out/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
-            --draft --prerelease \
+            $kind \
             --title "MiniVault $GITHUB_REF_NAME" \
             --notes-file out/release-notes.md
