@@ -13,7 +13,7 @@
 mod board;
 mod storage;
 mod sw;
-pub use storage::{drive_error, StorageFor};
+pub use storage::{drive_error, DriveCheck, MissingObject, StorageFor};
 
 /// Writes custom properties into SolidWorks files (the SolidWorks bridge on Windows, a fake in
 /// tests). Gets absolute files and their properties; answers per file.
@@ -2630,29 +2630,10 @@ impl Vault {
         let mut args = vec!["log", "--all", "--format=", "-p", "-U0", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=AM", "--"];
         args.extend(specs.iter().map(String::as_str));
         let r = self.g(&args)?;
-        let mut order: Vec<String> = Vec::new();
-        let mut seen: HashMap<String, (u64, String)> = HashMap::new();
-        let (mut file, mut oid) = (String::new(), String::new());
-        for line in r.stdout.split('\n') {
-            if let Some(f) = line.strip_prefix("+++ ") {
-                file = f.strip_prefix("b/").unwrap_or(f).trim_end_matches('\t').to_string();
-                oid.clear();
-            } else if let Some(o) = line.strip_prefix("+oid sha256:") {
-                oid = o.trim().to_string();
-            } else if let Some(size) = line.strip_prefix("+size ") {
-                if !oid.is_empty() {
-                    if !seen.contains_key(&oid) {
-                        order.push(oid.clone());
-                        seen.insert(oid.clone(), (size.trim().parse().unwrap_or(0), file.clone()));
-                    }
-                    oid.clear();
-                }
-            }
-        }
+        let pointers = lfs_pointers(&r.stdout);
         let mut by_file: Vec<(String, u64, u64)> = Vec::new();
         let mut lfs_bytes = 0;
-        for o in &order {
-            let (size, p) = &seen[o];
+        for (_, size, p) in &pointers {
             lfs_bytes += size;
             match by_file.iter_mut().find(|e| &e.0 == p) {
                 Some(e) => {
@@ -2665,7 +2646,7 @@ impl Vault {
         by_file.sort_by(|a, b| b.1.cmp(&a.1));
         by_file.truncate(12);
         let files: Vec<Value> = by_file.into_iter().map(|(p, b, v)| json!({ "path": p, "bytes": b, "versions": v })).collect();
-        Ok(json!({ "lfsBytes": lfs_bytes, "versions": order.len(), "files": files }))
+        Ok(json!({ "lfsBytes": lfs_bytes, "versions": pointers.len(), "files": files }))
     }
 
     /// Deletes copies of older versions from this computer (Git LFS prune). Only versions that are
@@ -3150,4 +3131,28 @@ pub fn status_json(s: &VaultStatus) -> Map<String, Value> {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     }
+}
+
+/// Every LFS version that `git log -p` shows as added or changed: (oid, size, path), each oid once,
+/// in the order they appear. Reads the pointer files' `+oid sha256:` and `+size` lines.
+pub(crate) fn lfs_pointers(text: &str) -> Vec<(String, u64, String)> {
+    let mut out: Vec<(String, u64, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let (mut file, mut oid) = (String::new(), String::new());
+    for line in text.split('\n') {
+        if let Some(f) = line.strip_prefix("+++ ") {
+            file = f.strip_prefix("b/").unwrap_or(f).trim_end_matches('\t').to_string();
+            oid.clear();
+        } else if let Some(o) = line.strip_prefix("+oid sha256:") {
+            oid = o.trim().to_string();
+        } else if let Some(size) = line.strip_prefix("+size ") {
+            if !oid.is_empty() {
+                if seen.insert(oid.clone()) {
+                    out.push((oid.clone(), size.trim().parse().unwrap_or(0), file.clone()));
+                }
+                oid.clear();
+            }
+        }
+    }
+    out
 }

@@ -261,6 +261,16 @@ impl DriveClient {
         Ok(file_of(&Self::json(res, "Could not create the Drive folder")?))
     }
 
+    /// Reads the folder: it must exist for this Google account and not be in the trash.
+    pub fn folder_ok(&self, folder_id: &str) -> DRes<()> {
+        let url = format!("/drive/v3/files/{}?fields={}&supportsAllDrives=true", enc(folder_id), enc("id,name,trashed"));
+        let v = Self::json(self.request("GET", &url, &[], None)?, "Could not read the Drive folder")?;
+        if v["trashed"].as_bool() == Some(true) {
+            return Err(DriveError::new(DriveErrorCode::NotFound, "The Drive folder is in the trash", 404));
+        }
+        Ok(())
+    }
+
     /// Gives a team member access to the folder.
     pub fn share(&self, folder_id: &str, email: &str, role: &str) -> DRes<()> {
         let url = format!("/drive/v3/files/{}/permissions?sendNotificationEmail=false", enc(folder_id));

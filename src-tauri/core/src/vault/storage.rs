@@ -9,6 +9,7 @@ use crate::error::Error;
 use crate::git::GitError;
 use regex::Regex;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The transfer agent's settings file in .git.
@@ -32,7 +33,83 @@ pub fn drive_error(stderr: &str) -> Option<Error> {
     None
 }
 
+/// A version the history needs that the Drive folder does not hold for this Google account.
+#[derive(Clone, Debug)]
+pub struct MissingObject {
+    pub oid: String,
+    pub path: String,
+    pub size: u64,
+    /// This computer still has the file, so it can be sent again.
+    pub on_this_computer: bool,
+}
+
+/// What `check_drive` found: every LFS version in the history against the Drive folder.
+#[derive(Clone, Debug, Default)]
+pub struct DriveCheck {
+    pub total: usize,
+    pub found: usize,
+    pub missing: Vec<MissingObject>,
+}
+
+impl DriveCheck {
+    /// For the UI: the counts and the first twenty missing versions (never the file contents).
+    pub fn to_json(&self) -> Value {
+        let list: Vec<Value> = self.missing.iter().take(20)
+            .map(|m| json!({ "oid": &m.oid[..12.min(m.oid.len())], "path": m.path, "size": m.size, "onThisComputer": m.on_this_computer }))
+            .collect();
+        json!({
+            "total": self.total,
+            "found": self.found,
+            "missingCount": self.missing.len(),
+            "fixable": self.missing.iter().filter(|m| m.on_this_computer).count(),
+            "missing": list,
+        })
+    }
+}
+
 impl Vault {
+    /// Every LFS version in the whole history (not only the usual CAD file types): (oid, size, path).
+    fn all_lfs_pointers(&self) -> Res<Vec<(String, u64, String)>> {
+        self.serial(|| {
+            if self.g_soft(&["rev-parse", "--verify", "--quiet", "HEAD"])?.stdout.trim().is_empty() {
+                return Ok(Vec::new());
+            }
+            let r = self.g(&["log", "--all", "--format=", "-p", "-U0", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=AM", "-S", "oid sha256:"])?;
+            Ok(super::lfs_pointers(&r.stdout))
+        })
+    }
+
+    /// Reads, never writes: which versions of the history the Drive folder does not have (as far
+    /// as this Google account can see: with the `drive.file` scope the app only sees files it
+    /// made or was given).
+    pub fn check_drive(&self, client: &DriveClient, folder_id: &str) -> Res<DriveCheck> {
+        let pointers = self.all_lfs_pointers()?;
+        let listed: HashMap<String, Option<u64>> = client.list_objects(folder_id)?.into_iter().map(|f| (f.name, f.size.and_then(|s| s.parse().ok()))).collect();
+        let local: std::collections::HashSet<String> = drive::local_objects(&self.dir.join(".git")).into_iter().map(|(o, _, _)| o).collect();
+        let mut check = DriveCheck { total: pointers.len(), ..Default::default() };
+        for (oid, size, path) in pointers {
+            match listed.get(&oid) {
+                Some(have) if have.is_none_or(|n| n == size) => check.found += 1,
+                _ => {
+                    let on_this_computer = local.contains(&oid);
+                    check.missing.push(MissingObject { oid, path, size, on_this_computer });
+                }
+            }
+        }
+        Ok(check)
+    }
+
+    /// Sends the missing versions this computer still has to the Drive folder. Returns how many
+    /// were sent and how many are still missing afterwards.
+    pub fn resend_to_drive(&self, client: &DriveClient, folder_id: &str, on_progress: &mut dyn FnMut(usize, usize)) -> Res<(usize, usize)> {
+        let before = self.check_drive(client, folder_id)?;
+        let missing: std::collections::HashSet<&str> = before.missing.iter().map(|m| m.oid.as_str()).collect();
+        let objects: Vec<_> = drive::local_objects(&self.dir.join(".git")).into_iter().filter(|(o, _, _)| missing.contains(o.as_str())).collect();
+        let (sent, _) = drive::copy_objects_to_drive(client, folder_id, &objects, on_progress)?;
+        let after = self.check_drive(client, folder_id)?;
+        Ok((sent, after.missing.len()))
+    }
+
     /// Writes or removes the agent settings, as this computer's storage says.
     pub(super) fn configure_storage(&self) -> Res<()> {
         let cfg_file = self.dir.join(".git").join(DRIVE_CONFIG_FILE);

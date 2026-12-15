@@ -26,6 +26,7 @@
 //     fake Google Drive, shared with bertil; later vault-call/vault-edit with "drive":true use it
 //   {"cmd":"drive-approve","userCode":"...","login":"anna"}   approve a Google sign-in code
 //   {"cmd":"drive-objects"}   the objects (oids) in that vault's Drive folder
+//   {"cmd":"drive-forget","oid":"..."}   removes one object from that Drive folder (as if it was deleted there)
 // Fake Google Drive tokens are written to <root>/<user>-google.json ("gtok-<user>").
 // Users: anna (1), bertil (2); organization: team. Stops when stdin closes.
 import fsp from 'node:fs/promises';
@@ -180,6 +181,11 @@ async function handle(line: string) {
     if (c.cmd === 'vault-fixture') return console.log(JSON.stringify({ ok: true, ...(await vaultFixture(c.root)) }));
     if (c.cmd === 'drive-vault') return console.log(JSON.stringify({ ok: true, ...(await driveVault(c.root)) }));
     if (c.cmd === 'drive-objects') return console.log(JSON.stringify({ ok: true, objects: drive.objectsIn(driveFolder).map((o) => o.name).sort(), lfs: lfs.objects.size }));
+    if (c.cmd === 'drive-forget') {
+      const f = [...drive.files.values()].find((x) => x.parents.includes(driveFolder) && x.name === c.oid);
+      if (f) drive.files.delete(f.id);
+      return console.log(JSON.stringify({ ok: true, removed: Boolean(f) }));
+    }
     if (c.cmd === 'vault-more') return console.log(JSON.stringify({ ok: true, ...(await vaultMore()) }));
     if (c.cmd === 'vault-clone') {
       await Vault.clone(path.join(root, 'vault.git'), c.dir, vaultOpts(c.user), c.folders ?? undefined, c.viewOnly === true);

@@ -139,6 +139,7 @@ pub const PORTED: &[&str] = &[
     "switchToGitHub",
     "driveProgress",
     "shareDriveFolder",
+    "fixDriveObjects",
     "openDriveFolder",
     "setMenuState",
     "diagnostics",
@@ -850,6 +851,7 @@ impl App {
                 self.drive_client()?.share(folder, &address, "writer")?;
                 Ok(Value::Null)
             }),
+            "fixDriveObjects" => self.wrap(|| self.fix_drive_objects()),
             "openDriveFolder" => self.wrap(|| {
                 let s = self.require_vault()?.board()?.0.storage;
                 let Some(folder) = s["folderId"].as_str().filter(|_| s["kind"] == "google-drive") else { return Err(Error::app("err.driveNotUsed")) };
@@ -1401,25 +1403,81 @@ impl App {
     /// Sign-in, the repository, downloading and the lock list, each timed (for troubleshooting).
     fn test_connection(&self) -> Value {
         let mut steps = Vec::new();
-        let mut step = |name: &str, run: &dyn Fn() -> Res<()>| {
+        let mut step = |name: &str, run: &dyn Fn() -> Res<Value>| -> bool {
             let started = std::time::Instant::now();
             let r = run();
-            let mut s = json!({ "name": name, "ok": r.is_ok(), "ms": started.elapsed().as_millis() as u64 });
-            if let Err(e) = r {
-                s["error"] = e.info();
+            let ok = r.is_ok();
+            let mut s = json!({ "name": name, "ok": ok, "ms": started.elapsed().as_millis() as u64 });
+            match r {
+                Ok(d) if !d.is_null() => s["detail"] = d,
+                Ok(_) => {}
+                Err(e) => s["error"] = e.info(),
             }
             steps.push(s);
+            ok
         };
-        step("signIn", &|| self.github.get_user(&self.require_token()?).map(|_| ()).map_err(Into::into));
+        step("signIn", &|| self.github.get_user(&self.require_token()?).map(|_| Value::Null).map_err(Into::into));
         if self.vault.lk().is_some() {
             step("repo", &|| {
                 let (o, r) = self.vault_ref()?;
-                self.github.team(&self.require_token()?, &o, &r).map(|_| ()).map_err(Into::into)
+                self.github.team(&self.require_token()?, &o, &r).map(|_| Value::Null).map_err(Into::into)
             });
-            step("fetch", &|| self.require_vault()?.fetch());
-            step("locks", &|| self.require_vault()?.locks().map(|_| ()));
+            step("fetch", &|| self.require_vault()?.fetch().map(|_| Value::Null));
+            step("locks", &|| self.require_vault()?.locks().map(|_| Value::Null));
+            // Only where the vault keeps its files in Google Drive: signed in, the folder, and every
+            // version of the history in it. Reads only; fixing is a separate click (fixDriveObjects).
+            let folder = self.vault.lk().as_ref().and_then(|(v, _)| v.board().ok()).and_then(|(b, _)| {
+                (b.storage["kind"] == "google-drive").then(|| b.storage["folderId"].as_str().map(str::to_string)).flatten()
+            });
+            if let Some(folder) = folder {
+                let signed_in = step("google", &|| {
+                    self.drive_client()?.me()?;
+                    Ok(Value::Null)
+                });
+                let folder_ok = signed_in
+                    && step("driveFolder", &|| {
+                        self.drive_client()?.folder_ok(&folder)?;
+                        Ok(Value::Null)
+                    });
+                if folder_ok {
+                    let started = std::time::Instant::now();
+                    let found = (|| -> Res<crate::vault::DriveCheck> { self.require_vault()?.check_drive(&self.drive_client()?, &folder) })();
+                    let mut s = json!({ "name": "driveObjects", "ms": started.elapsed().as_millis() as u64 });
+                    match found {
+                        Ok(c) => {
+                            s["ok"] = json!(c.missing.is_empty());
+                            s["detail"] = c.to_json();
+                            if !c.missing.is_empty() {
+                                let params = json!({ "count": c.missing.len(), "total": c.total });
+                                s["error"] = Error::App { key: "err.driveObjectsMissing".into(), params: params.as_object().cloned().unwrap_or_default() }.info();
+                            }
+                        }
+                        Err(e) => {
+                            s["ok"] = json!(false);
+                            s["error"] = e.info();
+                        }
+                    }
+                    steps.push(s);
+                }
+            }
         }
         json!(steps)
+    }
+
+    /// Sends the versions the Drive folder is missing, that this computer still has, to the folder.
+    fn fix_drive_objects(&self) -> Res<Value> {
+        let v = self.require_vault()?;
+        let s = v.board()?.0.storage;
+        let Some(folder) = s["folderId"].as_str().filter(|_| s["kind"] == "google-drive") else { return Err(Error::app("err.driveNotUsed")) };
+        if self.drive_copy.lk().0 {
+            return Err(Error::app("err.driveBusy"));
+        }
+        let client = self.drive_client()?;
+        *self.drive_copy.lk() = (true, 0, 0);
+        let r = v.resend_to_drive(&client, folder, &mut |done, total| *self.drive_copy.lk() = (true, done, total));
+        self.drive_copy.lk().0 = false;
+        let (sent, still_missing) = r?;
+        Ok(json!({ "sent": sent, "stillMissing": still_missing }))
     }
 
     /// Carries out an admin's release request for one of my check-outs.

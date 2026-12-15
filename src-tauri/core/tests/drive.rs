@@ -151,3 +151,55 @@ fn the_agent_speaks_the_git_lfs_protocol_and_reports_drive_errors() {
     assert_eq!(drive_error(msg).unwrap().info()["key"], "err.driveNotSignedIn", "{msg}");
     assert_eq!(drive_error("MiniVault: Google Drive is full (x)").unwrap().info()["key"], "err.driveFull");
 }
+
+#[test]
+fn the_drive_check_finds_deleted_versions_and_sending_again_puts_them_back() {
+    setup();
+    let mut gh = FakeGitHub::start();
+    let dir = TempDir::new("mv2-drive-check");
+    let d = dir.path().to_path_buf();
+    let fx = gh.cmd(json!({ "cmd": "drive-vault", "root": d }));
+    let folder = fx["folderId"].as_str().unwrap().to_string();
+    let bare = fx["bare"].as_str().unwrap();
+    let bertil = Vault::clone_with_storage(bare, &d.join("bertil"), opts(&gh, &d, "bertil"), None, false, Some(storage_for(&gh, &d, "bertil"))).unwrap();
+    let client = DriveClient::new(Some(gh.drive.as_str()), &d.join("bertil-google.json"), None);
+
+    // Everything the history needs is in the folder.
+    let all = bertil.check_drive(&client, &folder).unwrap();
+    assert_eq!((all.total, all.found, all.missing.len()), (2, 2, 0), "{:?}", all.to_json());
+
+    // Someone deletes one version in Drive: the check names it, and this computer still has it.
+    let objects = gh.cmd(json!({ "cmd": "drive-objects" }));
+    let oids: Vec<String> = objects["objects"].as_array().unwrap().iter().map(|o| o.as_str().unwrap().to_string()).collect();
+    assert_eq!(gh.cmd(json!({ "cmd": "drive-forget", "oid": oids[0] }))["removed"], true);
+    let one = bertil.check_drive(&client, &folder).unwrap();
+    assert_eq!((one.found, one.missing.len()), (1, 1));
+    assert_eq!(one.missing[0].oid, oids[0]);
+    assert!(one.missing[0].on_this_computer);
+    assert!(one.missing[0].path.ends_with(".sldprt"), "the report names the file: {}", one.missing[0].path);
+    let j = one.to_json();
+    assert_eq!((j["missingCount"].as_u64(), j["fixable"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(j["missing"][0]["oid"].as_str().unwrap().len(), 12, "only a short id goes to the screen");
+
+    // Sending again from this computer fixes it.
+    let (sent, still) = bertil.resend_to_drive(&client, &folder, &mut |_, _| {}).unwrap();
+    assert_eq!((sent, still), (1, 0));
+    assert!(gh.cmd(json!({ "cmd": "drive-objects" }))["objects"].as_array().unwrap().contains(&json!(oids[0])));
+    assert_eq!(bertil.check_drive(&client, &folder).unwrap().missing.len(), 0);
+
+    // Both deleted, and this computer has lost one of them: only the other can be sent.
+    for o in &oids {
+        gh.cmd(json!({ "cmd": "drive-forget", "oid": o }));
+    }
+    let local = drive::local_objects(&d.join("bertil/.git"));
+    std::fs::remove_file(&local.iter().find(|(o, _, _)| *o == oids[1]).unwrap().1).unwrap();
+    let two = bertil.check_drive(&client, &folder).unwrap();
+    assert_eq!(two.missing.len(), 2);
+    assert_eq!(two.to_json()["fixable"], 1);
+    let (sent, still) = bertil.resend_to_drive(&client, &folder, &mut |_, _| {}).unwrap();
+    assert_eq!((sent, still), (1, 1), "the version nobody here has stays missing, and is reported as such");
+
+    // The folder itself: fine, and gone.
+    assert!(client.folder_ok(&folder).is_ok());
+    assert!(client.folder_ok("no-such-folder").is_err());
+}
