@@ -1959,8 +1959,9 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
   /* Solid stand-ins for the clear-glass tokens that buttons, figures and chips read. */
   --lg-fill: var(--surface); --lg-sheen: linear-gradient(transparent, transparent); --lg-rim: var(--line);
   --lg-shadow: var(--shadow-1); --lg-shadow-hover: var(--shadow-2); --lg-blur: none;
-  /* Secondary text reaches 4.5:1 on the page background. */
+  /* Text colours reach 4.5:1 on the page, on cards and on their own light tint (chips). */
   --faint: #66666e;
+  --green: #147739; --yellow: #856300; --orange: #b83e0b; --red: #c82020; --blue: #1c5cea;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -1969,6 +1970,8 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
     --shadow-3: 0 14px 36px rgba(0, 0, 0, 0.6);
     --lg-fill: var(--surface); --lg-sheen: linear-gradient(transparent, transparent); --lg-rim: var(--line);
     --lg-shadow: var(--shadow-1); --lg-shadow-hover: var(--shadow-2); --lg-blur: none;
+    --faint: #8f8f97;
+    --green: #22c55e; --yellow: #facc15; --orange: #f59e0b; --red: #f26969; --blue: #5a96f9;
   }
 }
 :root[data-theme="dark"] {
