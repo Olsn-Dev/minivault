@@ -948,6 +948,10 @@ body { background: var(--backdrop); background-attachment: fixed; }
   }
 }
 
+/* Settings, Background colour off: the backdrop is the plain background in light and dark, so
+ * the glass frosts a flat surface. (data-backdrop is set on the root by Prefs.tsx.) */
+:root[data-backdrop="plain"] { --backdrop: var(--bg); }
+
 /* The figures: glass tiles. */
 .figures { gap: 10px; }
 .figure, .figure:first-child, .figure:last-child {

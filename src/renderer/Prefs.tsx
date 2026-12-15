@@ -102,6 +102,32 @@ export function ModulesPicker() {
   );
 }
 
+const BACKDROP_KEY = 'mv.backdrop';
+/** The colour field behind the glass: on unless turned off in Settings. */
+export const loadBackdrop = (): boolean => localStorage.getItem(BACKDROP_KEY) !== 'plain';
+export function applyBackdrop(colour: boolean): void {
+  if (colour) delete document.documentElement.dataset.backdrop;
+  else document.documentElement.dataset.backdrop = 'plain';
+}
+
+/** Coloured or plain background behind the glass, chosen in Settings (this computer only). */
+export function BackdropPicker() {
+  const { t } = useI18n();
+  const [colour, setColour] = useState(loadBackdrop);
+  const change = (next: boolean) => {
+    setColour(next);
+    applyBackdrop(next);
+    localStorage.setItem(BACKDROP_KEY, next ? 'colour' : 'plain');
+  };
+  return (
+    <div className="seg fit" role="radiogroup" aria-label={t('backdrop.title')}>
+      {([true, false] as const).map((k) => (
+        <button key={String(k)} role="radio" aria-checked={colour === k} className={colour === k ? 'on' : ''} onClick={() => change(k)}>{t(k ? 'backdrop.on' : 'backdrop.off')}</button>
+      ))}
+    </div>
+  );
+}
+
 const DENSITY_KEY = 'mv.density';
 export type Density = 'comfortable' | 'compact';
 export const loadDensity = (): Density => (localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable');
