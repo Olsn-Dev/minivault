@@ -1993,3 +1993,9 @@ tr.file.selected td:first-child { box-shadow: none; }
 :root[data-layout="top"] .page-head, :root[data-layout="top"] .toolbar { padding-left: 10px; padding-right: 10px; }
 :root[data-layout="top"] .content { padding-left: 0; padding-right: 10px; }
 :root[data-layout="top"] .actionbar { left: 10px; right: 10px; }
+/* The sidebar layout gets the same quiet places as the bar: neutral icons, a grey selected pill. */
+.sidebar .tile, .nav-btn .tile { background: none; box-shadow: none; color: var(--muted); border-radius: 0; }
+.sidebar .vault-tabs .tab:hover:not(:disabled) .tile, .sidebar .vault-tabs .tab.on .tile, .nav-btn:hover:not(:disabled) .tile { color: var(--text); }
+.sidebar .vault-tabs .tab.on, .sidebar .vault-tabs .tab.on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
