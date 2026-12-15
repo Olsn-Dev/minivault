@@ -258,8 +258,7 @@ function NoteItem({ note, actions, extra }: { note: Note; actions: NoteActions; 
         )}
         <b>{actions.name(note.author)}</b>
         <span className="muted small">{when(note.createdAt)}</span>
-        {note.todo && <span className={note.done ? 'tag ok' : 'tag info'}>{note.done ? t('notes.done') : t('notes.todo')}</span>}
-        {note.todo && who.length > 0 && <span className="tag">→ {who.map((l) => (l === actions.me ? t('todo.you') : actions.name(l))).join(', ')}</span>}
+        {note.todo && who.length > 0 && <span className="assignee">→ {who.map((l) => (l === actions.me ? t('todo.you') : actions.name(l))).join(', ')}</span>}
         {note.todo && !note.done && note.due && <DueTag due={note.due} />}
         <span className="spacer" />
         {note.todo && !note.done && <button className="link small" onClick={() => setEditing(!editing)}>{t('todo.change')}</button>}

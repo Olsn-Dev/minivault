@@ -140,8 +140,8 @@ export function LayoutPicker() {
 }
 
 const BACKDROP_KEY = 'mv.backdrop';
-/** The colour field behind the glass: on unless turned off in Settings. */
-export const loadBackdrop = (): boolean => localStorage.getItem(BACKDROP_KEY) !== 'plain';
+/** The colour field behind the glass: off unless turned on in Settings. */
+export const loadBackdrop = (): boolean => localStorage.getItem(BACKDROP_KEY) === 'colour';
 export function applyBackdrop(colour: boolean): void {
   if (colour) delete document.documentElement.dataset.backdrop;
   else document.documentElement.dataset.backdrop = 'plain';

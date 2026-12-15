@@ -1432,11 +1432,11 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   /** The places (tabs): the same buttons in the sidebar and in the bar at the top. */
   const renderTabs = (forTop: boolean) => (
     (['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={forTop || narrowSide ? t(`tab.${k}`) : undefined}>
+            <button key={k} role="tab" aria-selected={tab === k} aria-label={t(`tab.${k}`)} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={forTop || narrowSide ? t(`tab.${k}`) : undefined}>
               <TileIcon name={k} />
               <span className="tab-label">{t(`tab.${k}`)}</span>
               {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
-              {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
+              {k === 'todo' && forMeCount > 0 ? <span className="badge new" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
               {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
               {k === 'comments' && unread.total > 0 ? <span className="badge new" title={t('unread.count', { count: unread.total })}>{unread.total}</span> : null}
               {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
@@ -1515,7 +1515,9 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
             <div className="top-brand" title={`${vault.owner}/${vault.repo} \u00b7 ${vault.dir}`}>
               <img src="logo-v2.svg" alt="" />
               <span className="top-brand-name">{vault.repo}</span>
-              <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
+              <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} role="img"
+                aria-label={offline ? t('vault.offlineTitle') : status?.pending ? t('vault.pendingTitle') : t('presence.online')}
+                title={offline ? t('vault.offlineTitle') : status?.pending ? t('vault.pendingTitle') : t('presence.online')} />
             </div>
             <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
             <button className="icon-btn" onClick={() => setPanel({ kind: 'settings' })} title={t('action.settings')} aria-label={t('action.settings')}><Icon name="settings" /></button>
@@ -1530,7 +1532,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         </header>
       )}
 
-      <div className={`main${tab === 'overview' ? ' on-overview' : ''}${sel.length ? '' : ' no-selection'}`}>
+      <div className={`main${tab === 'overview' ? ' on-overview' : ''}${sel.length ? '' : ' no-selection'}${tab === 'files' || tab === 'structure' ? '' : ' no-toolbar'}`}>
       <header className="page-head">
         <div className="page-title">
           <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
