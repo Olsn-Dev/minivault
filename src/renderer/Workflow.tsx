@@ -695,9 +695,12 @@ function ConnectionTest() {
       {note && <div className="muted small" role="status">{note}</div>}
       {steps && (
         <ul className="conn-steps">
-          {steps.map((s) => (
-            <li key={s.name} className={s.ok ? 'ok' : 'bad'}>
-              <span className="conn-mark" aria-hidden>{s.ok ? '✓' : '✕'}</span>
+          {steps.map((s) => {
+            // Green: works. Yellow: something is missing that this computer can send again. Red: it fails.
+            const level = s.ok ? 'ok' : s.detail && s.detail.fixable > 0 && s.detail.fixable === s.detail.missingCount ? 'warn' : 'bad';
+            return (
+            <li key={s.name} className={level}>
+              <span className="conn-mark" aria-hidden>{level === 'ok' ? '✓' : level === 'warn' ? '!' : '✕'}</span>
               <span className="grow">{t(`settings.test.${s.name}`)}</span>
               <span className="muted small">{(s.ms / 1000).toFixed(1)} s</span>
               {s.error && <div className="conn-error small">{tErr(s.error)}</div>}
@@ -724,7 +727,8 @@ function ConnectionTest() {
                 </div>
               )}
             </li>
-          ))}
+            );
+          })}
           {steps.every((s) => s.ok) && <li className="muted small">{t('settings.testAllOk')}</li>}
         </ul>
       )}

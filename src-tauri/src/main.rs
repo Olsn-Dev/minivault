@@ -470,7 +470,7 @@ fn main() {
                 b = b
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
                     .hidden_title(true)
-                    .traffic_light_position(tauri::LogicalPosition::new(20.0, 28.0));
+                    .traffic_light_position(tauri::LogicalPosition::new(20.0, 31.0));
             }
             b = match &saved {
                 Some(s) => b.position(s.x, s.y).maximized(s.maximized),

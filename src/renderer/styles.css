@@ -745,12 +745,18 @@ th.col-head:hover .col-resize::after { background: var(--line-strong); }
 
 /* Test connection */
 .conn-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.conn-steps li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.conn-steps > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: var(--r-sm); }
 .conn-mark { width: 1.2em; text-align: center; font-weight: 600; }
-.conn-steps li.ok .conn-mark { color: var(--green); }
-.conn-steps li.bad .conn-mark { color: var(--red); }
+.conn-steps > li.ok { background: color-mix(in srgb, var(--green) 7%, transparent); }
+.conn-steps > li.warn { background: color-mix(in srgb, var(--yellow) 10%, transparent); }
+.conn-steps > li.bad { background: color-mix(in srgb, var(--red) 8%, transparent); }
+.conn-steps > li.ok .conn-mark { color: var(--green); }
+.conn-steps > li.warn .conn-mark { color: var(--yellow); }
+.conn-steps > li.bad .conn-mark { color: var(--red); }
 .conn-detail { flex-basis: 100%; padding-left: calc(1.2em + 8px); display: grid; gap: 4px; }
-.conn-detail ul { margin: 0; padding-left: 18px; }
+.conn-detail ul { margin: 0; padding-left: 18px; list-style: disc; }
+.conn-detail li { display: list-item; padding: 0; background: none; border: 0; box-shadow: none; border-radius: 0; }
+.conn-detail button { justify-self: start; }
 .conn-detail p { margin: 0; }
 .conn-error { flex-basis: 100%; padding-left: calc(1.2em + 8px); color: var(--red); }
 
@@ -1846,7 +1852,7 @@ tr.module-gap { display: none; }
 
 /* Overview (D8): a figure that is 0 is quiet, so the ones that need something stand out. */
 .ov-tile.zero .fig-text b { color: var(--faint); font-weight: 500; }
-.ov-tile.zero .fig-icon { filter: saturate(0.35); opacity: 0.75; }
+.ov-tile.zero .fig-icon { opacity: 0.9; }
 
 /* A long file name is cut with … instead of pushing the other columns out of the window
    (seen on Windows with long PDF names). max-width: 0 lets the cell shrink below its text; the
@@ -1913,16 +1919,24 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 .topbar .my-status { flex: none; }
 .topbar .my-status-text { display: none; }
 .topbar .my-status-btn { padding: 2px; min-height: 0; }
-/* The places show only their icon (the selected one its name too) until the window is wide. */
-@media (max-width: 1500px) {
+/* The bar collapses by its own width, in this order, so nothing can sit on top of anything else:
+ * 1. below 1620 px only the selected place shows its name; 2. below 1260 px the team's avatars
+ * go; 3. below 1150 px the vault's name goes and the search field becomes an icon. At the
+ * smallest window (820 px) everything left fits. */
+.topbar { container-type: inline-size; container-name: topbar; }
+.topbar .vault-tabs { flex: 1 1 0; min-width: 0; }
+@container topbar (max-width: 1619px) {
   .topbar .vault-tabs .tab:not(.on) { padding: 0 9px; }
   .topbar .vault-tabs .tab:not(.on) .tab-label { display: none; }
-  .topbar .vault-tabs .tab:not(.on) .badge { position: absolute; top: -1px; right: -1px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: var(--fs-xs); line-height: 16px; }
+  .topbar .vault-tabs .tab:not(.on) .badge { position: absolute; top: -1px; right: -1px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
   .topbar .vault-tabs .tab:not(.on) .badge + .badge { display: none; }
 }
-@media (max-width: 1100px) {
+@container topbar (max-width: 1259px) {
+  .topbar .presence-strip { display: none; }
+}
+@container topbar (max-width: 1149px) {
   .top-search { width: 34px; padding: 0; justify-content: center; }
-  .top-search-text, .top-search kbd, .top-brand-name, .topbar .presence-strip { display: none; }
+  .top-search-text, .top-search kbd, .top-brand-name { display: none; }
 }
 /* The title is the selected place in the bar; nothing is left of the head when there are no figures. */
 :root[data-layout="top"] .page-head { padding: 10px 24px 4px; }
@@ -1933,9 +1947,6 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 :root[data-layout="top"] .figure b { font-size: var(--fs-num); }
 :root[data-layout="top"] .figure span { font-size: var(--fs-sm); }
 :root[data-layout="top"] .fig-icon { border-radius: 50%; }
-:root[data-layout="top"] .fig-icon.tone-blue, :root[data-layout="top"] .fig-icon.tone-green, :root[data-layout="top"] .fig-icon.tone-yellow {
-  color: var(--muted); background: var(--glass-chip); box-shadow: inset 0 0 0 1px var(--glass-line);
-}
 :root[data-layout="top"] .toolbar button, :root[data-layout="top"] .toolbar input[type=search], :root[data-layout="top"] .actionbar button { border-radius: 999px; }
 :root[data-layout="top"] .toolbar { padding-top: 8px; padding-bottom: 10px; }
 /* Menus that open from the bar are solid: never glass on glass. */
@@ -1978,7 +1989,6 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 /* Active filter chips and the selected place are neutral; blue means mine, never decoration. */
 .chip { background: var(--surface-3); border-color: var(--line-strong); box-shadow: none; }
 .figure, .toolbar button:not(.primary), .toolbar input[type=search] { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-1); -webkit-backdrop-filter: none; backdrop-filter: none; }
-.figure .fig-icon, .fig-icon.tone-blue, .fig-icon.tone-green, .fig-icon.tone-yellow { color: var(--muted); background: var(--surface-2); box-shadow: none; }
 .figure:hover:not(:disabled) { background: var(--surface); box-shadow: var(--shadow-2); }
 /* One primary action, and only where it belongs: the file toolbar is for Files and Structure. */
 .main.no-toolbar > .toolbar { display: none; }
@@ -1996,3 +2006,7 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 .sidebar .vault-tabs .tab.on, .sidebar .vault-tabs .tab.on:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: inset 0 0 0 1px var(--glass-line); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
+/* A figure that is not zero takes the colour of its meaning (orange: attention, yellow: mine, blue: open). */
+.ov-tile:not(.zero):has(.fig-icon.tone-orange) .fig-text b { color: var(--orange); }
+.ov-tile:not(.zero):has(.fig-icon.tone-yellow) .fig-text b { color: var(--yellow); }
+.ov-tile:not(.zero):has(.fig-icon.tone-blue) .fig-text b { color: var(--blue); }
