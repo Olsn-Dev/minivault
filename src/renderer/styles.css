@@ -1929,8 +1929,8 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 /* The title is the selected place in the bar; nothing is left of the head when there are no figures. */
 :root[data-layout="top"] .page-head { padding: 10px 24px 4px; }
 :root[data-layout="top"][data-titlebar="overlay"] .page-head { padding-top: 10px; }
-:root[data-layout="top"] .page-head > .page-title { display: none; }
-:root[data-layout="top"] .page-head:not(:has(.figures)) { display: none; }
+:root[data-layout="top"] .page-head > .page-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root[data-layout="top"] .page-head:not(:has(.figures)) { padding: 0; min-height: 0; height: 0; row-gap: 0; }
 /* Bigger figures, one calm icon style, pill controls. */
 :root[data-layout="top"] .figure b { font-size: var(--fs-num); }
 :root[data-layout="top"] .figure span { font-size: var(--fs-sm); }
@@ -1986,3 +1986,7 @@ tr.file.selected td:first-child { box-shadow: none; }
 .note.forme { box-shadow: none; background: color-mix(in srgb, var(--blue) 6%, transparent); }
 .comment-row.new { box-shadow: none; background: color-mix(in srgb, var(--blue) 6%, transparent); }
 .note-head .assignee { color: var(--muted); font-size: var(--fs-sm); }
+/* Top layout: the bar, the figures, the toolbar and the lists share one left and right edge. */
+:root[data-layout="top"] .page-head, :root[data-layout="top"] .toolbar { padding-left: 10px; padding-right: 10px; }
+:root[data-layout="top"] .content { padding-left: 0; padding-right: 10px; }
+:root[data-layout="top"] .actionbar { left: 10px; right: 10px; }
