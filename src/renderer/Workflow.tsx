@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { FileEntry, HistoryEntry } from '../core/vault.ts';
 import type { BoardSettings, Change, ChangeStatus, Note } from '../core/notes.ts';
 import { changeTarget } from '../shared/targets.ts';
+import { formatBytes } from '../core/limits.ts';
 import { reviewState, type Review } from '../core/workflow.ts';
 import { description, partNumber, versionLabel } from '../core/labels.ts';
 import type { ConnectionStep, ErrorInfo, PresenceMode, PropertyNames, VersionView } from '../shared/api.ts';
@@ -658,6 +659,8 @@ function ConnectionTest() {
   const [steps, setSteps] = useState<ConnectionStep[] | null>(null);
   const [running, setRunning] = useState(false);
   const [failed, setFailed] = useState<ErrorInfo | null>(null);
+  const [fixing, setFixing] = useState<{ done: number; total: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   async function go() {
     setRunning(true);
     setSteps(null);
@@ -667,13 +670,29 @@ function ConnectionTest() {
     if (r.ok) setSteps(r.value);
     else setFailed(r.error);
   }
+  /** Sends the Drive versions this computer still has; then tests again. */
+  async function fixDrive(count: number) {
+    setNote(null);
+    setFixing({ done: 0, total: count });
+    const timer = setInterval(async () => {
+      const p = await mv.driveProgress();
+      if (p.running) setFixing({ done: p.done, total: p.total });
+    }, 500);
+    const r = await mv.fixDriveObjects();
+    clearInterval(timer);
+    setFixing(null);
+    if (r.ok) setNote(t('settings.test.driveFixed', { sent: r.value.sent, still: r.value.stillMissing }));
+    else setFailed(r.error);
+    await go();
+  }
   return (
     <div className="stack" style={{ gap: 6 }}>
       <div className="row">
         <span className="grow muted small">{t('settings.testHint')}</span>
-        <button onClick={() => void go()} disabled={running}>{running ? t('settings.testing') : t('settings.test')}</button>
+        <button onClick={() => void go()} disabled={running || fixing !== null}>{running ? t('settings.testing') : t('settings.test')}</button>
       </div>
       {failed && <div className="warnbox" role="alert">{tErr(failed)}</div>}
+      {note && <div className="muted small" role="status">{note}</div>}
       {steps && (
         <ul className="conn-steps">
           {steps.map((s) => (
@@ -682,6 +701,28 @@ function ConnectionTest() {
               <span className="grow">{t(`settings.test.${s.name}`)}</span>
               <span className="muted small">{(s.ms / 1000).toFixed(1)} s</span>
               {s.error && <div className="conn-error small">{tErr(s.error)}</div>}
+              {s.name === 'driveObjects' && s.detail && (
+                <div className="conn-detail small">
+                  <div>{t('settings.test.driveFound', { found: s.detail.found, total: s.detail.total })}</div>
+                  {s.detail.missing.length > 0 && (
+                    <>
+                      <div className="muted">{t('settings.test.driveMissingTitle')}</div>
+                      <ul>
+                        {s.detail.missing.slice(0, 5).map((m) => (
+                          <li key={m.oid}>{m.path} <span className="muted">({formatBytes(m.size)}{m.onThisComputer ? '' : `, ${t('settings.test.driveNotHere')}`})</span></li>
+                        ))}
+                      </ul>
+                      {s.detail.missingCount > 5 && <div className="muted">{t('settings.test.driveMore', { count: s.detail.missingCount - 5 })}</div>}
+                      <p className="muted">{t('settings.test.driveWhy')}</p>
+                      {s.detail.fixable > 0 && (
+                        <button onClick={() => void fixDrive(s.detail!.fixable)} disabled={fixing !== null || running}>
+                          {fixing ? t('settings.test.driveFixing', { done: fixing.done, total: fixing.total }) : t('settings.test.driveFix', { count: s.detail.fixable })}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </li>
           ))}
           {steps.every((s) => s.ok) && <li className="muted small">{t('settings.testAllOk')}</li>}

@@ -749,6 +749,9 @@ th.col-head:hover .col-resize::after { background: var(--line-strong); }
 .conn-mark { width: 1.2em; text-align: center; font-weight: 600; }
 .conn-steps li.ok .conn-mark { color: var(--green); }
 .conn-steps li.bad .conn-mark { color: var(--red); }
+.conn-detail { flex-basis: 100%; padding-left: calc(1.2em + 8px); display: grid; gap: 4px; }
+.conn-detail ul { margin: 0; padding-left: 18px; }
+.conn-detail p { margin: 0; }
 .conn-error { flex-basis: 100%; padding-left: calc(1.2em + 8px); color: var(--red); }
 
 /* ----- 1.2.3 polish ----- */

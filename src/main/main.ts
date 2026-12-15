@@ -956,6 +956,11 @@ const api: MiniVaultApi = {
       if (s.kind !== 'google-drive' || !s.folderId) throw new VaultError('err.driveNotUsed');
       await driveClient().share(s.folderId, address, 'writer');
     }),
+  fixDriveObjects: () =>
+    wrap(async () => {
+      // The Drive check is in MiniVault 2 only.
+      throw new VaultError('err.driveNotUsed');
+    }),
   openDriveFolder: () =>
     wrap(async () => {
       const s = (await requireVault().board()).storage;

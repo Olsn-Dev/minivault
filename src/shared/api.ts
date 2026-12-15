@@ -75,11 +75,23 @@ export interface MyStatus {
 
 /** A link to a file in a vault, opened from outside (minivault://open?vault=owner/repo&file=path). */
 /** One step of "Test connection". */
+/** The Google Drive check of Test connection: the history's versions against the Drive folder. */
+export interface DriveCheckDetail {
+  total: number;
+  found: number;
+  missingCount: number;
+  /** How many of the missing versions this computer still has, so they can be sent again. */
+  fixable: number;
+  /** The first missing versions (a short id, the file, its size). */
+  missing: { oid: string; path: string; size: number; onThisComputer: boolean }[];
+}
+
 export interface ConnectionStep {
-  name: 'signIn' | 'repo' | 'fetch' | 'locks';
+  name: 'signIn' | 'repo' | 'fetch' | 'locks' | 'google' | 'driveFolder' | 'driveObjects';
   ok: boolean;
   ms: number;
   error?: ErrorInfo;
+  detail?: DriveCheckDetail;
 }
 
 export interface FileLink {
@@ -325,6 +337,8 @@ export interface MiniVaultApi {
   switchToGitHub(): Promise<Result<{ objects: number }>>;
   /** Gives a team member's Google account access to the vault's Drive folder. */
   shareDriveFolder(email: string): Promise<Result<void>>;
+  /** Sends the versions the Drive folder is missing, that this computer still has, to the folder. */
+  fixDriveObjects(): Promise<Result<{ sent: number; stillMissing: number }>>;
   openDriveFolder(): Promise<Result<void>>;
   /** Shows a file under an assembly in MiniVault only (the assembly file is not changed). */
   addLink(assembly: string, path: string, quantity: number): Promise<Result<void>>;
@@ -395,7 +409,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings',
   'googleStatus', 'startGoogleSignIn', 'waitGoogleSignIn', 'cancelGoogleSignIn', 'openGoogleSignInPage', 'googleSignOut',
-  'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
+  'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'fixDriveObjects', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
   'dismissIssue', 'undismissIssue',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',
