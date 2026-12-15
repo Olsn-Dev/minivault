@@ -4,6 +4,23 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0-beta.5] - 2026-12-15
+
+### Added
+- **The menu at the top:** a floating bar with search first, then the places (Overview, Files, Structure, To-do, Calendar, Comments, Changes, Activity, Check), then your vault, status and Settings. The search button opens the command palette (Cmd/Ctrl+K), which finds files and actions. Only the selected place shows its name until the window is wide (1500 px); the others show their icon and name on hover. Settings, This computer, Layout, goes back to the menu in the sidebar.
+
+### Changed
+- **A calmer, more even look everywhere.** Five text sizes, three corner radii and three shadows instead of dozens. Cards, lists, figures and buttons are solid; glass is only used for what floats above the content: the top bar, the sidebar, the action bar, menus and dialogs. The soft colour behind the glass is now off unless you turn it on in Settings (it stays on for anyone who chose On).
+- **The toolbar (Get latest, Add files, More) is only on Files and Structure.** The other places no longer repeat it.
+- **To-do and Comments rows are quieter.** Author, time, who it is for and the due date, with one clear status. Rows that are for you or new have a light tint instead of a stripe down the side, and the count of to-dos for you is blue instead of red.
+- **Text colours reach 4.5:1** against cards and their tinted chips, in light and dark.
+- **Larger figures on Files and Overview**, and Overview as a grid of cards.
+
+### Fixed
+- **Screen readers hear the name of each place** (To-do, Changes, Check) instead of only its count, and each page keeps its heading.
+- **Keyboard:** the places are one tab stop and the arrow keys move between them. The status dot next to the vault name has a text.
+- **The status menu opens below the top bar** instead of collapsing.
+
 ## [2.0.0-beta.4] - 2026-12-15
 
 ### Added

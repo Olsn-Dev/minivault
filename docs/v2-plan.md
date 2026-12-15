@@ -443,3 +443,23 @@ and the result needs screenshots and the user's approval like every UI change.
 Verification: the icon in the Dock and Finder (dev build `se.minivault.v2dev`, never the real
 id on this Mac), the Windows installer and taskbar in CI or by the user, the logo in both themes
 in the app, screenshots to the user before anything is pushed.
+
+## 2.0.0-beta.5 (from the user, 2026-12-15)
+
+Done and in the changelog (merged on `v2`, not released): the menu at the top with search first,
+the calmer look (type scale, radii, shadows, solid cards, glass only on floating layers), the
+toolbar only on Files and Structure, quieter To-do and Comments rows, contrast, and the keyboard
+and screen reader fixes. Checked with impeccable critique (26 → 28 of 40, detector 5 → 0) and the
+Apple HIG; screenshots 52–73 in `docs/v2-screens/`.
+
+Still to build before the tag (the user wants these in beta.5):
+1. **Drive steps in Test connection** (only when the vault stores files in Google Drive): signed in
+   to Google, the Drive folder reachable, and every version found in the folder ("247 of 250
+   found", listing what is missing). A failed step offers a fix with a click: send the missing
+   versions again from this computer, or restore them from Drive's trash if that works. The check
+   itself changes nothing. Slow parts need progress. Not for GitHub LFS vaults.
+2. **Storage in GitHub LFS, honestly labelled:** GitHub has no figure to read (the billing API needs
+   the `user` scope and only gives GiB-hours), so keep the estimate from the history, say clearly
+   that it is an estimate, and add a link to GitHub's own billing page for the vault owner.
+3. Open from the design pass: eight of nine places are icons only below 1500 px; Files still stacks
+   figures, toolbar, filter and header; Windows and a measured contrast check across every surface.
