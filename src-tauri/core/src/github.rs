@@ -405,6 +405,12 @@ impl GitHubClient {
     }
 
     /// People with access to the repository, open invitations and whether revisions are protected.
+    /// Whether the repository's owner is an organization (a personal account has another billing page).
+    pub fn owner_is_org(&self, token: &str, owner: &str, repo: &str) -> Result<bool, GitHubError> {
+        let info = self.api(token, "GET", &Self::repo_base(owner, repo), None)?.unwrap_or(Value::Null);
+        Ok(info.pointer("/owner/type").and_then(Value::as_str) == Some("Organization"))
+    }
+
     pub fn team(&self, token: &str, owner: &str, repo: &str) -> Result<TeamInfo, GitHubError> {
         let base = Self::repo_base(owner, repo);
         let info = self.api(token, "GET", &base, None)?.unwrap_or(Value::Null);

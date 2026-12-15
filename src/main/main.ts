@@ -956,6 +956,13 @@ const api: MiniVaultApi = {
       if (s.kind !== 'google-drive' || !s.folderId) throw new VaultError('err.driveNotUsed');
       await driveClient().share(s.folderId, address, 'writer');
     }),
+  openGithubBilling: () =>
+    wrap(async () => {
+      const ref = requireRef();
+      const isOrg = await github.ownerIsOrg(requireToken(), ref.owner, ref.repo);
+      const url = isOrg ? `https://github.com/organizations/${encodeURIComponent(ref.owner)}/settings/billing` : 'https://github.com/settings/billing';
+      await outside(`open ${url}`, () => shell.openExternal(url));
+    }),
   fixDriveObjects: () =>
     wrap(async () => {
       // The Drive check is in MiniVault 2 only.

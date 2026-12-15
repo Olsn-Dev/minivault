@@ -336,6 +336,8 @@ export interface MiniVaultApi {
   /** Admins: copy every file version back to GitHub LFS and switch the vault back, for everyone. */
   switchToGitHub(): Promise<Result<{ objects: number }>>;
   /** Gives a team member's Google account access to the vault's Drive folder. */
+  /** Opens GitHub's billing page for the vault's owner, where its own Git LFS figure is. */
+  openGithubBilling(): Promise<Result<void>>;
   shareDriveFolder(email: string): Promise<Result<void>>;
   /** Sends the versions the Drive folder is missing, that this computer still has, to the folder. */
   fixDriveObjects(): Promise<Result<{ sent: number; stillMissing: number }>>;
@@ -409,7 +411,7 @@ export const API_METHODS: (keyof MiniVaultApi)[] = [
   'notes', 'addNote', 'commentImage', 'requestFile', 'closeRequest', 'presence', 'setNoteDone', 'updateTodo', 'deleteNote',
   'board', 'requestReview', 'decideReview', 'withdrawReview', 'addChange', 'updateChange', 'setBoardSettings',
   'googleStatus', 'startGoogleSignIn', 'waitGoogleSignIn', 'cancelGoogleSignIn', 'openGoogleSignInPage', 'googleSignOut',
-  'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'fixDriveObjects', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
+  'switchToDrive', 'switchToGitHub', 'driveProgress', 'shareDriveFolder', 'fixDriveObjects', 'openGithubBilling', 'openDriveFolder', 'names', 'addLink', 'removeLink', 'ignoreReference', 'unignoreReference',
   'dismissIssue', 'undismissIssue',
   'team', 'invite', 'removeMember', 'cancelInvitation', 'protectRevisions', 'folders', 'setFolders', 'setViewOnly', 'openFile', 'showInFolder', 'openBackup',
   'checkUpdate', 'installUpdate', 'updateProgress', 'openUpdatePage',

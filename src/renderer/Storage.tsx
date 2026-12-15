@@ -101,6 +101,7 @@ export function StorageDialog({ usage, drive, quotaGb, setQuotaGb, onClose, onCh
           <p><b>{t('storage.used', { used: bytes(usage.lfsBytes), quota: bytes(total) })}</b> · <span className="muted">{t('storage.versions', { count: usage.versions })}</span></p>
           <Bar used={usage.lfsBytes} total={total} />
           <p className="muted small">{t('storage.estimate')}</p>
+          <p><button onClick={() => void mv.openGithubBilling()} title={t('storage.billingHint')}>{t('storage.billing')}</button> <span className="muted small">{t('storage.billingHint')}</span></p>
           <label className="row" style={{ gap: 10 }}>
             <b>{t('storage.quota')}</b>
             <input type="number" min={1} step={1} value={quotaText} style={{ width: 90 }}

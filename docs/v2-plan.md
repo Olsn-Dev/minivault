@@ -452,14 +452,15 @@ toolbar only on Files and Structure, quieter To-do and Comments rows, contrast, 
 and screen reader fixes. Checked with impeccable critique (26 → 28 of 40, detector 5 → 0) and the
 Apple HIG; screenshots 52–73 in `docs/v2-screens/`.
 
-Still to build before the tag (the user wants these in beta.5):
-1. **Drive steps in Test connection** (only when the vault stores files in Google Drive): signed in
-   to Google, the Drive folder reachable, and every version found in the folder ("247 of 250
-   found", listing what is missing). A failed step offers a fix with a click: send the missing
-   versions again from this computer, or restore them from Drive's trash if that works. The check
-   itself changes nothing. Slow parts need progress. Not for GitHub LFS vaults.
-2. **Storage in GitHub LFS, honestly labelled:** GitHub has no figure to read (the billing API needs
-   the `user` scope and only gives GiB-hours), so keep the estimate from the history, say clearly
-   that it is an estimate, and add a link to GitHub's own billing page for the vault owner.
-3. Open from the design pass: eight of nine places are icons only below 1500 px; Files still stacks
+Built 2026-12-15 (tested in Rust against the fake Drive; the screens for Drive could not be taken
+because the dev app has no Google vault, so the logic is covered by `tests/drive.rs` and the
+steps by reading the code):
+1. **Drive steps in Test connection** (`google`, `driveFolder`, `driveObjects`), only for vaults on
+   Google Drive; the fix `fixDriveObjects` sends missing versions again from this computer.
+   Restoring from Drive's trash was left out: the fake Drive cannot trash, and it is not known to
+   work against real Google.
+2. **Storage in GitHub LFS** labelled as an estimate, with `openGithubBilling` (the personal URL is
+   from GitHub's docs; the organization URL is the usual `organizations/<org>/settings/billing`).
+
+Open from the design pass: eight of nine places are icons only below 1500 px; Files still stacks
    figures, toolbar, filter and header; Windows and a measured contrast check across every surface.

@@ -141,6 +141,7 @@ pub const PORTED: &[&str] = &[
     "shareDriveFolder",
     "fixDriveObjects",
     "openDriveFolder",
+    "openGithubBilling",
     "setMenuState",
     "diagnostics",
     "reportIssue",
@@ -852,6 +853,18 @@ impl App {
                 Ok(Value::Null)
             }),
             "fixDriveObjects" => self.wrap(|| self.fix_drive_objects()),
+            "openGithubBilling" => self.wrap(|| {
+                // The owner's billing page is where GitHub shows its own Git LFS figure.
+                let (owner, repo) = self.vault_ref()?;
+                let is_org = self.github.owner_is_org(&self.require_token()?, &owner, &repo)?;
+                let url = if is_org {
+                    format!("https://github.com/organizations/{}/settings/billing", crate::github::encode_uri_component(&owner))
+                } else {
+                    "https://github.com/settings/billing".to_string()
+                };
+                self.host.open_url(&url);
+                Ok(Value::Null)
+            }),
             "openDriveFolder" => self.wrap(|| {
                 let s = self.require_vault()?.board()?.0.storage;
                 let Some(folder) = s["folderId"].as_str().filter(|_| s["kind"] == "google-drive") else { return Err(Error::app("err.driveNotUsed")) };

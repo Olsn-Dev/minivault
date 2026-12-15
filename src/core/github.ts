@@ -279,6 +279,12 @@ export class GitHubClient {
   // ----- Team -----
 
   /** People with access to the repository, open invitations and whether revisions are protected. */
+  /** Whether the repository's owner is an organization (a personal account has another billing page). */
+  async ownerIsOrg(token: string, owner: string, repo: string): Promise<boolean> {
+    const info = await this.api<{ owner?: { type?: string } }>(token, `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+    return info.owner?.type === 'Organization';
+  }
+
   async team(token: string, owner: string, repo: string): Promise<TeamInfo> {
     const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
     const info = await this.api<{ permissions?: { admin?: boolean } }>(token, base);
