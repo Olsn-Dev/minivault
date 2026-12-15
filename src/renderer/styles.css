@@ -932,12 +932,10 @@ body { background: var(--backdrop); background-attachment: fixed; }
   --glass: rgba(255, 255, 255, calc(0.94 - 0.088 * var(--gl-low) - 0.05 * var(--gl-high)));
   --glass-chip: rgba(255, 255, 255, calc(0.9 - 0.07 * var(--gl-low) - 0.05 * var(--gl-high)));
   --glass-blur: blur(calc(22px - 1.2px * var(--gl))) saturate(calc(140% + 8% * var(--gl)));
+  /* One deep-blue glow low in the middle of a calm base, like Google's dark apps (light: a pale blue). */
   --backdrop:
-    radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) calc(62% * var(--colour)), transparent), transparent 64%),
-    radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) calc(40% * var(--colour)), transparent), transparent 62%),
-    radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, var(--blue) calc(28% * var(--colour)), transparent), transparent 62%),
-    radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 calc(24% * var(--colour)), transparent), transparent 62%),
-    radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 calc(18% * var(--colour)), transparent), transparent 62%),
+    radial-gradient(70% 62% at 50% 78%, color-mix(in srgb, #2f5bea calc(20% * var(--colour)), transparent), transparent 100%),
+    radial-gradient(130% 100% at 50% 78%, color-mix(in srgb, #2f5bea calc(8% * var(--colour)), transparent), transparent 100%),
     var(--bg);
 }
 @media (prefers-color-scheme: dark) {
@@ -945,11 +943,8 @@ body { background: var(--backdrop); background-attachment: fixed; }
     --glass: rgba(34, 34, 40, calc(0.9 - 0.076 * var(--gl-low) - 0.05 * var(--gl-high)));
     --glass-chip: rgba(255, 255, 255, calc(0.03 + 0.008 * var(--gl)));
     --backdrop:
-      radial-gradient(820px 620px at -6% -10%, color-mix(in srgb, var(--brand) calc(30% * var(--colour)), transparent), transparent 64%),
-      radial-gradient(760px 600px at 108% 112%, color-mix(in srgb, var(--blue) calc(36% * var(--colour)), transparent), transparent 62%),
-      radial-gradient(700px 520px at 64% -16%, color-mix(in srgb, var(--blue) calc(26% * var(--colour)), transparent), transparent 62%),
-      radial-gradient(620px 520px at -6% 108%, color-mix(in srgb, #14b8a6 calc(20% * var(--colour)), transparent), transparent 62%),
-      radial-gradient(520px 420px at 102% 30%, color-mix(in srgb, #f472b6 calc(14% * var(--colour)), transparent), transparent 62%),
+      radial-gradient(70% 62% at 50% 78%, color-mix(in srgb, #1f3bbf calc(70% * var(--colour)), transparent), transparent 100%),
+      radial-gradient(130% 100% at 50% 78%, color-mix(in srgb, #162a8a calc(34% * var(--colour)), transparent), transparent 100%),
       var(--bg);
   }
 }
