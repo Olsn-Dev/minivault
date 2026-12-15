@@ -4,6 +4,15 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0-beta.4] - 2026-12-15
+
+### Added
+- **Background colour:** Settings, This computer, has a new choice to turn off the soft colour behind the glass. Off gives a plain background in light and dark. It is on by default and only applies to this computer.
+
+### Fixed
+- **The search icon no longer drops when you point at it.** It stays in place and lifts one pixel like the other buttons.
+- **The right-click menu is no longer cut off the first time it opens.** It is placed again if it changes size, and when the window does.
+
 ## [2.0.0-beta.3] - 2026-12-14
 
 ### Added
