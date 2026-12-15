@@ -1229,7 +1229,9 @@ tr.folder.drop-target td { background: color-mix(in srgb, var(--blue) 16%, var(-
 
 /* Search as an icon until it is needed (wish 14). The field grows from the icon. */
 .search-field { position: relative; display: inline-flex; align-items: center; height: 34px; }
-.search-field .search-icon { position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 1; }
+/* Centred without a transform: the buttons' hover and press rules set their own transform
+ * (a 1px lift, a 3% shrink), which replaced translateY(-50%) and dropped the icon on hover. */
+.search-field .search-icon { position: absolute; left: 0; top: 0; bottom: 0; margin: auto 0; z-index: 1; }
 .search-field input, .toolbar .search-field input[type=search] {
   flex: none; min-width: 0; max-width: none; width: 34px; padding-left: 32px; opacity: 0; pointer-events: none;
   transition: width var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
