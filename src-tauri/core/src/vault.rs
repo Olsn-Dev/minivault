@@ -1747,7 +1747,14 @@ impl Vault {
 
     fn new_backup_dir(&self) -> PathBuf {
         let stamp = crate::iso_now().replace([':', '.'], "-");
-        self.dir.join(".git").join("minivault").join("backup").join(stamp)
+        let base = self.dir.join(".git").join("minivault").join("backup");
+        let mut dir = base.join(&stamp);
+        let mut n = 1;
+        while dir.exists() {
+            dir = base.join(format!("{stamp}-{n}"));
+            n += 1;
+        }
+        dir
     }
 
     // ----- Combining own check-ins with the server version -----
@@ -2678,7 +2685,13 @@ impl Vault {
     pub fn save_snapshot(&self, paths: &[String], note: &str) -> Res<Value> {
         self.serial(|| {
             self.assert_writable()?;
-            let id = crate::iso_now().replace([':', '.'], "-");
+            let stamp = crate::iso_now().replace([':', '.'], "-");
+            let mut id = stamp.clone();
+            let mut n = 1;
+            while self.snapshot_dir(&id).exists() {
+                id = format!("{stamp}-{n}");
+                n += 1;
+            }
             let mut files = Vec::new();
             for p in paths {
                 let src = self.dir.join(p);

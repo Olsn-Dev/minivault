@@ -136,8 +136,8 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
 
         <section className="stack">
           <div className="tabs" role="tablist">
-            <button role="tab" className={tab === 'connect' ? 'active' : ''} onClick={() => setTab('connect')}>{t('picker.connectTab')}</button>
-            {!isBeta() && <button role="tab" className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{t('picker.createTab')}</button>}
+            <button role="tab" aria-selected={tab === 'connect'} className={tab === 'connect' ? 'active' : ''} onClick={() => setTab('connect')}>{t('picker.connectTab')}</button>
+            {!isBeta() && <button role="tab" aria-selected={tab === 'create'} className={tab === 'create' ? 'active' : ''} onClick={() => setTab('create')}>{t('picker.createTab')}</button>}
           </div>
 
           {tab === 'connect' && (
@@ -150,13 +150,13 @@ export function VaultPicker({ user, onOpened, onSignOut }: { user: GitHubUser; o
                 {repos === null && <Skeleton kind="list" rows={4} />}
                 {repos !== null && shown.length === 0 && <EmptyState icon="files" text={t('picker.noRepos')} />}
                 {shown.map((r) => (
-                  <div key={r.fullName} className={`list-item ${selected?.fullName === r.fullName ? 'selected' : ''}`} onClick={() => setSelected(r)}>
-                    <input type="radio" readOnly checked={selected?.fullName === r.fullName} aria-label={r.fullName} />
+                  <label key={r.fullName} className={`list-item ${selected?.fullName === r.fullName ? 'selected' : ''}`}>
+                    <input type="radio" name="repo" checked={selected?.fullName === r.fullName} onChange={() => setSelected(r)} aria-label={r.fullName} />
                     <div className="grow">
                       <div><b>{r.fullName}</b> {!r.private && <span className="tag warn">{t('picker.public')}</span>}</div>
                       {r.description && <div className="muted small">{r.description}</div>}
                     </div>
-                  </div>
+                  </label>
                 ))}
               </div>
               {selected && !selected.private && <div className="warnbox">{t('picker.publicWarning')}</div>}

@@ -387,7 +387,15 @@ impl DriveClient {
             };
             if res.status == 308 {
                 let next = range_end(res.header("range"));
-                progress(next, next.saturating_sub(offset));
+                if next <= offset {
+                    // Drive took nothing: try again a few times, then give up instead of looping.
+                    failures += 1;
+                    if failures >= 3 {
+                        return Err(DriveError::new(DriveErrorCode::Network, "Google Drive did not accept the upload.".to_string(), 308));
+                    }
+                } else {
+                    progress(next, next - offset);
+                }
                 offset = next;
                 continue;
             }

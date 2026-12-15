@@ -2011,3 +2011,7 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 .ov-tile:not(.zero):has(.fig-icon.tone-orange) .fig-text b { color: var(--orange); }
 .ov-tile:not(.zero):has(.fig-icon.tone-yellow) .fig-text b { color: var(--yellow); }
 .ov-tile:not(.zero):has(.fig-icon.tone-blue) .fig-text b { color: var(--blue); }
+
+/* A row that is really a button (keyboard and screen reader reachable) but looks like plain text. */
+button.link-button { all: unset; box-sizing: border-box; display: flex; align-items: center; width: 100%; cursor: pointer; font: inherit; color: inherit; }
+button.link-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: var(--r-sm); }

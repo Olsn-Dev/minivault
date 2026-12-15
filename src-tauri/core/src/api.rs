@@ -259,7 +259,15 @@ fn path_strings(v: Option<&Value>) -> Vec<String> {
 pub fn is_vault_relative(p: &str) -> bool {
     let b = p.as_bytes();
     !(p.starts_with('/') || p.starts_with('\\') || p.contains('\0') || (b.len() >= 2 && b[1] == b':' && b[0].is_ascii_alphabetic()))
-        && p.split(['/', '\\']).all(|c| c != "..")
+        && p.split(['/', '\\']).all(|c| c != ".." && !c.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git"))
+}
+
+/// Clears the "copy to Drive running" flag when it goes out of scope, also after a panic.
+struct DriveBusy<'a>(&'a Mutex<(bool, usize, usize)>);
+impl Drop for DriveBusy<'_> {
+    fn drop(&mut self) {
+        self.0.lk().0 = false;
+    }
 }
 
 /// `p` is inside `dir` (path.resolve(p).startsWith(path.resolve(dir) + sep) in 1.x); with
@@ -1487,8 +1495,8 @@ impl App {
         }
         let client = self.drive_client()?;
         *self.drive_copy.lk() = (true, 0, 0);
+        let _busy = DriveBusy(&self.drive_copy);
         let r = v.resend_to_drive(&client, folder, &mut |done, total| *self.drive_copy.lk() = (true, done, total));
-        self.drive_copy.lk().0 = false;
         let (sent, still_missing) = r?;
         Ok(json!({ "sent": sent, "stillMissing": still_missing }))
     }
@@ -1853,6 +1861,7 @@ impl App {
         }
         let client = self.drive_client()?;
         *self.drive_copy.lk() = (true, 0, 0);
+        let _busy = DriveBusy(&self.drive_copy);
         let r = (|| {
             let folder = client.create_folder(&format!("MiniVault – {owner}/{repo}"), None)?;
             let (uploaded, skipped) = v.copy_to_drive(&client, &folder.id, &mut |done, total| *self.drive_copy.lk() = (true, done, total))?;
@@ -1860,7 +1869,6 @@ impl App {
             v.follow_storage(None)?;
             Ok(json!({ "folderId": folder.id, "uploaded": uploaded, "skipped": skipped }))
         })();
-        self.drive_copy.lk().0 = false;
         r
     }
 
@@ -1879,6 +1887,7 @@ impl App {
         }
         v.follow_storage(Some(&board.storage))?; // make sure this computer reads from Drive
         *self.drive_copy.lk() = (true, 0, 0);
+        let _busy = DriveBusy(&self.drive_copy);
         let r = (|| {
             let objects = v.copy_to_github()?;
             let gh = json!({ "kind": "github-lfs" });
@@ -1886,7 +1895,6 @@ impl App {
             v.follow_storage(Some(&gh))?;
             Ok(json!({ "objects": objects }))
         })();
-        self.drive_copy.lk().0 = false;
         r
     }
 

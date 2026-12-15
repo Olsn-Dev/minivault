@@ -3,10 +3,10 @@ use minivault_core::api::{is_program, is_vault_relative};
 
 #[test]
 fn only_paths_inside_the_vault_pass() {
-    for ok in ["", "Parts/shaft.sldprt", "Docs/notes.txt", "a/b c/ÅÄÖ.SLDASM", "..hidden/x", "x..y/z"] {
+    for ok in ["", "Parts/shaft.sldprt", "Docs/notes.txt", "a/b c/ÅÄÖ.SLDASM", "..hidden/x", "x..y/z", ".gitignore", "a/.gitattributes"] {
         assert!(is_vault_relative(ok), "{ok:?} should pass");
     }
-    for bad in ["/etc/passwd", "\\\\server\\share\\x", "C:\\Windows\\x.exe", "c:/x", "../x", "Parts/../../x", "a\\..\\b", "a/\0b"] {
+    for bad in ["/etc/passwd", "\\\\server\\share\\x", "C:\\Windows\\x.exe", "c:/x", "../x", "Parts/../../x", "a\\..\\b", "a/\0b", ".git/config", "a/.GIT/hooks/x", ".git./config", ".git /x"] {
         assert!(!is_vault_relative(bad), "{bad:?} should be refused");
     }
 }

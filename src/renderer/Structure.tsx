@@ -676,7 +676,11 @@ export function StructureTab(props: Props) {
             {roots.map((r) => row({ path: r, depth: 0, rowKey: r, seen: new Set([r]) }))}
             {loose.length > 0 && (
               <tr className="folder clickable" onClick={() => setLooseOpen(!looseOpen)}>
-                <td colSpan={8}><div className="row"><span>{looseOpen || q ? '▾' : '▸'} {t('structure.loose')} ({loose.length})</span></div></td>
+                <td colSpan={8}>
+                  <button type="button" className="row link-button" aria-expanded={looseOpen || !!q} onClick={(e) => { e.stopPropagation(); setLooseOpen(!looseOpen); }}>
+                    <span>{looseOpen || q ? '▾' : '▸'} {t('structure.loose')} ({loose.length})</span>
+                  </button>
+                </td>
               </tr>
             )}
             {(looseOpen || q) && loose.map((p) => row({ path: p, depth: 0, rowKey: `loose/${p}`, seen: new Set([p]) }))}

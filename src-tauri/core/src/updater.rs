@@ -227,7 +227,7 @@ impl Updater {
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if n.ends_with("-setup.exe") || n == "install.log" || n == "install-update.ps1" {
+            if n.ends_with("-setup.exe") || n == "install.log" || n == "install-update.ps1" || n == "install-update.sh" {
                 let _ = std::fs::remove_file(e.path());
             }
         }
