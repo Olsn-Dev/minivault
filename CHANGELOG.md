@@ -23,6 +23,9 @@ about 25 MB instead of 133 MB.
 - **The window buttons on a Mac sit in the middle of the top bar.**
 - **The top bar holds together in a narrow window:** the team's avatars, the vault's name and the search field give way in that order, so nothing sits on top of anything else.
 - **The status colours are back:** green when nothing is waiting, yellow for what is for you, orange for what needs attention, and the same colours on the rows of Test connection.
+- **The background colour is on by default:** one deep-blue glow on a calm, near-black base (a pale blue in light mode). Turn it off in Settings, This computer.
+- **Safer paths and steadier Drive copies:** paths into the `.git` folder are refused, a stalled Drive upload gives up with an error instead of looping, the "copy to Drive is running" flag always clears, and backup and save-point folders never share a name.
+- **Keyboard and screen readers:** the loose-files row in Structure is a real button, and the vault picker's tabs and repository list are labelled and reachable.
 - **Test connection for Google Drive:** a plain list of the missing files, a normal button, and wording that reads right for one version.
 
 ### Good to know
