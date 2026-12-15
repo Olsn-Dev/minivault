@@ -1869,3 +1869,77 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
    ::before, so its 1px rims made it 2px wider and the list could always scroll sideways; one
    pixel less keeps rounding from doing the same. */
 :root[data-modules="on"] .table-wrap:has(> table) th:first-child::before { box-sizing: border-box; width: calc(100cqw - 1px); }
+
+/* ===== Layout preview: the menu in a bar at the top (data-layout="top") =====
+ * A floating glass bar with search first, then the places, then the vault and you. The places
+ * are quiet monochrome icons; only the selected place shows its name (everywhere on wide
+ * windows), in a neutral pill, so there is one calm look and no colour clash. Rounder shapes,
+ * bigger figures, and the page title is gone (the selected place says it) so the files start
+ * higher. The sidebar layout is untouched; the choice is in Settings. */
+:root[data-layout="top"] { --radius: 14px; --radius-lg: 24px; }
+:root[data-layout="top"] .app { flex-direction: column; padding: 6px 0 8px 10px; gap: 8px; }
+:root[data-layout="top"] .titlebar-drag { height: 6px; }
+.topbar {
+  display: flex; align-items: center; gap: 12px; flex: none; height: 46px; margin-right: 10px; padding: 0 8px 0 8px;
+  background: var(--glass); border: 1px solid var(--glass-line); border-radius: 999px;
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+/* macOS: the window buttons sit over the left end of the bar. */
+:root[data-titlebar="overlay"] .topbar { padding-left: 84px; }
+.top-search {
+  flex: none; width: 250px; height: 34px; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 8px 0 12px;
+  border-radius: 999px; background: var(--glass-chip); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge);
+  color: var(--muted); font-weight: 400;
+}
+.top-search:hover:not(:disabled) { background: var(--glass); color: var(--text); }
+.top-search-text { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-search kbd { flex: none; font: 11px var(--sans); color: var(--faint); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.topbar .vault-tabs { flex: 1 1 auto; min-width: 0; flex-direction: row; justify-content: center; gap: 2px; }
+.topbar .vault-tabs .tab {
+  position: relative; flex: none; width: auto; height: 34px; padding: 0 12px; gap: 8px; border-radius: 999px;
+  background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; transform: none;
+}
+.topbar .tab .tile { width: 18px; height: 18px; border-radius: 0; background: none; box-shadow: none; color: var(--muted); }
+.topbar .tab .tile .icon-svg { width: 18px; height: 18px; }
+.topbar .vault-tabs .tab:hover:not(:disabled) .tile, .topbar .vault-tabs .tab.on .tile { color: var(--text); }
+:root[data-layout="top"] .topbar .vault-tabs .tab.on, :root[data-layout="top"] .topbar .vault-tabs .tab.on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, transparent); box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-edge); color: var(--text);
+}
+.topbar .vault-tabs .tab .tab-label { flex: none; font-size: 13px; }
+.topbar .tab .badge { margin-left: 0; }
+.top-right { flex: none; display: flex; align-items: center; gap: 6px; }
+.top-brand { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 6px; font-size: 13px; font-weight: 600; }
+.top-brand img { width: 24px; height: 24px; border-radius: 7px; flex: none; }
+.top-brand-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .presence-strip { padding: 0; }
+.topbar .my-status { flex: none; }
+.topbar .my-status-text { display: none; }
+.topbar .my-status-btn { padding: 2px; min-height: 0; }
+/* The places show only their icon (the selected one its name too) until the window is wide. */
+@media (max-width: 1500px) {
+  .topbar .vault-tabs .tab:not(.on) { padding: 0 9px; }
+  .topbar .vault-tabs .tab:not(.on) .tab-label { display: none; }
+  .topbar .vault-tabs .tab:not(.on) .badge { position: absolute; top: -1px; right: -1px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
+  .topbar .vault-tabs .tab:not(.on) .badge + .badge { display: none; }
+}
+@media (max-width: 1100px) {
+  .top-search { width: 34px; padding: 0; justify-content: center; }
+  .top-search-text, .top-search kbd, .top-brand-name, .topbar .presence-strip { display: none; }
+}
+/* The title is the selected place in the bar; nothing is left of the head when there are no figures. */
+:root[data-layout="top"] .page-head { padding: 10px 24px 4px; }
+:root[data-layout="top"][data-titlebar="overlay"] .page-head { padding-top: 10px; }
+:root[data-layout="top"] .page-head > .page-title { display: none; }
+:root[data-layout="top"] .page-head:not(:has(.figures)) { display: none; }
+/* Bigger figures, one calm icon style, pill controls. */
+:root[data-layout="top"] .figure b { font-size: 26px; }
+:root[data-layout="top"] .figure span { font-size: 12px; }
+:root[data-layout="top"] .fig-icon { border-radius: 50%; }
+:root[data-layout="top"] .fig-icon.tone-blue, :root[data-layout="top"] .fig-icon.tone-green, :root[data-layout="top"] .fig-icon.tone-yellow {
+  color: var(--muted); background: var(--glass-chip); box-shadow: inset 0 0 0 1px var(--glass-line);
+}
+:root[data-layout="top"] .toolbar button, :root[data-layout="top"] .toolbar input[type=search], :root[data-layout="top"] .actionbar button { border-radius: 999px; }
+:root[data-layout="top"] .toolbar { padding-top: 8px; padding-bottom: 10px; }
+/* Menus that open from the bar are solid: never glass on glass. */
+.topbar .menu, .my-status-menu { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }

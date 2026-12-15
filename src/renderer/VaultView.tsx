@@ -15,7 +15,7 @@ import { ColumnHeader, ColumnsMenu, useColumns, type ColumnKey, type Columns } f
 import { Appear, Busy, EmptyState, MenuButton, Modal, SearchField, Skeleton, StickyBar, Toast, basename, dirname, useHeightVar } from './ui.tsx';
 import { useUpdate } from './Update.tsx';
 import { CommentsTab, NoteList, TodoTab, UnreadDot, useUnread, type NoteActions, type Person, type TargetLabel } from './Notes.tsx';
-import { usePrefs } from './Prefs.tsx';
+import { useLayout, usePrefs } from './Prefs.tsx';
 import { Overview } from './Overview.tsx';
 import { CommandPalette, type PaletteCommand } from './CommandPalette.tsx';
 import { CalendarTab, DueTodayList } from './Calendar.tsx';
@@ -143,6 +143,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+  const layout = useLayout();
   const narrowSide = sideChoice === 'narrow' || (sideChoice === 'auto' && smallWindow);
   function toggleSide() {
     // Back to automatic when the choice matches what the window size would give anyway.
@@ -942,7 +943,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
       ['settings', t('action.settings'), () => setPanel({ kind: 'settings' })],
       ['team', t('action.team'), () => setPanel({ kind: 'team' })],
       ['guide', t('palette.guide'), openGuide],
-      ['sidebar', t(narrowSide ? 'sidebar.expand' : 'sidebar.collapse'), toggleSide],
+      ['sidebar', t(narrowSide ? 'sidebar.expand' : 'sidebar.collapse'), toggleSide, layout === 'side'],
       ['light', t('palette.themeLight'), () => setTheme('light')],
       ['dark', t('palette.themeDark'), () => setTheme('dark')],
       ['system', t('palette.themeSystem'), () => setTheme('system')],
@@ -1428,6 +1429,21 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
   // ----- Render -----
 
+  /** The places (tabs): the same buttons in the sidebar and in the bar at the top. */
+  const renderTabs = (forTop: boolean) => (
+    (['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={forTop || narrowSide ? t(`tab.${k}`) : undefined}>
+              <TileIcon name={k} />
+              <span className="tab-label">{t(`tab.${k}`)}</span>
+              {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
+              {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
+              {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
+              {k === 'comments' && unread.total > 0 ? <span className="badge new" title={t('unread.count', { count: unread.total })}>{unread.total}</span> : null}
+              {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
+              {k === 'check' && issues.length > 0 ? <span className="badge info">{issues.length}</span> : null}
+            </button>
+          ))
+  );
 
   return (
     <div className="app"
@@ -1453,7 +1469,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
         else setDialog({ kind: 'add', paths });
       }}>
       {dragging && <div className="drop-overlay"><div>{t('drop.hint')}</div></div>}
-      <aside className={narrowSide ? 'sidebar narrow' : 'sidebar'}>
+      {layout === 'side' ? <aside className={narrowSide ? 'sidebar narrow' : 'sidebar'}>
         <div className="side-brand">
           <img src="logo-v2.svg" alt="" title={narrowSide ? `${vault.owner}/${vault.repo}` : undefined} />
           <div className="side-brand-text">
@@ -1466,18 +1482,7 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
           </button>
         </div>
         <nav className="vault-tabs" role="tablist" aria-orientation="vertical">
-          {(['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
-            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={narrowSide ? t(`tab.${k}`) : undefined}>
-              <TileIcon name={k} />
-              <span className="tab-label">{t(`tab.${k}`)}</span>
-              {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
-              {k === 'todo' && forMeCount > 0 ? <span className="badge" title={t('todo.forMeBadge')}>{forMeCount}</span> : null}
-              {k === 'todo' && openTodos > 0 ? <span className="badge info">{openTodos}</span> : null}
-              {k === 'comments' && unread.total > 0 ? <span className="badge new" title={t('unread.count', { count: unread.total })}>{unread.total}</span> : null}
-              {k === 'changes' && openChanges > 0 ? <span className="badge info">{openChanges}</span> : null}
-              {k === 'check' && issues.length > 0 ? <span className="badge info">{issues.length}</span> : null}
-            </button>
-          ))}
+          {renderTabs(false)}
         </nav>
         {!narrowSide && <RecentSide recent={recent} onShow={showFile} />}
         <div className="spacer" />
@@ -1496,7 +1501,34 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
             ]} />
           <button className="icon-btn" onClick={onSignOut} title={t('common.signOut')} aria-label={t('common.signOut')}><Icon name="signOut" /></button>
         </div>
-      </aside>
+      </aside> : (
+        <header className="topbar" {...(/Mac/.test(navigator.platform) ? { 'data-tauri-drag-region': '' } : {})}>
+          <button className="top-search" onClick={() => setPaletteOpen(true)} aria-label={t('top.search')} aria-keyshortcuts="Control+K Meta+K" title={t('top.search')}>
+            <Icon name="search" size={16} />
+            <span className="top-search-text">{t('top.search')}</span>
+            <kbd>{/Mac/.test(navigator.platform) ? '\u2318K' : 'Ctrl K'}</kbd>
+          </button>
+          <nav className="vault-tabs" role="tablist" aria-orientation="horizontal">
+            {renderTabs(true)}
+          </nav>
+          <div className="top-right">
+            <div className="top-brand" title={`${vault.owner}/${vault.repo} \u00b7 ${vault.dir}`}>
+              <img src="logo-v2.svg" alt="" />
+              <span className="top-brand-name">{vault.repo}</span>
+              <span className={`status-dot${offline ? ' bad' : status?.pending ? ' warn' : ''}`} aria-hidden="true" />
+            </div>
+            <PresenceStrip people={everyone} presence={presence} me={user.login} name={personName} />
+            <button className="icon-btn" onClick={() => setPanel({ kind: 'settings' })} title={t('action.settings')} aria-label={t('action.settings')}><Icon name="settings" /></button>
+            <MyStatusButton down name={user.name || user.login} status={myStatus} onChoose={chooseStatus} onSettings={() => setPanel({ kind: 'settings' })}
+              more={[
+                { label: t('action.team'), run: () => setPanel({ kind: 'team' }) },
+                { label: t('guide.button'), run: openGuide },
+                { label: t('common.switchVault'), run: onClose },
+              ]} />
+            <button className="icon-btn" onClick={onSignOut} title={t('common.signOut')} aria-label={t('common.signOut')}><Icon name="signOut" /></button>
+          </div>
+        </header>
+      )}
 
       <div className={`main${tab === 'overview' ? ' on-overview' : ''}${sel.length ? '' : ' no-selection'}`}>
       <header className="page-head">

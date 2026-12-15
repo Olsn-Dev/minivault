@@ -111,11 +111,13 @@ export function statusChoice(s: MyStatus | null): MyStatusChoice | null {
  * Me, at the bottom of the sidebar: my picture with how the team sees me (online, away or
  * hidden). A click opens a menu to change it; a problem telling the team shows here too.
  */
-export function MyStatusButton({ name, status, onChoose, onSettings, more }: {
+export function MyStatusButton({ name, status, onChoose, onSettings, more, down }: {
   name: string;
   status: MyStatus | null;
   onChoose(choice: MyStatusChoice): void;
   onSettings(): void;
+  /** Opens below the button, aligned to its right edge (a button in a bar at the top). */
+  down?: boolean;
   /** More places, under the status choices (Team, Guide, Switch vault; wish 14). */
   more?: { label: string; run(): void }[];
 }) {
@@ -150,7 +152,9 @@ export function MyStatusButton({ name, status, onChoose, onSettings, more }: {
           e.stopPropagation();
           const r = e.currentTarget.getBoundingClientRect();
           const width = Math.max(260, r.width);
-          setAt({ left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), bottom: window.innerHeight - r.top + 8, width, maxHeight: r.top - 16 });
+          setAt(down
+            ? { left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), top: r.bottom + 8, width, maxHeight: window.innerHeight - r.bottom - 16 }
+            : { left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), bottom: window.innerHeight - r.top + 8, width, maxHeight: r.top - 16 });
           setOpen(!open);
         }}>
         <span className={`avatar${tone}`} aria-hidden="true">{initials(name)}<span className="dot" /></span>

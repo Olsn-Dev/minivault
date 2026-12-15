@@ -1,6 +1,6 @@
 // Theme choice and the getting-started guide, available on every screen.
 import { Icon, TileIcon } from './icons.tsx';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { MessageKey } from '../i18n/index.ts';
 import type { Theme } from '../shared/api.ts';
 import { mv } from './api.ts';
@@ -97,6 +97,43 @@ export function ModulesPicker() {
     <div className="seg fit" role="radiogroup" aria-label={t('modules.title')}>
       {([true, false] as const).map((k) => (
         <button key={String(k)} role="radio" aria-checked={on === k} className={on === k ? 'on' : ''} onClick={() => change(k)}>{t(k ? 'modules.on' : 'modules.off')}</button>
+      ))}
+    </div>
+  );
+}
+
+// ----- Layout preview: the menu in a bar at the top, or in the sidebar (this computer only) -----
+
+const LAYOUT_KEY = 'mv.layout';
+export type Layout = 'side' | 'top';
+export const loadLayout = (): Layout => (localStorage.getItem(LAYOUT_KEY) === 'side' ? 'side' : 'top');
+export function applyLayout(l: Layout): void {
+  document.documentElement.dataset.layout = l;
+  window.dispatchEvent(new Event('mv-layout'));
+}
+/** The layout on the page now; the page re-renders when the choice in Settings changes it. */
+export function useLayout(): Layout {
+  return useSyncExternalStore(
+    (cb) => {
+      window.addEventListener('mv-layout', cb);
+      return () => window.removeEventListener('mv-layout', cb);
+    },
+    () => (document.documentElement.dataset.layout === 'side' ? 'side' : 'top'),
+  );
+}
+
+export function LayoutPicker() {
+  const { t } = useI18n();
+  const [l, setL] = useState<Layout>(loadLayout);
+  const change = (next: Layout) => {
+    setL(next);
+    applyLayout(next);
+    localStorage.setItem(LAYOUT_KEY, next);
+  };
+  return (
+    <div className="seg fit" role="radiogroup" aria-label={t('layout.title')}>
+      {(['top', 'side'] as const).map((k) => (
+        <button key={k} role="radio" aria-checked={l === k} className={l === k ? 'on' : ''} onClick={() => change(k)}>{t(`layout.${k}`)}</button>
       ))}
     </div>
   );

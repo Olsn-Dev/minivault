@@ -12,7 +12,7 @@ import { DriveStorageSection, type StorageKnown } from './DriveStorage.tsx';
 import { useI18n } from './i18n.tsx';
 import { EmptyState, LanguagePicker, Modal, basename, dirname, Skeleton, StickyBar } from './ui.tsx';
 import { Icon } from './icons.tsx';
-import { BackdropPicker, DensityPicker, GlassPicker, ModulesPicker, ThemePicker } from './Prefs.tsx';
+import { BackdropPicker, DensityPicker, GlassPicker, LayoutPicker, ModulesPicker, ThemePicker } from './Prefs.tsx';
 import { isBeta } from './beta.ts';
 import { NoteList, PersonSelect, UnreadDot, WithMentions, useWhen, type NoteActions, type Person, type Unread } from './Notes.tsx';
 import { BetaChoice } from './Update.tsx';
@@ -585,6 +585,10 @@ export function SettingsDialog({ board, offline, isWindows, viewOnly, sharing, o
           <ThemePicker />
           <LanguagePicker />
         </div>
+        <hr />
+        <b>{t('layout.title')}</b>
+        <LayoutPicker />
+        <p className="muted small">{t('layout.hint')}</p>
         <hr />
         <b>{t('glass.title')}</b>
         <GlassPicker />
