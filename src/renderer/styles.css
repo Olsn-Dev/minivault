@@ -1920,21 +1920,22 @@ td.name-col .fname { min-width: 0; flex: 0 1 auto; }
 .topbar .my-status-text { display: none; }
 .topbar .my-status-btn { padding: 2px; min-height: 0; }
 /* The bar collapses by its own width, in this order, so nothing can sit on top of anything else:
- * 1. below 1620 px only the selected place shows its name; 2. below 1260 px the team's avatars
- * go; 3. below 1150 px the vault's name goes and the search field becomes an icon. At the
- * smallest window (820 px) everything left fits. */
+ * 1. below 1600 px only the selected place shows its name; 2. below 1160 px the team's avatars
+ * go; 3. below 1010 px the vault's name goes and the search field becomes an icon. The widths
+ * are the bar's inner width (a window is about 90 px wider on a Mac, where the window buttons
+ * sit in the bar). At the smallest window (820 px) everything left fits. */
 .topbar { container-type: inline-size; container-name: topbar; }
 .topbar .vault-tabs { flex: 1 1 0; min-width: 0; }
-@container topbar (max-width: 1619px) {
+@container topbar (max-width: 1599px) {
   .topbar .vault-tabs .tab:not(.on) { padding: 0 9px; }
   .topbar .vault-tabs .tab:not(.on) .tab-label { display: none; }
   .topbar .vault-tabs .tab:not(.on) .badge { position: absolute; top: -1px; right: -1px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; line-height: 16px; }
   .topbar .vault-tabs .tab:not(.on) .badge + .badge { display: none; }
 }
-@container topbar (max-width: 1259px) {
+@container topbar (max-width: 1159px) {
   .topbar .presence-strip { display: none; }
 }
-@container topbar (max-width: 1149px) {
+@container topbar (max-width: 1009px) {
   .top-search { width: 34px; padding: 0; justify-content: center; }
   .top-search-text, .top-search kbd, .top-brand-name { display: none; }
 }
