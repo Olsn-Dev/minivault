@@ -153,7 +153,7 @@ export function MyStatusButton({ name, status, onChoose, onSettings, more, down 
           const r = e.currentTarget.getBoundingClientRect();
           const width = Math.max(260, r.width);
           setAt(down
-            ? { left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), top: r.bottom + 8, width, maxHeight: window.innerHeight - r.bottom - 16 }
+            ? { left: Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8)), top: r.bottom + 8, bottom: 'auto', width, maxHeight: window.innerHeight - r.bottom - 16 }
             : { left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), bottom: window.innerHeight - r.top + 8, width, maxHeight: r.top - 16 });
           setOpen(!open);
         }}>

@@ -107,6 +107,8 @@ type Dialog =
   | { kind: 'exportProblems'; problems: PropertyProblem[] }
   | { kind: 'error'; error: ErrorInfo };
 
+const PLACES = ['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const;
+
 export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
   vault: VaultRef;
   user: GitHubUser;
@@ -1431,8 +1433,20 @@ export function VaultView({ vault, user, platform, onClose, onSignOut, link }: {
 
   /** The places (tabs): the same buttons in the sidebar and in the bar at the top. */
   const renderTabs = (forTop: boolean) => (
-    (['overview', 'files', 'structure', 'todo', 'calendar', 'comments', 'changes', 'activity', 'check'] as const).map((k) => (
-            <button key={k} role="tab" aria-selected={tab === k} aria-label={t(`tab.${k}`)} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={forTop || narrowSide ? t(`tab.${k}`) : undefined}>
+    PLACES.map((k, i) => (
+            <button key={k} role="tab" aria-selected={tab === k} aria-label={t(`tab.${k}`)} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)} title={forTop || narrowSide ? t(`tab.${k}`) : undefined}
+              // One tab stop for the places; the arrow keys move between them (the tablist pattern).
+              tabIndex={tab === k ? 0 : -1}
+              onKeyDown={(e) => {
+                const [prev, next] = forTop ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+                const to = e.key === next ? (i + 1) % PLACES.length : e.key === prev ? (i + PLACES.length - 1) % PLACES.length
+                  : e.key === 'Home' ? 0 : e.key === 'End' ? PLACES.length - 1 : -1;
+                if (to < 0) return;
+                e.preventDefault();
+                const row = e.currentTarget.parentElement;
+                setTab(PLACES[to]);
+                requestAnimationFrame(() => (row?.children[to] as HTMLElement | undefined)?.focus());
+              }}>
               <TileIcon name={k} />
               <span className="tab-label">{t(`tab.${k}`)}</span>
               {k === 'activity' && unseen > 0 && tab !== 'activity' ? <span className="badge">{unseen}</span> : null}
