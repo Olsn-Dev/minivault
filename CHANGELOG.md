@@ -4,6 +4,129 @@ All notable changes to MiniVault are listed here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-15
+
+MiniVault 2: the same app rebuilt to be smaller and faster (Tauri and Rust instead of Electron),
+with a new look. Your vaults, sign-in and settings are the ones you have, 1.x and 2 can work in
+the same vault at the same time, and you can go back to 1.2.9 at any time. The Mac download is
+about 25 MB instead of 133 MB.
+
+### What is new since 1.2.9
+- **A new look:** the menu in a floating bar at the top with search first (Cmd/Ctrl+K finds files and actions), a calmer design with solid cards and glass only on what floats, an Overview of cards, a calendar for to-dos, Structure as columns, a map or a list, and floating modules for the lists. Settings, This computer, lets you choose the menu at the top or in the sidebar, the colour behind the glass, the glass level, the list density and the modules.
+- **Undo release** for the newest revision, **SolidWorks properties** you can read (and, on Windows with SolidWorks, change), PDF preview, copy and move of several files at once, and to-dos for more than one person.
+- **Google Drive storage (beta)** for the vault's files, with Test connection checking that every version is in the Drive folder and a click to send missing ones again.
+- **The storage figure for GitHub LFS says it is an estimate**, with a link to GitHub's own figure.
+- **Better for screen readers and the keyboard:** each place has its name, the places are one tab stop with arrow keys, and text colours reach 4.5:1.
+- Everything in the betas below, from 2.0.0-beta.1 to 2.0.0-beta.5.
+
+### Fixed since 2.0.0-beta.5
+- **The window buttons on a Mac sit in the middle of the top bar.**
+- **The top bar holds together in a narrow window:** the team's avatars, the vault's name and the search field give way in that order, so nothing sits on top of anything else.
+- **The status colours are back:** green when nothing is waiting, yellow for what is for you, orange for what needs attention, and the same colours on the rows of Test connection.
+- **The background colour is on by default:** one deep-blue glow on a calm, near-black base (a pale blue in light mode). Turn it off in Settings, This computer.
+- **Safer paths and steadier Drive copies:** paths into the `.git` folder are refused, a stalled Drive upload gives up with an error instead of looping, the "copy to Drive is running" flag always clears, and backup and save-point folders never share a name.
+- **Keyboard and screen readers:** the loose-files row in Structure is a real button, and the vault picker's tabs and repository list are labelled and reachable.
+- **Test connection for Google Drive:** a plain list of the missing files, a normal button, and wording that reads right for one version.
+
+### Good to know
+- **Windows:** the installer also installs Microsoft Edge WebView2 when it is missing (Windows 11 has it already).
+- **A copy unpacked from the zip** (not installed) is not updated to 2.0 by itself: download the installer and run it. Installed copies update as usual.
+- **Not tried on Windows with SolidWorks by the developer:** changing properties from MiniVault.
+
+## [2.0.0-beta.5] - 2026-12-15
+
+### Added
+- **The menu at the top:** a floating bar with search first, then the places (Overview, Files, Structure, To-do, Calendar, Comments, Changes, Activity, Check), then your vault, status and Settings. The search button opens the command palette (Cmd/Ctrl+K), which finds files and actions. Only the selected place shows its name until the window is wide (1500 px); the others show their icon and name on hover. Settings, This computer, Layout, goes back to the menu in the sidebar.
+
+- **Test connection checks Google Drive (beta), only for vaults that keep their files there.** Three more steps: you are signed in to Google, the Drive folder can be reached, and every version in the vault's history is in the folder ("247 of 250 versions found", with the missing files named). If versions are missing that this computer still has, one click sends them again. The check itself changes nothing. MiniVault only sees the Drive files it made itself or was given, so a version someone else uploaded can show as missing although it is in the folder; the dialog says so.
+- **A link to GitHub's own storage figure.** In the storage dialog, "See GitHub's own figure" opens GitHub's billing page for the vault's owner (only the owner or a billing manager can open it).
+
+### Changed
+- **The storage figure for GitHub LFS says it is an estimate** ("About 11.6 GB of 10 GB"), and the dialog explains why GitHub's own number can be higher: MiniVault cannot read it, GitHub also counts versions that are no longer in the history, and removing a file does not free space.
+- **A calmer, more even look everywhere.** Five text sizes, three corner radii and three shadows instead of dozens. Cards, lists, figures and buttons are solid; glass is only used for what floats above the content: the top bar, the sidebar, the action bar, menus and dialogs. The soft colour behind the glass is now off unless you turn it on in Settings (it stays on for anyone who chose On).
+- **The toolbar (Get latest, Add files, More) is only on Files and Structure.** The other places no longer repeat it.
+- **To-do and Comments rows are quieter.** Author, time, who it is for and the due date, with one clear status. Rows that are for you or new have a light tint instead of a stripe down the side, and the count of to-dos for you is blue instead of red.
+- **Text colours reach 4.5:1** against cards and their tinted chips, in light and dark.
+- **Larger figures on Files and Overview**, and Overview as a grid of cards.
+
+### Fixed
+- **Screen readers hear the name of each place** (To-do, Changes, Check) instead of only its count, and each page keeps its heading.
+- **Keyboard:** the places are one tab stop and the arrow keys move between them. The status dot next to the vault name has a text.
+- **The status menu opens below the top bar** instead of collapsing.
+
+## [2.0.0-beta.4] - 2026-12-15
+
+### Added
+- **Background colour:** Settings, This computer, has a new choice to turn off the soft colour behind the glass. Off gives a plain background in light and dark. It is on by default and only applies to this computer.
+
+### Fixed
+- **The search icon no longer drops when you point at it.** It stays in place and lifts one pixel like the other buttons.
+- **The right-click menu is no longer cut off the first time it opens.** It is placed again if it changes size, and when the window does.
+
+## [2.0.0-beta.3] - 2026-12-14
+
+### Added
+- **Undo release:** select a file and choose Undo release to take back its newest revision, for example one released by mistake. Only the person who released it can, and not when released revisions are protected. The file and its versions stay as they are, other computers stop showing the revision at their next Get latest, and the next release gets the same letter again.
+
+### Fixed
+- **SolidWorks properties are read right in files from newer SolidWorks versions.** The Properties dialog showed a piece of raw XML for one property and left out the next.
+- **Long file names end with … instead of pushing the other columns out of the window**; the whole name shows when you point at it.
+- **The right-click menu stays inside the window**, and scrolls in a low window.
+- **The search field opens smoothly from its icon** instead of the icon jumping to the left.
+- **Windows: vaults open right after the update from 1.x.** The first start after the update looked for Git in 1.x's old folder, which the update had removed, and opening a vault failed with "could not start Git" (os error 3). Starting MiniVault again also fixed it.
+
+## [2.0.0-beta.2] - 2026-12-14
+
+The second beta of MiniVault 2. Like the first, it is only offered when **Get beta versions** is
+on in Settings, This computer, and you can go back to 1.2.9 at any time.
+
+### Added
+- **A calendar for to-dos:** month, week and day, with a small month beside them. To-dos with a due date sit on their day; overdue ones are red, today's yellow and yours blue. Drag a to-do to another day to change its due date. Only MiniVault's own to-dos are shown, nothing is shared with other calendars.
+- **Due today on Overview:** a card with what must be done today and what is overdue, yours first.
+- **Recently opened:** the files you opened lately, as cards at the top of Overview, first in the command palette (Cmd/Ctrl+K) and in a small list in the sidebar. Only your own, kept on this computer.
+- **Structure in columns:** as in Finder, each assembly you choose shows its drawings, sub-assemblies and parts in the next column, and the last column shows the file's picture, facts and actions. The list and the map are still there.
+- **Floating modules:** every list (Files, To-do, Comments, Changes, Activity, Check) shows each folder or group as its own floating card. Settings, This computer turns it off.
+
+### Changed
+- **Clear glass:** buttons, chips, the selected tab, figures and the sidebar are clear glass over the coloured background instead of frosted.
+- **On macOS the grey title bar is gone:** the window buttons sit in the sidebar and the window moves by its top edge. **On Windows 11** the title bar takes the app's light or dark colour.
+- **A calmer file list:** a coloured tile for each kind of file, the file extension in grey, "Available" in a quiet tone, the revision as a badge with the version beside it, and "Used in" only when a part is used in two or more assemblies.
+- **Activity is grouped by day**, and figures on Overview that are 0 are shown quietly.
+
+### Fixed
+- **Safer:** file paths from the window are checked to be inside the vault, a program in the vault only runs after you say yes, the window has a stricter content policy, PDFs load through MiniVault's own protocol, and only JPEG and PNG pictures are shown in comments.
+- **One failing action no longer closes the app**; it shows an error instead.
+
+## [2.0.0-beta.1] - 2026-12-14
+
+The first beta of MiniVault 2: the same app rebuilt to be smaller and faster (Tauri and Rust
+instead of Electron). Vaults, sign-in and settings are the ones you have, and you can go back to
+1.2.9 at any time. It is only offered when **Get beta versions** is on in Settings, This computer.
+
+### Added
+- **Structure as a map:** assemblies and their parts as a tree you can fold, next to the list.
+- **SolidWorks properties:** select a file and choose Properties (Cmd/Ctrl+I) to see its custom properties. On Windows with SolidWorks you can change them in a file you have checked out, and see what changes before it is written. In Settings, SolidWorks you choose which properties get the version, the revision and who checked the file in.
+- **PDF preview**, and the window remembers its size and place.
+- **Copy and move several files at once**, and new folders under a size limit are downloaded by themselves.
+- **To-dos for more than one person.**
+- **A warning when a SolidWorks file uses parts outside the vault**, with a way to bring them in.
+
+### Changed
+- **A calmer window:** search is an icon until you need it, one Filter menu and one View menu instead of rows of buttons, New folder, Folders and Export under More, and Team, Guide and Switch vault in the menu behind your name.
+- **Your check-outs are easier to see:** My check-outs, Check in all and Release unchanged sit together in blue.
+- **Coloured icons in the sidebar**, a new app icon, and a layout that fits small and low windows.
+- **Scroll bars show only while you scroll.**
+- **Updates show as a dot** on Check for updates instead of a bar across the window.
+
+### Fixed
+- **Reconnecting a vault uses the folder you chose** instead of making a new copy inside it.
+- **Check-in keeps the file checked out when it was changed again**, also for file names with spaces.
+
+### Good to know
+- **Windows:** the installer also installs Microsoft Edge WebView2 when it is missing (Windows 11 has it already).
+- **A copy unpacked from the zip** (not installed) is not updated to 2.0 by itself: download the installer and run it. Installed copies update as usual.
+- **Not yet tried on Windows with SolidWorks:** changing properties from MiniVault.
+
 ## [1.2.9] - 2026-12-11
 
 ### Fixed

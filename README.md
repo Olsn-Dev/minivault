@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/banner.png" alt="MiniVault – check-out, check-in and versions for SolidWorks, with GitHub as storage" width="100%">
+  <img src="assets/hero.png" alt="MiniVault: check out, check in and release SolidWorks files as a team. The app with its floating menu at the top, on a deep blue glow" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml"><img src="https://github.com/Olsn-Dev/minivault/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
-  <a href="#roadmap"><img src="https://img.shields.io/badge/status-in%20development-1B4372" alt="Status: in development"></a>
+  <a href="https://github.com/Olsn-Dev/minivault/actions/workflows/v2.yml"><img src="https://github.com/Olsn-Dev/minivault/actions/workflows/v2.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/Olsn-Dev/minivault/releases/latest"><img src="https://img.shields.io/github/v/release/Olsn-Dev/minivault?label=latest&color=1B4372" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-4F95DB" alt="Platform: Windows and macOS">
   <img src="https://img.shields.io/badge/language-English%20%7C%20Svenska-4F95DB" alt="Languages: English and Swedish">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-9CC7F0" alt="License: MIT"></a>
@@ -18,11 +18,12 @@
 ---
 
 > [!NOTE]
-> **MiniVault is in active development.** Everything in v1 is built and tested automatically with two users on Windows and macOS. Testing with real GitHub accounts and SolidWorks on Windows comes next. See the [roadmap](#roadmap).
+> **MiniVault 2 is here.** The same app, rebuilt with Tauri and Rust so it is about five times smaller (around 25 MB on a Mac), and with a new look: a floating menu at the top with search first, calm cards and glass only on what floats. Your vaults, sign-in and settings carry over, 1.x and 2 can work in the same vault at the same time, and you can go back to 1.2.9 at any time. Everything is tested automatically with two users on Windows and macOS; testing with SolidWorks on Windows is ongoing. See the [roadmap](#roadmap).
 
 ## Contents
 
 - [Why MiniVault?](#why-minivault)
+- [What is new in 2](#what-is-new-in-2)
 - [Features](#features)
 - [How it works](#how-it-works)
 - [Getting started](#getting-started)
@@ -46,6 +47,18 @@ MiniVault does the simplest thing that works:
 - 📦 **Everything included.** Git and Git LFS ship with the app. You never need to open a terminal.
 - 🌍 **English and Swedish.** The app follows your system language, and you can switch at any time.
 - 💸 **Free.** Open source, built only with free tools.
+
+## What is new in 2
+
+- **A menu at the top with search first.** Press Cmd/Ctrl+K to find any file or action. Prefer the sidebar? Settings has a switch, and a background colour (a soft blue glow) you can turn off.
+- **Smaller and faster.** Tauri and Rust instead of Electron: about 25 MB instead of 133 MB on a Mac.
+- **A calmer design.** Solid cards, glass only on what floats, and status colours you can read at a glance: green when nothing waits, yellow for what is for you, orange for what needs attention.
+- **Google Drive storage checks itself.** *Test connection* confirms that every version in the history is in the Drive folder, and sends missing ones again with one click.
+- **An honest storage figure.** The GitHub LFS number says it is an estimate, with a link to GitHub's own.
+- **Undo release, SolidWorks properties, PDF preview**, copy and move of several files at once, and to-dos for more than one person.
+- **Better for the keyboard and screen readers:** every place has a name, the menu is one tab stop with arrow keys, and text reaches contrast 4.5:1.
+
+The full list is in the [changelog](CHANGELOG.md).
 
 ## Features
 
@@ -138,14 +151,14 @@ sequenceDiagram
 
 | Part | Choice |
 |---|---|
-| App | Electron + TypeScript + React |
-| Git and Git LFS | Bundled via [dugite](https://github.com/desktop/dugite), the same as GitHub Desktop uses, without Git Credential Manager |
+| App | [Tauri 2](https://tauri.app) with a Rust core, and a React + TypeScript interface (MiniVault 1.x was Electron) |
+| Git and Git LFS | A bundled Git, the same build GitHub Desktop uses ([dugite](https://github.com/desktop/dugite)), without Git Credential Manager |
 | Locks | Git LFS locks (`lockable`) using GitHub's built-in lock service |
 | Sign-in | MiniVault is a GitHub App: you choose on GitHub which repositories it may use, and it cannot reach any others. Device flow sign-in; the token lasts 8 hours and renews itself. "Remember me" keeps it in a file only your user account can read; otherwise it is kept in memory only |
 | Updates | Checks GitHub Releases and verifies the download against `SHA256SUMS`. Installed copies run the next installer silently; zip copies swap the app folder. Then it restarts |
 | Revisions | Annotated Git tags `rev/<file>/<letter>` |
 | Languages | English and Swedish, chosen from the system language |
-| Builds | GitHub Actions → Windows installers (Inno Setup) and zip files under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
+| Builds | GitHub Actions → Windows installers (Inno Setup) and zip files for Windows and Mac under [Releases](https://github.com/Olsn-Dev/minivault/releases) |
 
 Everything happens on `main`. Users never see branches or commits, only files, comments and revisions.
 </details>
@@ -165,6 +178,8 @@ Get the file for your system under **[Releases](https://github.com/Olsn-Dev/mini
 For Windows there is also a zip (`…-win-x64.zip`, `…-win-arm64.zip`) if you would rather not install anything.
 
 Intel Macs are not supported.
+
+Already using 1.x? Just wait for the update bar, or turn on **Get beta versions** in Settings to try new versions early.
 
 ### 2. Open it the first time
 
@@ -261,7 +276,7 @@ An admin of the vault can **force unlock** the file. MiniVault warns clearly, be
 <details>
 <summary><b>Does it work with Inventor, Fusion or other CAD programs?</b></summary>
 
-Locking works for any file with a lockable extension. Version 1 is tuned for SolidWorks, but the list of file types is easy to extend.
+Locking works for any file with a lockable extension. MiniVault is tuned for SolidWorks, but the list of file types is easy to extend.
 </details>
 
 ## Known limitations
@@ -270,7 +285,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - **Close the file in SolidWorks** before getting a new version of it. Windows does not let the app replace open files, and MiniVault tells you when that happens.
 - The revision letter is stored in MiniVault and on GitHub, but is not written into the SolidWorks file properties or title block.
 - References are read from SolidWorks 2015 and later files and matched to vault files **by file name** (the same folder first). If two files in the vault share a name, the closest one is used and marked *Several files have this name*. Older files show as *Could not be read*. Files you have not downloaded cannot be read, so their contents are not shown.
-- Drawings have not yet been tested with many real SolidWorks drawings. Part numbers, descriptions and materials are not read yet.
+- Drawings have not yet been tested with many real SolidWorks drawings.
 - Anyone who can push to the repository can release a revision. To stop revisions from being changed or deleted afterwards, or to choose who may release, use **Team → Protect** in the app (GitHub Pro, Team or Enterprise for private repositories) or see [Protect released revisions](docs/setup.md#5-protect-released-revisions-recommended).
 
 ## Roadmap
@@ -299,6 +314,7 @@ Locking works for any file with a lockable extension. Version 1 is tuned for Sol
 - [x] Comments on change orders and checks, a Comments tab, your own status, copy diagnostics (1.2.1)
 - [x] Smaller and lighter app, narrow windows, columns, report from the app, steadier locks (1.2.2)
 - [x] Release requests, release unchanged, also check in, "did you mean", name checks, test connection, settings tabs (1.2.3)
+- [x] MiniVault 2: Tauri and Rust, a menu at the top, a calmer design, Drive check in Test connection (2.0.0)
 - [ ] Safe moves that update references
 - [ ] Testing with real users and SolidWorks on Windows
 - [ ] Code-signed Windows builds, so Windows no longer warns on first start (apply for free open-source signing from [SignPath Foundation](https://signpath.org) once the project has a few more releases and users)
@@ -322,14 +338,15 @@ npm run dev -- 2  # the same, with two windows for two test users
 ```
 src/core/     Git and vault logic, no UI (fully testable)
 src/i18n/     English and Swedish strings
-src/main/     Electron main process
+src/main/     Electron main process (MiniVault 1.x)
+src-tauri/    MiniVault 2: the Tauri app, and its Rust core in src-tauri/core
 src/renderer/ User interface (React)
 test/         LFS test server, fake GitHub, fake Google Drive, and integration tests
 scripts/      build, dev server and image tools
 docs/         setup guide
 ```
 
-To publish a new version, push a tag, for example `git tag v0.2.0 && git push origin v0.2.0`. GitHub Actions then builds the Windows installers and the zip files and attaches them to a release. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
+MiniVault 2 is built and tested with the workflows in `.github/workflows` (`v2.yml` runs the JavaScript and Rust tests on Windows and macOS); the plan and the design notes are in [docs/v2-plan.md](docs/v2-plan.md). To publish a version, push a tag: `v2.*` builds MiniVault 2 and any other `v*` tag builds 1.x. GitHub Actions then builds the Windows installers and the zip files and makes a draft release to publish. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change.
 
 ## License and trademarks
 
