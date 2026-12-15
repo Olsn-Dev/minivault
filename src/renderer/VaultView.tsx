@@ -2906,11 +2906,28 @@ function ContextMenu<T extends { id: string; label: string; enabled: boolean; da
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
+  // Placed again whenever the menu changes size or the window does: the first measurement can
+  // be too early (the menu may still grow once fonts and its items are laid out), which left
+  // the menu cut off at the bottom the first time it opened. offsetWidth/offsetHeight are used
+  // because getBoundingClientRect() shrinks with the open animation's scale(0.97).
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
-    setPos({ left: Math.max(4, Math.min(x, window.innerWidth - width - 4)), top: Math.max(4, Math.min(y, window.innerHeight - height - 4)) });
+    const place = () => {
+      const width = el.offsetWidth;
+      const height = el.offsetHeight;
+      const left = Math.max(4, Math.min(x, window.innerWidth - width - 4));
+      const top = Math.max(4, Math.min(y, window.innerHeight - height - 4));
+      setPos((p) => (p.left === left && p.top === top ? p : { left, top }));
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(el);
+    window.addEventListener('resize', place);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', place);
+    };
   }, [x, y]);
   // In <body>: a blurred or transformed parent would make `position: fixed` follow that parent
   // instead of the window, and the menu could end up partly outside it.
