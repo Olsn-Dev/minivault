@@ -465,12 +465,11 @@ steps by reading the code):
 Open from the design pass: eight of nine places are icons only below 1500 px; Files still stacks
    figures, toolbar, filter and header; Windows and a measured contrast check across every surface.
 
-## 2.0.1 (from the user, 2026-12-17): two optional modules, off by default
+## 2.0.1 to 2.0.3 (from the user, 2026-12-17): two optional modules, off by default
 
 Source: a prompt the user got from Gemini. **Only planned here, nothing is built.** Two new
 modules the user wants: (1) AI integration, (2) safe organizing of the vault with CAD reference
-updates (SolidWorks first). They come after the fixes already listed for 2.0.1 (the beta.6 list:
-open items from 2.0.0, see "Still open" below and `v2-beta6-todo` in memory).
+updates (SolidWorks first). They are spread over 2.0.1 to 2.0.3, see "Decisions" below; the fixes already listed (the beta.6 list: open items from 2.0.0, see "Still open" above and `v2-beta6-todo` in memory) go first in 2.0.1.
 
 ### The rule that comes first: opt-in, off, and nothing runs
 
@@ -589,23 +588,52 @@ Build this first: it is useful without any AI, and the AI module then only *prop
 - **Cost of mistakes:** model answers can be wrong; the UI labels AI suggestions as suggestions,
   and every result links to the real file or step it is about.
 
-### Suggested order and what is checked
+### Decisions (2026-12-17, the user asked for the plan to be reshaped as I think best)
 
-1. Settings and the three off-by-default switches, with the "nothing runs when off" test.
-2. Plan engine with dry run, the skip rules and the transaction + undo log (Rust tests on a fake
-   vault: dry run changes nothing, a failing step rolls everything back, undo restores, released
-   and locked files are never touched).
-3. Preview/approve UI and the naming standard.
-4. `ReferenceUpdater` with `NoUpdater`, then `SolidWorksUpdater` (needs the user's Windows with
-   SolidWorks to verify; ship it behind its switch even if only partly verified, as with the
-   properties writer).
-5. Read-only tool layer, the in-app assistant, then the MCP server.
-6. Last: virtual organizing with stable ids, only if step 2–4 showed it is needed.
+1. **Three releases instead of one big one.** The riskiest thing here is writing into other
+   people's CAD files, and it can only be tried on the user's Windows computer with SolidWorks.
+   Everything that can be tested on a Mac and in the fake vaults goes out first.
+   - **2.0.1:** the waiting fixes (the beta.6 list) + the three switches + the organizer core
+     (plan, dry run, rules, undo, naming standard, preview UI) with **no** reference updating.
+   - **2.0.2:** `SolidWorksUpdater` (references updated on move and rename) and the virtual
+     folders extension. A test session on Windows is part of the release, not an afterthought.
+   - **2.0.3:** AI and MCP, read-only tools, then plan proposals.
+2. **Until the SolidWorks updater exists, the organizer refuses what it cannot do safely.** A file
+   that other files reference (the structure already knows this: where-used) is **skipped** in the
+   plan with "used by N files; turn on SolidWorks reference updates", not moved with a warning.
+   Files nothing refers to (loose documents, STEP, PDFs, drawings nothing uses) and plain folder
+   work can be organized in 2.0.1. This is stricter than today's manual move on purpose.
+3. **The organizer is useful without AI and ships first.** In 2.0.3 the AI only *proposes* a plan
+   object; the same engine, dry run and approval apply. No second path to the file system.
+4. **Privacy default for cloud models:** only file names, part numbers and descriptions may be
+   sent, never comments, people's names, tokens or file contents. Settings shows exactly what a
+   request contains before the first use ("what will be sent"). A local model (Ollama, LM
+   Studio) is the suggested first choice and sends nothing out.
+5. **Virtual organizing with stable ids is postponed**, not promised: first extend today's shared
+   virtual folders (2.0.2); only build ids if that turns out not to be enough.
+6. **Undo is limited honestly:** it works while nothing the plan touched has changed since;
+   otherwise it says what stands in the way. Undo never touches a file someone else has since
+   checked out.
 
-Verification at the end, as the prompt asks: MiniVault starts and works normally with all three
-switches off; tests for the dry run, the undo log and the three `false` defaults; a short note on
-how to turn each on and try it by hand.
+### Order inside each release and what is checked
 
-**Not decided:** whether all of this fits in 2.0.1 or should be split (2.0.1 = switches + plan
-engine + undo + UI + SolidWorks updater, 2.0.2 = AI and MCP). It is large, and the Windows part
-cannot be tried by the developer on the Mac. Recommended: the split.
+**2.0.1**
+1. The beta.6 fixes (small, already described), so they are not held back by the new modules.
+2. Settings and the three off-by-default switches, with the test that "nothing runs when off".
+3. Plan engine: dry run, skip rules (released, locked by someone else, referenced by other files),
+   one-plan-one-transaction with rollback, transaction + undo log. Rust tests on a fake vault: a
+   dry run changes nothing, a failing step rolls everything back, undo restores, skipped files are
+   never touched.
+4. Naming standard (per vault, in the board), the preview and approve dialog, `NoUpdater`.
+
+**2.0.2**
+5. `ReferenceUpdater` trait with `SolidWorksUpdater`; verify the SolidWorks calls first (see above);
+   the plan then also moves referenced files, checking out every referencing file first and
+   rolling back when anything fails. Tried on the user's Windows computer before release.
+6. Extend the shared virtual folders.
+
+**2.0.3**
+7. Read-only tool layer, the in-app assistant, the MCP server, then "propose a plan".
+
+Verification at the end of each release: MiniVault starts and works normally with all three
+switches off; the tests above; a short note on how to turn each switch on and try it by hand.
