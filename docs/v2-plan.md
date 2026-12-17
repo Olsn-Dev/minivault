@@ -507,10 +507,21 @@ updates (SolidWorks first). They are spread over 2.0.1 to 2.0.3, see "Decisions"
   proprietary DLLs, and we should not add `SolidWorks.Interop.*.dll` either**; keep the PowerShell
   late-binding approach (it also works on ARM Windows and needs no .NET build in CI).
   Document Manager API is out, as the prompt says (separate licence key).
-- **Candidate SolidWorks calls to verify in the SolidWorks API help before building** (not checked
-  yet): `ReplaceReferencedDocument` (and whether it lives on `ISldWorks` or on the document's
-  extension), and `MoveOrRenameDocument` if the user's SolidWorks version has it. Test on Windows
-  with real files; the developer cannot do that on the Mac, so the user must.
+- **SolidWorks calls, read from the SolidWorks 2025 type library on 2026-12-17** (Windows test, see
+  "Windows test" below; names and argument types only, no descriptions, so what the flags mean is
+  still unverified and must be tried on copies):
+  - `ISldWorks.ReplaceReferencedDocument(BSTR ReferencingDocument, BSTR ReferencedDocument,
+    BSTR NewReference) -> BOOL` exists. It is on `ISldWorks`, not on the document's extension.
+  - **`MoveOrRenameDocument` does not exist** in this version (not on `ISldWorks`, `IModelDoc2`,
+    `IModelDocExtension` or `IAssemblyDoc`). Use instead: `ISldWorks.MoveDocument(BSTR SourceDoc,
+    BSTR DestDoc, VARIANT FromChildren, VARIANT ToChildren, long Option) -> long` for moves and
+    `IModelDocExtension.RenameDocument(BSTR NewName) -> long` for renames (`HasRenamedDocuments()`
+    tells if there are any).
+  - Also useful: `ISldWorks.GetDocumentDependencies2`, `ISldWorks.SetMissingReferencePathName`,
+    `IModelDocExtension.GetDependencies` / `ListExternalFileReferences2`, `IAssemblyDoc.ReplaceComponents2`.
+  - **Lessons from the bridge for the updater:** late-bound calls with a null object argument fail
+    (see the STEP bug); prefer methods with plain arguments, check every returned value, and do
+    not rely on `GetActiveObject` finding SolidWorks (see 6.2 in the Windows test).
 
 ### Module 2: organize the vault, then keep references right
 
@@ -622,13 +633,16 @@ Build this first: it is useful without any AI, and the AI module then only *prop
    2.0.0 and is not repeated here: window buttons centred, the top bar collapsing by its own width,
    the status colours, Test connection wording and list). They go first so the new modules do not
    hold them back:
-   - Windows: look at the top bar, the window frame and the tabs; fix what the user finds.
-     *(Not tried by the developer; needs the user's report or screenshots.)*
+   - **Windows test findings** (2026-12-17), see the section "Windows test" at the end; they come
+     first because two of them are real bugs: STEP export fails, and the bridge can close a
+     SolidWorks it did not start.
    - Top bar: a "More" menu for the least-used places, with their badges, instead of only
      collapsing labels.
    - Files page: it stacks figures, toolbar, filter and header; merge them into fewer rows.
-   - Settings: the tab highlight showed "Vault" shaded while Troubleshooting was open. Find out
-     if it is a real bug.
+   - Settings: the tab highlight is explained: the dialog is centred vertically and its height
+     changes with the tab, so the tab row moves (74 px measured) and the pointer ends up over
+     another tab, which gets the hover shade. Fix: a fixed height for the dialog, and a clearer
+     "selected" look than hover.
    - Plural forms in Test connection and the storage texts (en and sv), checked in the app.
    - The organization billing link (`organizations/<org>/settings/billing`), verified with a real
      organization.
@@ -655,3 +669,89 @@ Build this first: it is useful without any AI, and the AI module then only *prop
 
 Verification at the end of each release: MiniVault starts and works normally with all three
 switches off; the tests above; a short note on how to turn each switch on and try it by hand.
+
+
+## Windows test, 2026-12-17 (report from the user's Windows 11 computer)
+
+Run by a Claude Code session on the user's Windows 11 Home computer (x64, WebView2 159, SolidWorks
+2025 SP5) against `v2` at `6e01a5e`, with a dev build (`se.minivault.v2dev`), fake servers and
+copies of SolidWorks files. Nothing in the repository was changed. The full report (Swedish), 29
+screenshots, logs and the bridge test scripts are kept outside the repository in
+`~/Projekt/MiniVault-windows-test-2026-12-17/` (Swedish, so not committed).
+
+### What worked
+
+- `npm ci`, `npm run build` and the debug build (1 min 16 s) on Windows. JS tests 106 of 108 passed
+  (2 skipped, 0 failed). Rust tests: all files passed except three (below).
+- **Top bar on Windows:** at about 1500, 1180 and 905 px nothing overlaps, the system window
+  buttons sit right in the system frame (dark frame, no custom title bar), at 905 px the search
+  becomes an icon and only the selected place keeps its label. Arrow keys move between places,
+  Tab leaves the row, the context menu on a file row was whole and opened upward, the search icon
+  did not jump on hover.
+- **Light and dark** Overview, Files, Structure, Calendar, Changes, Check (and in dark also
+  To-do, Comments, Activity) render cleanly. Background colour off and on works.
+- **Test connection:** four green rows with times. The installer embeds and runs the WebView2
+  bootstrapper only when WebView2 is missing (read, not run).
+- **SolidWorks bridge** (copies only): finds SolidWorks, writes and reads back version and
+  revision (7 s), saves a drawing as a valid one-page PDF (7.8 s), makes a read-only file
+  writable (0.3 s), and refuses to save a file with unsaved changes in SolidWorks.
+
+### Bugs found (not fixed yet), most important first
+
+1. **STEP export fails** for parts and assemblies: `sw_bridge.ps1` passes
+   `DispatchWrapper(null)` as export data to `Extension.SaveAs`, and PowerShell answers "the
+   conversion is not valid" (InvalidCast). PDF works because it passes a real export object. Tried:
+   `$null` and `Missing` (type mismatch), `UnknownWrapper` (same error); **`$doc.SaveAs3(target, 0,
+   1)` works** (184 KB valid STEP AP203). Fix: use `SaveAs3` for anything but drawings-to-PDF. The
+   script is shared word for word with 1.x (`src/main/solidworks-bridge.ts`, a test compares them),
+   so **1.x has the same bug**; patching 1.x is a decision for the user (the rule is not to touch
+   1.x or `main` unasked).
+2. **The bridge can close a SolidWorks it did not start.** `GetActiveObject` only finds a
+   SolidWorks started by a user. One started by automation (or running elevated) is not in the
+   running object table, so the properties and export jobs create a new instance, hide it
+   (`Visible = false`) and end with `ExitApp`, which closed the test instance with a document that
+   had unsaved changes, without asking. The "writable" job silently does nothing in that case.
+   Fix: before creating an instance, look for a `SLDWORKS` process; if one runs but cannot be
+   reached, refuse with a clear message instead of starting a second one; never hide an existing
+   instance; only `ExitApp` an instance the bridge started itself and only when nothing in it has
+   unsaved changes. Not tried with SolidWorks running as administrator.
+3. **A property written through the API does not set the "unsaved" flag** (`GetSaveFlag` stayed
+   false), so the unsaved-changes guard cannot see an edit made that way; a property the user
+   changed in SolidWorks itself probably does set it (not tried). Check before relying on it.
+4. **Settings dialog height** moves the tab row, and the selected tab looks too much like hover
+   (2.0.1 list above).
+5. **The place icons in the top bar shift** each time the selected place changes, because the
+   selected one shows its label and the row is centred again (40 to 60 px per move). It is hard to
+   click several places in a row. Options for the user to choose: fixed slots for the icons with
+   the label as a tooltip or on its own line, or keep the label and anchor the row to its left.
+6. **Sorting of å, ä, ö differs from 1.x** on a Swedish computer. 1.x (Node, `sv-SE`) sorts them
+   after z; 2.0 treats them like a and o (`locale_cmp` in `structure.rs`). It changes the order in
+   the BOM, the structure and the file lists. **Recommended:** follow the app language: Swedish
+   rules (å, ä, ö last) when the interface is Swedish, with a small fixed rule table in Rust (no ICU
+   dependency), and make the export test independent of the computer's language.
+7. **Tests:**
+   - `export.rs` (indented BOM) depends on the computer's language (see 6).
+   - `api.rs` (the vault methods through the API) expects no SolidWorks; with SolidWorks installed
+     the check-out also runs the bridge's "writable" job (`solidWorksTried: true`). Needs a switch
+     (an environment variable) that turns the bridge off in tests.
+   - `github.rs` (token keeper "three callers, one renewal", line 202): failed (2 renewals instead
+     of 1) only when the whole suite ran at once, passed four times alone. Look at whether it is a
+     real race in the keeper, because the guarantee matters in the app.
+8. **Dev tooling:** `side-by-side.ts` requires `electron` even with `MINIVAULT_SIDE_ONLY=v2`, which
+   tries to download Electron's binary. Make the `require` lazy.
+
+### Open questions for the user
+
+- **Zero is grey, not green** on the Overview tiles (Checked out by me 0, Newer on server 0).
+  Earlier the idea was green when nothing waits. Which is wanted? Recommended: green for
+  "nothing needs you" (Newer on server 0, Problems in Check 0) and neutral for "Checked out by me
+  0".
+- Fix STEP in 1.x too (a 1.2.10), or only in 2.0.x?
+- Which fix for the moving top bar icons (5 above)?
+
+### Not tried yet
+
+The sidebar layout, the glass slider, compact density, To-do/Comments/Activity in light, a
+window lower than 820 px with the context menu, yellow and red rows in Test connection and the
+plural forms (the fake servers are healthy), a SolidWorks started as administrator, and the
+installer itself (the zip is not updated to 2.0 by itself, see the changelog).
