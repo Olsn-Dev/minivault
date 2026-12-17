@@ -618,7 +618,25 @@ Build this first: it is useful without any AI, and the AI module then only *prop
 ### Order inside each release and what is checked
 
 **2.0.1**
-1. The beta.6 fixes (small, already described), so they are not held back by the new modules.
+1. **The fixes that are really left** (checked 2026-12-17; most of the old beta.6 list was done in
+   2.0.0 and is not repeated here: window buttons centred, the top bar collapsing by its own width,
+   the status colours, Test connection wording and list). They go first so the new modules do not
+   hold them back:
+   - Windows: look at the top bar, the window frame and the tabs; fix what the user finds.
+     *(Not tried by the developer; needs the user's report or screenshots.)*
+   - Top bar: a "More" menu for the least-used places, with their badges, instead of only
+     collapsing labels.
+   - Files page: it stacks figures, toolbar, filter and header; merge them into fewer rows.
+   - Settings: the tab highlight showed "Vault" shaded while Troubleshooting was open. Find out
+     if it is a real bug.
+   - Plural forms in Test connection and the storage texts (en and sv), checked in the app.
+   - The organization billing link (`organizations/<org>/settings/billing`), verified with a real
+     organization.
+   - Google Drive with **two different Google accounts** (only the same account on two computers
+     is tried): both must see the whole history; the `drive.file` scope is the open question.
+   - Hardening from the external review that was left: a stricter CSP also in
+     `tauri.conf.json` (the page already has one as a meta tag; needs a test that the app still
+     talks to its core), and signed updates (today: SHA-256 over HTTPS only; needs a signing key).
 2. Settings and the three off-by-default switches, with the test that "nothing runs when off".
 3. Plan engine: dry run, skip rules (released, locked by someone else, referenced by other files),
    one-plan-one-transaction with rollback, transaction + undo log. Rust tests on a fake vault: a
