@@ -740,14 +740,12 @@ screenshots, logs and the bridge test scripts are kept outside the repository in
 8. **Dev tooling:** `side-by-side.ts` requires `electron` even with `MINIVAULT_SIDE_ONLY=v2`, which
    tries to download Electron's binary. Make the `require` lazy.
 
-### Open questions for the user
+### Decided by the user (2026-12-17)
 
-- **Zero is grey, not green** on the Overview tiles (Checked out by me 0, Newer on server 0).
-  Earlier the idea was green when nothing waits. Which is wanted? Recommended: green for
-  "nothing needs you" (Newer on server 0, Problems in Check 0) and neutral for "Checked out by me
-  0".
-- Fix STEP in 1.x too (a 1.2.10), or only in 2.0.x?
-- Which fix for the moving top bar icons (5 above)?
+- **Zero is green** on every Overview tile (also "Checked out by me 0"): nothing waiting is good news.
+- **STEP is fixed in 2.0.x only**, not in a 1.2.10. 1.x keeps the bug.
+- Still open: how to stop the top bar icons from shifting when the selected place changes
+  (fixed slots with the label as a tooltip, or keep the label and anchor the row to its left).
 
 ### Not tried yet
 
