@@ -744,8 +744,13 @@ screenshots, logs and the bridge test scripts are kept outside the repository in
 
 - **Zero is green** on every Overview tile (also "Checked out by me 0"): nothing waiting is good news.
 - **STEP is fixed in 2.0.x only**, not in a 1.2.10. 1.x keeps the bug.
-- Still open: how to stop the top bar icons from shifting when the selected place changes
-  (fixed slots with the label as a tooltip, or keep the label and anchor the row to its left).
+- **Top bar icons stop shifting:** option 1, fixed slots for the place icons with the name as a
+  tooltip, **but the look must stay as close to today's as possible** (the user likes how it is
+  now): same pill on the selected place, same sizes and spacing, same colours. When building,
+  try first to keep the selected pill's label without moving the others (for example a fixed
+  slot width that already fits the label at wide windows, and the tooltip only where it does not
+  fit), and show the user screenshots of the options before choosing. The place keeps its
+  accessible name either way.
 
 ### Not tried yet
 
