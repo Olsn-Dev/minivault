@@ -464,3 +464,148 @@ steps by reading the code):
 
 Open from the design pass: eight of nine places are icons only below 1500 px; Files still stacks
    figures, toolbar, filter and header; Windows and a measured contrast check across every surface.
+
+## 2.0.1 (from the user, 2026-12-17): two optional modules, off by default
+
+Source: a prompt the user got from Gemini. **Only planned here, nothing is built.** Two new
+modules the user wants: (1) AI integration, (2) safe organizing of the vault with CAD reference
+updates (SolidWorks first). They come after the fixes already listed for 2.0.1 (the beta.6 list:
+open items from 2.0.0, see "Still open" below and `v2-beta6-todo` in memory).
+
+### The rule that comes first: opt-in, off, and nothing runs
+
+- Three separate switches in Settings, This computer: **AI features**, **Vault organizer**,
+  **SolidWorks reference updates**. All `false` on a new install and for everyone who updates.
+  The existing "write version and revision into SolidWorks files" switch is already off by
+  default; these follow the same pattern (`settings.rs`).
+- With a switch off, its code does not start: no MCP server process, no network call to any model,
+  no PowerShell/COM call to SolidWorks, no extra menu entries or tabs. MiniVault must work exactly
+  as 2.0.0 does. A test checks the three defaults and that a `false` switch makes every related
+  API method answer "not enabled" (like `err.betaReadOnly` does for the Beta).
+- Local-only switches (like the layout and glass ones): they belong to the computer, not to the
+  vault, so one person's choice never turns anything on for the team.
+
+### Step 1 answered: what MiniVault is today
+
+(From reading the code on 2026-12-17; the real analysis still has to be repeated when work starts.)
+
+- **Stack:** Tauri 2, Rust core in `src-tauri/core`, React + TypeScript UI. Everything the UI does
+  goes through one seam, `src/shared/api.ts` (`MiniVaultApi`), `API_METHODS` on the UI side and
+  `METHODS` + dispatch in `src-tauri/core/src/api.rs`. A new module is new methods behind that seam.
+- **Data:** the vault is an ordinary Git repository with Git LFS locks. Files and folders are real
+  paths on disk. Revisions are annotated tags `rev/<file>/<letter>`; comments, to-dos, change
+  orders, reviews and checks are small files in the repository (the "board", `vault.rs`/`board`);
+  structure (BOM, where-used) is read from the SolidWorks files themselves (`structure.rs`,
+  `solidworks.rs`), so it needs no SolidWorks. Settings are per computer (`settings.rs`,
+  `local_data.rs`) or per vault (the board).
+- **Moves today:** `move_files` (vault.rs) moves files in Git, revisions follow the file, and
+  `docs/` + README already say: after a move, open and save the assemblies and drawings that use
+  it. **That is the gap module 2 closes.**
+- **SolidWorks today:** `sw_bridge.rs` + `sw_bridge.ps1` talk to the **installed** SolidWorks
+  through COM, late-bound, from a small PowerShell script. No SolidWorks DLL is in the repository
+  and none is needed: the script finds SolidWorks through its COM registration and falls back
+  cleanly when it is not installed. So the answer to the prompt's question 3 is **yes, no
+  proprietary DLLs, and we should not add `SolidWorks.Interop.*.dll` either**; keep the PowerShell
+  late-binding approach (it also works on ARM Windows and needs no .NET build in CI).
+  Document Manager API is out, as the prompt says (separate licence key).
+- **Candidate SolidWorks calls to verify in the SolidWorks API help before building** (not checked
+  yet): `ReplaceReferencedDocument` (and whether it lives on `ISldWorks` or on the document's
+  extension), and `MoveOrRenameDocument` if the user's SolidWorks version has it. Test on Windows
+  with real files; the developer cannot do that on the Mac, so the user must.
+
+### Module 2: organize the vault, then keep references right
+
+Build this first: it is useful without any AI, and the AI module then only *proposes* plans for it.
+
+1. **A plan engine (no UI at first).** A plan is a list of steps (`create folder`, `move`, `rename`)
+   computed from the current tree. `dry_run(plan)` returns a diff (before → after per file, what
+   would break, what is skipped and why) and touches nothing. `apply(plan, approved_steps)` runs
+   only the approved steps. Rust, in a new module next to `vault.rs`; unit tests on a fake vault
+   like the existing `tests/`.
+2. **Safety rules in the engine, not in the UI:**
+   - Files that are **released** (have a revision tag) or **locked by someone else** are never
+     moved by a plan: they show up in the diff as "skipped" with the reason.
+   - A file must be checked out by me to change it. Updating references **edits the referencing
+     assemblies and drawings**, so each of them must be checked out first. If any cannot be (locked
+     by someone else), the step is refused before anything is changed.
+   - One plan = one transaction: if a step fails, everything already done in that plan is rolled
+     back (move files back, restore the saved copies) rather than leaving broken links.
+   - A saved copy of every file the plan changes is kept first (the same backup mechanism as
+     `new_backup_dir`).
+3. **Undo.** A transaction log in the vault's local data (not in the repository): plan id, steps,
+   backup folder, result. "Undo last reorganization" replays it backwards. Undo is only offered
+   while nothing it touched has been changed again; otherwise it explains what stands in the way.
+4. **A configurable naming standard** (for example a pattern with parts such as
+   `<part number>-<description>`, with an example preview), stored per vault in the board so the
+   whole team shares it. Used by the plan engine to suggest renames; without AI it still works
+   as a "fix names that do not follow the standard" check next to the Check tab.
+5. **Preview and approval UI:** a dialog with the diff, a checkbox per step (and "approve all"),
+   skipped files greyed out with the reason. Nothing runs without the user's click.
+6. **Reference handling behind an abstract `ReferenceUpdater`:** a small trait with
+   `can_update()`, `plan(moves) -> changes`, `apply(changes)`, `rollback(changes)`.
+   - `SolidWorksUpdater` (Windows, needs SolidWorks and its switch on): uses the bridge to update
+     references in `.sldasm` / `.slddrw` when a `.sldprt` or sub-assembly moves or is renamed.
+     Refuses and rolls back when SolidWorks is missing, a file is open in SolidWorks (never save a
+     file with unsaved changes, the rule in `sw_bridge.rs`), or one reference cannot be updated.
+   - `NoUpdater`: what everyone else gets (see next point).
+   - Later: FreeCAD or others can implement the same trait.
+7. **Virtual organizing** for people without SolidWorks integration: this builds on the virtual
+   folders MiniVault already has ("group the file list by assembly"). The idea from the prompt, a
+   fixed internal id per file plus display names and virtual folders kept in the database, is a
+   **bigger change** than it looks: files in a Git repository are their paths, so a stable id
+   would mean a mapping file in the board and the real files staying where they are. Treat it as
+   an experiment inside module 2: first extend the existing virtual folders (shared in the board,
+   shown in Files and Structure, no files moved, no references touched), and only then decide
+   whether stable ids are worth the complexity. Real moves with `NoUpdater` must keep the warning
+   MiniVault shows today.
+
+### Module 1: AI integration (read-only first)
+
+- **Provider:** any **OpenAI-compatible API**, set per computer: base URL, model name, and an
+  optional key. Cloud services and local ones (Ollama, LM Studio) both work through the same
+  setting. Keep it free ([[keep-it-free]] in memory): local models cost nothing, a cloud key is the
+  user's own.
+- **The key is stored like the sign-in token** (`token_store.rs`: a file only your user can read,
+  never the OS keychain and never `safeStorage`, the standing rule).
+- **A tool layer, not file access.** A small set of **read-only** tools on top of the existing
+  API, each with a fixed input and output shape:
+  - search parts and documents in plain language (over names, part numbers, descriptions,
+    comments; the existing search is the base),
+  - get the BOM and the assembly structure, and **impact analysis** (which assemblies and
+    drawings use this part; `structure.rs` already has where-used),
+  - suggest metadata and categories, summarise a file's revision history,
+  - propose a plan for "Organize my vault" **as a plan object for the engine above**, never as
+    actions.
+  The AI can **never write to the file system or to Git**. Anything that changes a file goes
+  through the plan engine, its dry run and the user's approval.
+- **MCP:** expose the same tools as an MCP server so other AI clients can use them. A separate
+  small process (a second binary next to the app), started **only** when the AI switch is on, local
+  stdio only (no open network port), read-only first. The in-app assistant and MCP use the same
+  tool layer, so there is one set of rules to test.
+- **Privacy, to decide with the user before building:** with a cloud model, file names, part
+  numbers and comments leave the computer. The Settings text must say that, and a "what will be
+  sent" preview should be possible. Never send file contents, tokens or other people's names
+  unless the user opts in. A local model sends nothing out.
+- **Cost of mistakes:** model answers can be wrong; the UI labels AI suggestions as suggestions,
+  and every result links to the real file or step it is about.
+
+### Suggested order and what is checked
+
+1. Settings and the three off-by-default switches, with the "nothing runs when off" test.
+2. Plan engine with dry run, the skip rules and the transaction + undo log (Rust tests on a fake
+   vault: dry run changes nothing, a failing step rolls everything back, undo restores, released
+   and locked files are never touched).
+3. Preview/approve UI and the naming standard.
+4. `ReferenceUpdater` with `NoUpdater`, then `SolidWorksUpdater` (needs the user's Windows with
+   SolidWorks to verify; ship it behind its switch even if only partly verified, as with the
+   properties writer).
+5. Read-only tool layer, the in-app assistant, then the MCP server.
+6. Last: virtual organizing with stable ids, only if step 2–4 showed it is needed.
+
+Verification at the end, as the prompt asks: MiniVault starts and works normally with all three
+switches off; tests for the dry run, the undo log and the three `false` defaults; a short note on
+how to turn each on and try it by hand.
+
+**Not decided:** whether all of this fits in 2.0.1 or should be split (2.0.1 = switches + plan
+engine + undo + UI + SolidWorks updater, 2.0.2 = AI and MCP). It is large, and the Windows part
+cannot be tried by the developer on the Mac. Recommended: the split.
